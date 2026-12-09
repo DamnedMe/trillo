@@ -65,7 +65,7 @@ jobs:
           cp target/release/trillo target/release/trillo-server dist/trillo/
           cp README.md dist/trillo/
           tar -C dist -czf trillo-linux-x86_64.tar.gz trillo
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: trillo-linux-x86_64
           path: trillo-linux-x86_64.tar.gz
@@ -88,7 +88,7 @@ jobs:
           New-Item -ItemType Directory -Force dist/trillo | Out-Null
           Copy-Item target/release/trillo.exe, target/release/trillo-server.exe, README.md dist/trillo/
           Compress-Archive -Path dist/trillo -DestinationPath trillo-windows-x86_64.zip
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v6
         with:
           name: trillo-windows-x86_64
           path: trillo-windows-x86_64.zip
