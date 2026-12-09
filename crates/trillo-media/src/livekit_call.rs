@@ -1,0 +1,564 @@
+//! Real calls through a LiveKit server (SFU).
+//!
+//! One thread runs a small Tokio runtime that owns the [`Room`]. The
+//! interface talks to it only through [`CallCommand`]s and [`CallEvent`]s.
+//!
+//! - Microphone and speakers go through LiveKit's platform audio, which
+//!   brings echo cancellation, noise suppression and gain control.
+//! - The camera comes from [`crate::start_local_video`] and is pushed into a
+//!   `NativeVideoSource` as I420 frames.
+//! - Screen share uses libwebrtc's desktop capturer (on Wayland it goes
+//!   through the PipeWire portal, so the system asks what to share).
+//! - With an `e2ee_key`, every audio and video frame is encrypted with
+//!   AES-GCM before it leaves the PC: the server forwards what it cannot read.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use futures_util::StreamExt;
+use livekit::e2ee::key_provider::{KeyProvider, KeyProviderOptions};
+use livekit::e2ee::{E2eeOptions, EncryptionType};
+use livekit::prelude::*;
+use livekit::webrtc::desktop_capturer::{
+    DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions,
+};
+use livekit::webrtc::native::yuv_helper;
+use livekit::webrtc::video_frame::{
+    I420Buffer, VideoFormatType, VideoFrame as RtcVideoFrame, VideoRotation,
+};
+use livekit::webrtc::video_source::native::NativeVideoSource;
+use livekit::webrtc::video_source::{RtcVideoSource, VideoResolution};
+use livekit::webrtc::video_stream::native::NativeVideoStream;
+use tokio::sync::mpsc;
+
+use crate::{
+    CallCommand, CallEvent, CallHandle, EventSink, LOCAL_ID, LocalVideo, VideoFrame, VideoKind,
+};
+
+/// Where and how to join.
+#[derive(Debug, Clone)]
+pub struct ConnectOptions {
+    /// LiveKit URL, e.g. `ws://192.168.1.10:7880` or `wss://call.example.it`.
+    pub url: String,
+    /// Token from `trillo-server` (or `lk token create` while testing).
+    pub token: String,
+    /// Frame encryption key shared by everybody in the call (32 bytes).
+    pub e2ee_key: Option<Vec<u8>>,
+}
+
+/// Remote videos are converted at most this often, to spare the CPU.
+const MAX_REMOTE_FPS: u64 = 30;
+
+/// Joins the call on a background thread and returns at once.
+///
+/// Progress and failures arrive as events: `Connected` first, or
+/// `Disconnected` with the reason if joining failed.
+pub fn connect(options: ConnectOptions, sink: EventSink) -> CallHandle {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let thread_sink = sink.clone();
+    let spawned = std::thread::Builder::new()
+        .name("trillo-call".into())
+        .spawn(move || {
+            let runtime = match tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => rt,
+                Err(e) => {
+                    thread_sink(CallEvent::Disconnected {
+                        reason: format!("avvio non riuscito: {e}"),
+                    });
+                    return;
+                }
+            };
+            runtime.block_on(run(options, thread_sink, rx));
+        });
+    if let Err(e) = spawned {
+        sink(CallEvent::Disconnected {
+            reason: format!("avvio non riuscito: {e}"),
+        });
+    }
+    CallHandle::new(move |command| {
+        let _ = tx.send(command);
+    })
+}
+
+struct CameraPublication {
+    sid: TrackSid,
+    _capture: LocalVideo,
+}
+
+struct ScreenPublication {
+    sid: TrackSid,
+    _capture: ScreenCapture,
+}
+
+async fn run(
+    options: ConnectOptions,
+    sink: EventSink,
+    mut commands: mpsc::UnboundedReceiver<CallCommand>,
+) {
+    // Platform audio must exist before joining so that remote audio plays.
+    let audio = match PlatformAudio::new() {
+        Ok(audio) => {
+            let _ = audio.configure_audio_processing(AudioProcessingOptions {
+                echo_cancellation: true,
+                noise_suppression: true,
+                auto_gain_control: true,
+                prefer_hardware_processing: true,
+            });
+            Some(audio)
+        }
+        Err(e) => {
+            sink(CallEvent::Warning(format!("audio non disponibile: {e}")));
+            None
+        }
+    };
+
+    let mut room_options = RoomOptions::default();
+    room_options.adaptive_stream = true;
+    room_options.dynacast = true;
+    if let Some(key) = options.e2ee_key.clone() {
+        room_options.encryption = Some(E2eeOptions {
+            encryption_type: EncryptionType::Gcm,
+            key_provider: KeyProvider::with_shared_key(KeyProviderOptions::default(), key),
+        });
+    }
+
+    let (room, mut events) = match Room::connect(&options.url, &options.token, room_options).await {
+        Ok(joined) => joined,
+        Err(e) => {
+            sink(CallEvent::Disconnected {
+                reason: format!("connessione non riuscita: {e}"),
+            });
+            return;
+        }
+    };
+    let local_identity = room.local_participant().identity().to_string();
+    sink(CallEvent::Connected);
+    for participant in room.remote_participants().values() {
+        sink(CallEvent::ParticipantJoined {
+            id: participant.identity().to_string(),
+            name: display_name(&participant.name(), participant.identity().as_str()),
+        });
+    }
+
+    // Microphone.
+    let mic = match &audio {
+        Some(audio) => {
+            let track = LocalAudioTrack::create_audio_track("microfono", audio.rtc_source());
+            let publish = room
+                .local_participant()
+                .publish_track(
+                    LocalTrack::Audio(track.clone()),
+                    TrackPublishOptions {
+                        source: TrackSource::Microphone,
+                        ..Default::default()
+                    },
+                )
+                .await;
+            match publish {
+                Ok(_) => Some(track),
+                Err(e) => {
+                    sink(CallEvent::Warning(format!("microfono non pubblicato: {e}")));
+                    None
+                }
+            }
+        }
+        None => None,
+    };
+
+    let mut camera = publish_camera(&room, &sink).await;
+    let mut screen: Option<ScreenPublication> = None;
+    let mut remote_videos: HashMap<TrackSid, tokio::task::JoinHandle<()>> = HashMap::new();
+
+    loop {
+        tokio::select! {
+            event = events.recv() => {
+                let Some(event) = event else { break };
+                if handle_room_event(event, &local_identity, &sink, &mut remote_videos) {
+                    break;
+                }
+            }
+            command = commands.recv() => {
+                match command {
+                    None | Some(CallCommand::Leave) => {
+                        let _ = room.close().await;
+                        sink(CallEvent::Disconnected { reason: "Hai lasciato la chiamata".into() });
+                        break;
+                    }
+                    Some(CallCommand::SetMicrophone(on)) => {
+                        if let Some(track) = &mic {
+                            if on { track.unmute() } else { track.mute() }
+                        }
+                        sink(CallEvent::MicMuted { participant: LOCAL_ID.into(), muted: !on });
+                    }
+                    Some(CallCommand::SetCamera(true)) => {
+                        if camera.is_none() {
+                            camera = publish_camera(&room, &sink).await;
+                        }
+                    }
+                    Some(CallCommand::SetCamera(false)) => {
+                        if let Some(cam) = camera.take() {
+                            let _ = room.local_participant().unpublish_track(&cam.sid).await;
+                            sink(CallEvent::VideoEnded { participant: LOCAL_ID.into(), kind: VideoKind::Camera });
+                        }
+                    }
+                    Some(CallCommand::SetScreenShare(true)) => {
+                        if screen.is_none() {
+                            screen = publish_screen(&room, &sink).await;
+                        }
+                    }
+                    Some(CallCommand::SetScreenShare(false)) => {
+                        if let Some(scr) = screen.take() {
+                            let _ = room.local_participant().unpublish_track(&scr.sid).await;
+                            sink(CallEvent::VideoEnded { participant: LOCAL_ID.into(), kind: VideoKind::Screen });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for (_, task) in remote_videos.drain() {
+        task.abort();
+    }
+    drop(camera);
+    drop(screen);
+    drop(audio);
+}
+
+/// Returns `true` when the call is over.
+fn handle_room_event(
+    event: RoomEvent,
+    local_identity: &str,
+    sink: &EventSink,
+    remote_videos: &mut HashMap<TrackSid, tokio::task::JoinHandle<()>>,
+) -> bool {
+    let id_of = |identity: &str| {
+        if identity == local_identity {
+            LOCAL_ID.to_string()
+        } else {
+            identity.to_string()
+        }
+    };
+    match event {
+        RoomEvent::ParticipantConnected(p) => sink(CallEvent::ParticipantJoined {
+            id: p.identity().to_string(),
+            name: display_name(&p.name(), p.identity().as_str()),
+        }),
+        RoomEvent::ParticipantDisconnected(p) => sink(CallEvent::ParticipantLeft {
+            id: p.identity().to_string(),
+        }),
+        RoomEvent::TrackSubscribed {
+            track: RemoteTrack::Video(track),
+            publication,
+            participant,
+        } => {
+            let kind = if publication.source() == TrackSource::Screenshare {
+                VideoKind::Screen
+            } else {
+                VideoKind::Camera
+            };
+            let id = participant.identity().to_string();
+            let sid = publication.sid();
+            let task = tokio::spawn(forward_remote_video(track, id, kind, sink.clone()));
+            if let Some(old) = remote_videos.insert(sid, task) {
+                old.abort();
+            }
+        }
+        RoomEvent::TrackUnsubscribed {
+            publication,
+            participant,
+            ..
+        } => {
+            if let Some(task) = remote_videos.remove(&publication.sid()) {
+                task.abort();
+                let kind = if publication.source() == TrackSource::Screenshare {
+                    VideoKind::Screen
+                } else {
+                    VideoKind::Camera
+                };
+                sink(CallEvent::VideoEnded {
+                    participant: participant.identity().to_string(),
+                    kind,
+                });
+            }
+        }
+        RoomEvent::TrackMuted {
+            participant,
+            publication,
+        } if publication.kind() == TrackKind::Audio => {
+            sink(CallEvent::MicMuted {
+                participant: id_of(participant.identity().as_str()),
+                muted: true,
+            });
+        }
+        RoomEvent::TrackUnmuted {
+            participant,
+            publication,
+        } if publication.kind() == TrackKind::Audio => {
+            sink(CallEvent::MicMuted {
+                participant: id_of(participant.identity().as_str()),
+                muted: false,
+            });
+        }
+        RoomEvent::ActiveSpeakersChanged { speakers } => sink(CallEvent::Speaking {
+            participants: speakers
+                .iter()
+                .map(|p| id_of(p.identity().as_str()))
+                .collect(),
+        }),
+        RoomEvent::Disconnected { reason } => {
+            sink(CallEvent::Disconnected {
+                reason: format!("chiamata chiusa ({reason:?})"),
+            });
+            return true;
+        }
+        _ => {}
+    }
+    false
+}
+
+fn display_name(name: &str, identity: &str) -> String {
+    if name.trim().is_empty() {
+        identity.to_string()
+    } else {
+        name.to_string()
+    }
+}
+
+/// Decodes a remote video into RGBA frames for the interface.
+async fn forward_remote_video(
+    track: RemoteVideoTrack,
+    participant: String,
+    kind: VideoKind,
+    sink: EventSink,
+) {
+    let mut stream = NativeVideoStream::new(track.rtc_track());
+    let min_gap = Duration::from_millis(1000 / MAX_REMOTE_FPS);
+    let mut last = Instant::now() - min_gap;
+    while let Some(frame) = stream.next().await {
+        if last.elapsed() < min_gap {
+            continue;
+        }
+        last = Instant::now();
+        let (w, h) = (frame.buffer.width(), frame.buffer.height());
+        if w == 0 || h == 0 {
+            continue;
+        }
+        let mut rgba = vec![0u8; (w * h * 4) as usize];
+        // libyuv's "ABGR" is R, G, B, A in memory: what the interface wants.
+        frame
+            .buffer
+            .to_argb(VideoFormatType::ABGR, &mut rgba, w * 4, w as i32, h as i32);
+        sink(CallEvent::Video(VideoFrame {
+            participant: participant.clone(),
+            kind,
+            width: w,
+            height: h,
+            rgba,
+        }));
+    }
+}
+
+/// Converts an RGBA picture to I420 and hands it to WebRTC.
+fn push_rgba(source: &NativeVideoSource, w: u32, h: u32, rgba: &[u8]) {
+    let mut buffer = I420Buffer::new(w, h);
+    let (sy, su, sv) = buffer.strides();
+    let (y, u, v) = buffer.data_mut();
+    yuv_helper::abgr_to_i420(rgba, w * 4, y, sy, u, su, v, sv, w as i32, h as i32);
+    source.capture_frame(&RtcVideoFrame::new(VideoRotation::VideoRotation0, buffer));
+}
+
+async fn publish_camera(room: &Room, sink: &EventSink) -> Option<CameraPublication> {
+    let source = NativeVideoSource::new(
+        VideoResolution {
+            width: 1280,
+            height: 720,
+        },
+        false,
+    );
+    let track =
+        LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
+    let preview = sink.clone();
+    let Some(capture) = crate::start_local_video(move |w, h, rgba| {
+        push_rgba(&source, w, h, &rgba);
+        preview(CallEvent::Video(VideoFrame {
+            participant: LOCAL_ID.into(),
+            kind: VideoKind::Camera,
+            width: w,
+            height: h,
+            rgba,
+        }));
+    }) else {
+        sink(CallEvent::Warning(
+            "Nessuna webcam trovata: gli altri vedono le tue iniziali".into(),
+        ));
+        return None;
+    };
+    let options = TrackPublishOptions {
+        source: TrackSource::Camera,
+        ..Default::default()
+    };
+    match room
+        .local_participant()
+        .publish_track(LocalTrack::Video(track), options)
+        .await
+    {
+        Ok(publication) => Some(CameraPublication {
+            sid: publication.sid(),
+            _capture: capture,
+        }),
+        Err(e) => {
+            sink(CallEvent::Warning(format!(
+                "videocamera non pubblicata: {e}"
+            )));
+            None
+        }
+    }
+}
+
+async fn publish_screen(room: &Room, sink: &EventSink) -> Option<ScreenPublication> {
+    let source = NativeVideoSource::new(
+        VideoResolution {
+            width: 1920,
+            height: 1080,
+        },
+        true,
+    );
+    let track =
+        LocalVideoTrack::create_video_track("schermo", RtcVideoSource::Native(source.clone()));
+    let capture = ScreenCapture::start(source, sink.clone())?;
+    let options = TrackPublishOptions {
+        source: TrackSource::Screenshare,
+        simulcast: false,
+        ..Default::default()
+    };
+    match room
+        .local_participant()
+        .publish_track(LocalTrack::Video(track), options)
+        .await
+    {
+        Ok(publication) => Some(ScreenPublication {
+            sid: publication.sid(),
+            _capture: capture,
+        }),
+        Err(e) => {
+            sink(CallEvent::Warning(format!(
+                "condivisione schermo non riuscita: {e}"
+            )));
+            None
+        }
+    }
+}
+
+/// Captures the screen on its own thread at about 15 frames per second.
+struct ScreenCapture {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl ScreenCapture {
+    fn start(source: NativeVideoSource, sink: EventSink) -> Option<Self> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<bool>();
+        let thread = std::thread::Builder::new()
+            .name("trillo-screen".into())
+            .spawn(move || {
+                // On Linux "Generic" goes through the xdg-desktop-portal, which
+                // works on Wayland (KDE Plasma) and lets the person choose.
+                #[cfg(target_os = "linux")]
+                let kind = DesktopCaptureSourceType::Generic;
+                #[cfg(not(target_os = "linux"))]
+                let kind = DesktopCaptureSourceType::Screen;
+                let mut options = DesktopCapturerOptions::new(kind);
+                options.set_include_cursor(true);
+                let Some(mut capturer) = DesktopCapturer::new(options) else {
+                    let _ = ready_tx.send(false);
+                    return;
+                };
+                #[cfg(target_os = "linux")]
+                let chosen = None;
+                #[cfg(not(target_os = "linux"))]
+                let chosen = capturer.get_source_list().into_iter().next();
+
+                let preview_gap = Duration::from_millis(500);
+                let mut last_preview = Instant::now() - preview_gap;
+                capturer.start_capture(chosen, move |result| {
+                    let Ok(frame) = result else { return };
+                    let (w, h) = (frame.width() as u32, frame.height() as u32);
+                    if w == 0 || h == 0 {
+                        return;
+                    }
+                    let mut buffer = I420Buffer::new(w, h);
+                    let (sy, su, sv) = buffer.strides();
+                    let (y, u, v) = buffer.data_mut();
+                    // Desktop frames are BGRA in memory, libyuv calls it "ARGB".
+                    yuv_helper::argb_to_i420(
+                        frame.data(),
+                        frame.stride(),
+                        y,
+                        sy,
+                        u,
+                        su,
+                        v,
+                        sv,
+                        w as i32,
+                        h as i32,
+                    );
+                    source
+                        .capture_frame(&RtcVideoFrame::new(VideoRotation::VideoRotation0, buffer));
+                    if last_preview.elapsed() >= preview_gap {
+                        last_preview = Instant::now();
+                        let stride = frame.stride() as usize;
+                        let data = frame.data();
+                        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+                        for row in 0..h as usize {
+                            for px in
+                                data[row * stride..row * stride + w as usize * 4].chunks_exact(4)
+                            {
+                                rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
+                            }
+                        }
+                        sink(CallEvent::Video(VideoFrame {
+                            participant: LOCAL_ID.into(),
+                            kind: VideoKind::Screen,
+                            width: w,
+                            height: h,
+                            rgba,
+                        }));
+                    }
+                });
+                let _ = ready_tx.send(true);
+                while !flag.load(Ordering::Relaxed) {
+                    capturer.capture_frame();
+                    std::thread::sleep(Duration::from_millis(66));
+                }
+            })
+            .ok()?;
+        if ready_rx.recv().unwrap_or(false) {
+            Some(Self {
+                stop,
+                thread: Some(thread),
+            })
+        } else {
+            let _ = thread.join();
+            None
+        }
+    }
+}
+
+impl Drop for ScreenCapture {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}

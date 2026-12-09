@@ -1,0 +1,506 @@
+// Video call screen, after the "Videochiamata" board of the design canvas.
+
+import { Theme } from "theme.slint";
+import { Icons, Icon, Logo, Island, RoundButton } from "widgets.slint";
+
+import "fonts/Inter-400.ttf";
+import "fonts/Inter-500.ttf";
+import "fonts/Inter-600.ttf";
+import "fonts/Inter-700.ttf";
+import "fonts/SpaceGrotesk-700.ttf";
+
+export struct Tile {
+    id: string,
+    name: string,
+    initials: string,
+    hue: color,
+    video: image,
+    has-video: bool,
+    muted: bool,
+    speaking: bool,
+    hand: bool,
+    is-local: bool,
+    is-screen: bool,
+}
+
+export struct Person {
+    name: string,
+    initials: string,
+    hue: color,
+    muted: bool,
+    is-local: bool,
+}
+
+component VideoTile inherits Rectangle {
+    in property <Tile> tile;
+    in property <bool> compact: false;
+    callback clicked();
+
+    border-radius: Theme.radius-tile;
+    clip: true;
+    background: Theme.tile;
+
+    // Placeholder when there is no video: initials on a soft colour.
+    if !tile.has-video: Rectangle {
+        background: @radial-gradient(circle, tile.hue.with-alpha(0.55) 0%, Theme.tile 70%);
+        Rectangle {
+            width: min(parent.width, parent.height) * (compact ? 0.42 : 0.34);
+            height: self.width;
+            border-radius: self.width / 2;
+            background: tile.hue.with-alpha(0.9);
+            Text {
+                text: tile.initials;
+                color: #FFFFFF;
+                font-weight: 700;
+                font-size: parent.width * 0.36;
+            }
+        }
+    }
+    if tile.has-video: Image {
+        width: parent.width;
+        height: parent.height;
+        source: tile.video;
+        image-fit: tile.is-screen ? contain : cover;
+        // A selfie view is mirrored, like in a mirror.
+        transform-scale-x: tile.is-local && !tile.is-screen ? -1 : 1;
+    }
+
+    // Speaking ring, drawn above the video.
+    Rectangle {
+        border-radius: parent.border-radius;
+        border-width: tile.speaking ? 3px : 0px;
+        border-color: Theme.speaking;
+        animate border-width { duration: Theme.quick; }
+    }
+
+    // Name pill.
+    Rectangle {
+        x: 12px;
+        y: parent.height - self.height - 12px;
+        height: compact ? 26px : 32px;
+        width: name-row.preferred-width + 20px;
+        border-radius: self.height / 2;
+        background: #0A0A0C8C;
+        name-row := HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 6px;
+            alignment: center;
+            if tile.muted: Icon {
+                name: Icons.mic-off;
+                stroke: #FFFFFF;
+                width: compact ? 13px : 15px;
+                height: self.width;
+                y: (parent.height - self.height) / 2;
+            }
+            Text {
+                text: tile.name;
+                color: #FFFFFF;
+                font-size: compact ? 12px : 13px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    if tile.hand: Rectangle {
+        x: parent.width - self.width - 12px;
+        y: 12px;
+        width: 36px;
+        height: 36px;
+        border-radius: 18px;
+        background: #FFFFFF;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: #0000003a;
+        Icon { name: Icons.hand; stroke: #18181B; width: 18px; height: 18px; }
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component CallWindow inherits Window {
+    title: "Trillo · Videochiamata";
+    preferred-width: 1360px;
+    preferred-height: 860px;
+    min-width: 900px;
+    min-height: 600px;
+    icon: @image-url("../assets/trillo.png");
+    default-font-family: "Inter";
+    default-font-size: 14px;
+    background: Theme.dark ? #030304 : #E9ECF5;
+
+    in-out property <bool> dark <=> Theme.dark;
+    in property <string> call-title: "Team Prodotto";
+    in property <string> elapsed: "00:00";
+    in property <bool> encrypted: false;
+    in property <string> status: "";
+    in property <[Tile]> tiles;
+    in property <[Person]> people;
+    in-out property <bool> mic-on: true;
+    in-out property <bool> camera-on: true;
+    in-out property <bool> sharing: false;
+    in-out property <bool> hand-up: false;
+    in-out property <bool> focus-mode: false;
+    in-out property <int> featured: 0;
+    in-out property <bool> people-open: false;
+    in property <bool> ended: false;
+    in property <string> end-reason: "";
+    in property <string> toast: "";
+
+    callback toggle-mic();
+    callback toggle-camera();
+    callback toggle-share();
+    callback toggle-hand();
+    callback leave();
+    callback close-window();
+    callback rejoin();
+
+    // Layout of the stage (area between the top islands and the dock).
+    property <length> pad: 10px;
+    property <length> gap: 12px;
+    property <length> top-h: 52px;
+    property <length> dock-h: 68px;
+    property <length> side-w: people-open ? 300px : 0px;
+    animate side-w { duration: Theme.smooth; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    property <length> stage-x: pad;
+    property <length> stage-y: pad + top-h + 14px;
+    property <length> stage-w: root.width - 2 * pad - (people-open ? side-w + gap : side-w);
+    property <length> stage-h: root.height - stage-y - dock-h - 22px;
+    property <int> n: tiles.length;
+    property <int> cols: n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4;
+    property <int> rows: Math.ceil(n / cols);
+    property <length> cell-w: (stage-w - (cols - 1) * gap) / cols;
+    property <length> cell-h: (stage-h - (rows - 1) * gap) / Math.max(rows, 1);
+    // Keep tiles at 16:9 at most, centred in their cell.
+    property <length> tile-w: Math.min(cell-w, cell-h * 16 / 9);
+    property <length> tile-h: Math.min(cell-h, cell-w * 9 / 16);
+    property <length> grid-w: cols * tile-w + (cols - 1) * gap;
+    property <length> grid-h: rows * tile-h + (rows - 1) * gap;
+    property <int> feat: featured < n ? featured : 0;
+    property <length> strip-w: Math.min(260px, stage-w * 0.24);
+    // Small tiles share the height of the stage when there are many.
+    property <length> strip-h: Math.min(strip-w * 9 / 16, (stage-h - (n - 2) * gap) / Math.max(n - 1, 1));
+
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: Theme.background;
+        image-fit: cover;
+    }
+
+    // Top: title island, layout switch, actions.
+    Island {
+        x: pad;
+        y: pad;
+        height: top-h;
+        width: title-row.preferred-width;
+        title-row := HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 18px;
+            spacing: 10px;
+            alignment: start;
+            Logo { y: (parent.height - self.height) / 2; }
+            Text {
+                text: root.call-title;
+                font-family: "Space Grotesk";
+                font-weight: 700;
+                font-size: 17px;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.elapsed;
+                color: Theme.muted;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+            if root.encrypted: HorizontalLayout {
+                spacing: 4px;
+                Icon { name: Icons.lock; stroke: Theme.muted; width: 14px; height: 14px; y: (parent.height - self.height) / 2; }
+                Text { text: "Cifrata E2E"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+            }
+        }
+    }
+
+    Island {
+        x: (root.width - self.width) / 2;
+        y: pad;
+        height: top-h;
+        width: 2 * 132px + 12px;
+        Rectangle {
+            x: 6px + (root.focus-mode ? 132px : 0px);
+            y: 6px;
+            width: 132px;
+            height: 40px;
+            border-radius: 20px;
+            background: Theme.button-on;
+            animate x { duration: Theme.smooth; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        }
+        HorizontalLayout {
+            padding: 6px;
+            for mode[i] in [{ label: "Griglia", icon: Icons.grid }, { label: "In evidenza", icon: Icons.focus }]: Rectangle {
+                width: 132px;
+                property <bool> active: (i == 1) == root.focus-mode;
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    Icon {
+                        name: mode.icon;
+                        width: 17px;
+                        height: 17px;
+                        y: (parent.height - self.height) / 2;
+                        stroke: active ? Theme.button-on-text : Theme.muted;
+                    }
+                    Text {
+                        text: mode.label;
+                        font-weight: 600;
+                        font-size: 13px;
+                        color: active ? Theme.button-on-text : Theme.muted;
+                        vertical-alignment: center;
+                        animate color { duration: Theme.quick; }
+                    }
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.focus-mode = i == 1; }
+                }
+            }
+        }
+    }
+
+    Island {
+        x: root.width - self.width - pad;
+        y: pad;
+        height: top-h;
+        width: 2 * 44px + 2px + 8px;
+        HorizontalLayout {
+            padding: 4px;
+            spacing: 2px;
+            RoundButton {
+                icon: Icons.users;
+                on: root.people-open;
+                tooltip: "Persone";
+                clicked => { root.people-open = !root.people-open; }
+            }
+            RoundButton {
+                icon: Theme.dark ? Icons.sun : Icons.moon;
+                tooltip: Theme.dark ? "Tema chiaro" : "Tema scuro";
+                clicked => { Theme.dark = !Theme.dark; }
+            }
+        }
+    }
+
+    // Stage: grid, or featured tile plus a strip on the right.
+    for tile[i] in root.tiles: VideoTile {
+        tile: tile;
+        compact: root.focus-mode && i != root.feat;
+        x: !root.focus-mode
+            ? stage-x + (stage-w - grid-w) / 2 + Math.mod(i, cols) * (tile-w + gap)
+                + (Math.floor(i / cols) == rows - 1 ? (cols * rows - n) * (tile-w + gap) / 2 : 0px)
+            : i == root.feat ? stage-x : stage-x + stage-w - strip-w;
+        y: !root.focus-mode
+            ? stage-y + (stage-h - grid-h) / 2 + Math.floor(i / cols) * (tile-h + gap)
+            : i == root.feat ? stage-y : stage-y + (i < root.feat ? i : i - 1) * (strip-h + gap);
+        width: !root.focus-mode ? tile-w : i == root.feat ? stage-w - strip-w - gap : strip-w;
+        height: !root.focus-mode ? tile-h : i == root.feat ? stage-h : strip-h;
+        animate x, y, width, height { duration: Theme.smooth; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        clicked => {
+            root.featured = i;
+            root.focus-mode = true;
+        }
+    }
+
+    // People panel.
+    Island {
+        x: root.width - pad - root.side-w;
+        y: stage-y;
+        width: root.side-w;
+        height: stage-h;
+        border-radius: Theme.radius-island;
+        clip: true;
+        opacity: root.people-open ? 1 : 0;
+        animate opacity { duration: Theme.smooth; }
+        VerticalLayout {
+            padding: 18px;
+            spacing: 10px;
+            alignment: start;
+            Text {
+                text: "Persone · " + root.people.length;
+                font-family: "Space Grotesk";
+                font-weight: 700;
+                font-size: 17px;
+                color: Theme.text;
+            }
+            for p in root.people: HorizontalLayout {
+                spacing: 10px;
+                height: 40px;
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    y: 2px;
+                    border-radius: 18px;
+                    background: p.hue;
+                    Text { text: p.initials; color: #FFFFFF; font-weight: 700; font-size: 13px; }
+                }
+                Text {
+                    text: p.is-local ? p.name + " (tu)" : p.name;
+                    color: Theme.text;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Icon {
+                    name: p.muted ? Icons.mic-off : Icons.mic;
+                    stroke: p.muted ? Theme.danger : Theme.muted;
+                    width: 17px;
+                    height: 17px;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+        }
+    }
+
+    // Dock.
+    dock := Island {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - 12px;
+        height: dock-h;
+        width: dock-row.preferred-width;
+        dock-row := HorizontalLayout {
+            padding: 12px;
+            spacing: 8px;
+            RoundButton {
+                icon: root.mic-on ? Icons.mic : Icons.mic-off;
+                tooltip: root.mic-on ? "Spegni microfono" : "Accendi microfono";
+                on: !root.mic-on;
+                clicked => { root.toggle-mic(); }
+            }
+            RoundButton {
+                icon: root.camera-on ? Icons.video : Icons.video-off;
+                tooltip: root.camera-on ? "Spegni videocamera" : "Accendi videocamera";
+                on: !root.camera-on;
+                clicked => { root.toggle-camera(); }
+            }
+            RoundButton {
+                icon: Icons.screen;
+                tooltip: root.sharing ? "Interrompi condivisione" : "Condividi schermo";
+                on: root.sharing;
+                clicked => { root.toggle-share(); }
+            }
+            RoundButton {
+                icon: Icons.hand;
+                tooltip: root.hand-up ? "Abbassa la mano" : "Alza la mano";
+                on: root.hand-up;
+                clicked => { root.toggle-hand(); }
+            }
+            Rectangle { width: 1px; background: Theme.muted.with-alpha(0.3); }
+            leave-btn := Rectangle {
+                width: leave-row.preferred-width;
+                border-radius: self.height / 2;
+                background: leave-touch.has-hover ? Theme.danger.darker(0.12) : Theme.danger;
+                animate background { duration: Theme.quick; }
+                accessible-role: button;
+                accessible-label: "Esci dalla chiamata";
+                leave-row := HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 20px;
+                    spacing: 8px;
+                    Icon { name: Icons.phone; stroke: #FFFFFF; width: 18px; height: 18px; y: (parent.height - self.height) / 2; }
+                    Text { text: "Esci"; color: #FFFFFF; font-weight: 700; vertical-alignment: center; }
+                }
+                leave-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.leave(); }
+                }
+            }
+        }
+    }
+
+    // Status line while connecting, and short warnings.
+    if root.status != "" || root.toast != "": Island {
+        x: (root.width - self.width) / 2;
+        y: dock.y - self.height - 14px;
+        height: 40px;
+        width: status-text.preferred-width + 36px;
+        status-text := Text {
+            text: root.toast != "" ? root.toast : root.status;
+            color: Theme.text;
+            font-weight: 500;
+            font-size: 13px;
+        }
+    }
+
+    // End of call, with Cip.
+    if root.ended: Rectangle {
+        background: Theme.dark ? #030304C0 : #E9ECF5C0;
+        Island {
+            width: 420px;
+            height: 330px;
+            border-radius: 32px;
+            background: Theme.dark ? #17171CF2 : #FFFFFFF2;
+            VerticalLayout {
+                padding: 28px;
+                spacing: 12px;
+                alignment: center;
+                Rectangle {
+                    height: 112px;
+                    Rectangle {
+                    width: 104px;
+                    height: 110px;
+                    border-radius: 24px;
+                    clip: true;
+                    background: #F7F1EA;
+                    Image {
+                        source: @image-url("assets/cip.png");
+                        source-clip-x: 0;
+                        source-clip-y: 61;
+                        source-clip-width: 68;
+                        source-clip-height: 72;
+                        width: 104px;
+                        height: 110px;
+                    }
+                    }
+                }
+                Text {
+                    text: "Chiamata terminata";
+                    font-family: "Space Grotesk";
+                    font-weight: 700;
+                    font-size: 22px;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: root.end-reason + " · durata " + root.elapsed;
+                    color: Theme.muted;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 10px;
+                    padding-top: 6px;
+                    Rectangle {
+                        width: 120px;
+                        height: 42px;
+                        border-radius: 21px;
+                        background: Theme.button-on;
+                        Text { text: "Rientra"; color: Theme.button-on-text; font-weight: 700; }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.rejoin(); } }
+                    }
+                    Rectangle {
+                        width: 120px;
+                        height: 42px;
+                        border-radius: 21px;
+                        background: Theme.button;
+                        Text { text: "Chiudi"; color: Theme.text; font-weight: 600; }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.close-window(); } }
+                    }
+                }
+            }
+        }
+    }
+}

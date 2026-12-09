@@ -1,0 +1,23 @@
+[package]
+name = "trillo-server"
+description = "Trillo server. For now it only hands out call tokens."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+trillo-protocol.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+livekit-token.workspace = true
+serde.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

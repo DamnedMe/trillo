@@ -1,0 +1,558 @@
+//! Glue between the call (trillo-media) and the Slint window.
+//!
+//! Media events arrive on background threads. Video frames are turned into
+//! pixel buffers there, then handed to the UI thread with at most one
+//! pending update per video, so a slow frame never piles up a queue.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use slint::{
+    Color, ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
+};
+use trillo_media::{CallCommand, CallEvent, CallHandle, EventSink, LOCAL_ID, VideoKind};
+
+use crate::config::{Config, Mode};
+use crate::{CallWindow, Person, Tile};
+
+type VideoKey = (String, VideoKind);
+
+/// Latest frame of each video, waiting for the UI thread.
+#[derive(Default)]
+struct PendingFrames {
+    frames: Mutex<HashMap<VideoKey, SharedPixelBuffer<Rgba8Pixel>>>,
+}
+
+struct Participant {
+    id: String,
+    name: String,
+    muted: bool,
+    speaking: bool,
+    hand: bool,
+    camera: Option<Image>,
+    screen: Option<Image>,
+}
+
+/// Call state owned by the UI thread.
+struct UiCall {
+    window: slint::Weak<CallWindow>,
+    participants: Vec<Participant>,
+    tiles: Rc<VecModel<Tile>>,
+    people: Rc<VecModel<Person>>,
+    keys: Vec<VideoKey>,
+    started: Option<Instant>,
+    clock: slint::Timer,
+    toast_timer: slint::Timer,
+    handle: Option<CallHandle>,
+}
+
+thread_local! {
+    static CALL: RefCell<Option<UiCall>> = const { RefCell::new(None) };
+}
+
+pub fn run(config: Config) -> anyhow::Result<()> {
+    let window = CallWindow::new()?;
+    window.set_dark(config.dark);
+    window.set_call_title(SharedString::from(match config.mode {
+        Mode::Demo => "Team Prodotto · demo".to_string(),
+        _ => room_title(&config.room),
+    }));
+    window.set_encrypted(config.key.is_some());
+
+    let tiles = Rc::new(VecModel::<Tile>::default());
+    let people = Rc::new(VecModel::<Person>::default());
+    window.set_tiles(ModelRc::from(tiles.clone()));
+    window.set_people(ModelRc::from(people.clone()));
+
+    CALL.with(|c| {
+        *c.borrow_mut() = Some(UiCall {
+            window: window.as_weak(),
+            participants: vec![],
+            tiles,
+            people,
+            keys: vec![],
+            started: None,
+            clock: slint::Timer::default(),
+            toast_timer: slint::Timer::default(),
+            handle: None,
+        })
+    });
+
+    let config = Rc::new(config);
+    start_call(&window, &config);
+
+    let w = window.as_weak();
+    window.on_toggle_mic(move || {
+        let Some(w) = w.upgrade() else { return };
+        let on = !w.get_mic_on();
+        w.set_mic_on(on);
+        send(CallCommand::SetMicrophone(on));
+    });
+    let w = window.as_weak();
+    window.on_toggle_camera(move || {
+        let Some(w) = w.upgrade() else { return };
+        let on = !w.get_camera_on();
+        w.set_camera_on(on);
+        send(CallCommand::SetCamera(on));
+    });
+    let w = window.as_weak();
+    window.on_toggle_share(move || {
+        let Some(w) = w.upgrade() else { return };
+        let on = !w.get_sharing();
+        w.set_sharing(on);
+        send(CallCommand::SetScreenShare(on));
+    });
+    let w = window.as_weak();
+    window.on_toggle_hand(move || {
+        let Some(w) = w.upgrade() else { return };
+        let up = !w.get_hand_up();
+        w.set_hand_up(up);
+        with_call(|call| {
+            if let Some(p) = call.participants.iter_mut().find(|p| p.id == LOCAL_ID) {
+                p.hand = up;
+            }
+            call.refresh();
+        });
+    });
+    window.on_leave(|| send(CallCommand::Leave));
+    window.on_close_window(|| {
+        let _ = slint::quit_event_loop();
+    });
+    let w = window.as_weak();
+    let cfg = config.clone();
+    window.on_rejoin(move || {
+        let Some(w) = w.upgrade() else { return };
+        w.set_ended(false);
+        start_call(&w, &cfg);
+    });
+
+    window.run()?;
+    send(CallCommand::Leave);
+    Ok(())
+}
+
+fn room_title(room: &str) -> String {
+    let mut chars = room.chars();
+    match chars.next() {
+        Some(first) => first
+            .to_uppercase()
+            .chain(chars)
+            .collect::<String>()
+            .replace('-', " "),
+        None => "Chiamata".into(),
+    }
+}
+
+fn with_call<R>(f: impl FnOnce(&mut UiCall) -> R) -> Option<R> {
+    CALL.with(|c| c.borrow_mut().as_mut().map(f))
+}
+
+fn send(command: CallCommand) {
+    let handle = with_call(|call| call.handle.clone()).flatten();
+    if let Some(handle) = handle {
+        handle.send(command);
+    }
+}
+
+fn start_call(window: &CallWindow, config: &Config) {
+    window.set_mic_on(true);
+    window.set_camera_on(true);
+    window.set_sharing(false);
+    window.set_hand_up(false);
+    window.set_focus_mode(false);
+    window.set_featured(0);
+    window.set_elapsed("00:00".into());
+    with_call(|call| {
+        call.participants = vec![Participant {
+            id: LOCAL_ID.into(),
+            name: config.name.clone(),
+            muted: false,
+            speaking: false,
+            hand: false,
+            camera: None,
+            screen: None,
+        }];
+        call.started = None;
+        call.refresh();
+    });
+
+    let sink = make_sink();
+    let handle = match &config.mode {
+        Mode::Demo => Some(trillo_media::demo::start(sink)),
+        Mode::Server { url, secret } => {
+            window.set_status("Connessione in corso…".into());
+            connect_via_server(url.clone(), secret.clone(), config.clone(), sink);
+            None
+        }
+        Mode::Direct { url, token } => {
+            window.set_status("Connessione in corso…".into());
+            connect_livekit(url.clone(), token.clone(), config, sink)
+        }
+    };
+    with_call(|call| call.handle = handle);
+}
+
+/// Asks trillo-server for a token on a background thread, then joins.
+fn connect_via_server(server: String, secret: String, config: Config, sink: EventSink) {
+    std::thread::spawn(move || {
+        let request = trillo_protocol::CallTokenRequest {
+            room: config.room.clone(),
+            identity: identity_for(&config.name),
+            display_name: config.name.clone(),
+        };
+        let answer = ureq::post(format!("{server}{}", trillo_protocol::CALL_TOKEN_PATH))
+            .header(trillo_protocol::TEAM_SECRET_HEADER, &secret)
+            .send_json(&request)
+            .and_then(|mut res| {
+                res.body_mut()
+                    .read_json::<trillo_protocol::CallTokenResponse>()
+            });
+        match answer {
+            Ok(token) => {
+                let handle = connect_livekit(token.url, token.token, &config, sink);
+                let _ = slint::invoke_from_event_loop(move || {
+                    with_call(|call| call.handle = handle);
+                });
+            }
+            Err(e) => sink(CallEvent::Disconnected {
+                reason: format!("server non raggiungibile: {e}"),
+            }),
+        }
+    });
+}
+
+#[cfg(feature = "livekit")]
+fn connect_livekit(
+    url: String,
+    token: String,
+    config: &Config,
+    sink: EventSink,
+) -> Option<CallHandle> {
+    let e2ee_key = config
+        .key
+        .as_ref()
+        .map(|k| trillo_crypto::derive_call_key(k.as_bytes(), &config.room).to_vec());
+    Some(trillo_media::livekit_call::connect(
+        trillo_media::livekit_call::ConnectOptions {
+            url,
+            token,
+            e2ee_key,
+        },
+        sink,
+    ))
+}
+
+#[cfg(not(feature = "livekit"))]
+fn connect_livekit(
+    _url: String,
+    _token: String,
+    _config: &Config,
+    sink: EventSink,
+) -> Option<CallHandle> {
+    sink(CallEvent::Disconnected {
+        reason: trillo_media::MediaError::LiveKitDisabled.to_string(),
+    });
+    None
+}
+
+/// A stable id from the display name, until accounts exist (phase 3).
+fn identity_for(name: &str) -> String {
+    let base: String = name
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '-' })
+        .collect();
+    let host = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_default();
+    format!("{base}@{}", host.to_lowercase())
+}
+
+fn make_sink() -> EventSink {
+    let pending = Arc::new(PendingFrames::default());
+    Arc::new(move |event| match event {
+        CallEvent::Video(frame) => {
+            if frame.rgba.len() != (frame.width * frame.height * 4) as usize {
+                return;
+            }
+            let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                &frame.rgba,
+                frame.width,
+                frame.height,
+            );
+            let key = (frame.participant, frame.kind);
+            let first = pending
+                .frames
+                .lock()
+                .unwrap()
+                .insert(key.clone(), buffer)
+                .is_none();
+            if first {
+                let pending = pending.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let buffer = pending.frames.lock().unwrap().remove(&key);
+                    if let Some(buffer) = buffer {
+                        with_call(|call| call.set_video(&key, Some(Image::from_rgba8(buffer))));
+                    }
+                });
+            }
+        }
+        other => {
+            let _ = slint::invoke_from_event_loop(move || {
+                with_call(|call| call.apply(other));
+            });
+        }
+    })
+}
+
+impl UiCall {
+    fn apply(&mut self, event: CallEvent) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        match event {
+            CallEvent::Connected => {
+                window.set_status("".into());
+                self.started = Some(Instant::now());
+                let weak = self.window.clone();
+                self.clock.start(
+                    slint::TimerMode::Repeated,
+                    Duration::from_secs(1),
+                    move || {
+                        let elapsed = with_call(|c| c.started.map(|s| s.elapsed())).flatten();
+                        if let (Some(w), Some(e)) = (weak.upgrade(), elapsed) {
+                            let s = e.as_secs();
+                            let text = if s >= 3600 {
+                                format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+                            } else {
+                                format!("{:02}:{:02}", s / 60, s % 60)
+                            };
+                            w.set_elapsed(text.into());
+                        }
+                    },
+                );
+            }
+            CallEvent::ParticipantJoined { id, name } => {
+                if !self.participants.iter().any(|p| p.id == id) {
+                    self.participants.push(Participant {
+                        id,
+                        name,
+                        muted: false,
+                        speaking: false,
+                        hand: false,
+                        camera: None,
+                        screen: None,
+                    });
+                }
+            }
+            CallEvent::ParticipantLeft { id } => self.participants.retain(|p| p.id != id),
+            CallEvent::VideoEnded { participant, kind } => {
+                self.set_video(&(participant, kind), None);
+                return;
+            }
+            CallEvent::MicMuted { participant, muted } => {
+                if let Some(p) = self.participants.iter_mut().find(|p| p.id == participant) {
+                    p.muted = muted;
+                }
+            }
+            CallEvent::Speaking { participants } => {
+                for p in &mut self.participants {
+                    p.speaking = participants.contains(&p.id);
+                }
+            }
+            CallEvent::Warning(text) => {
+                tracing::warn!("{text}");
+                window.set_toast(text.into());
+                let weak = self.window.clone();
+                self.toast_timer.start(
+                    slint::TimerMode::SingleShot,
+                    Duration::from_secs(5),
+                    move || {
+                        if let Some(w) = weak.upgrade() {
+                            w.set_toast("".into());
+                        }
+                    },
+                );
+            }
+            CallEvent::Disconnected { reason } => {
+                self.clock.stop();
+                self.handle = None;
+                window.set_status("".into());
+                window.set_end_reason(reason.into());
+                window.set_ended(true);
+            }
+            CallEvent::Video(_) => {}
+        }
+        self.refresh();
+    }
+
+    fn set_video(&mut self, key: &VideoKey, image: Option<Image>) {
+        let Some(p) = self.participants.iter_mut().find(|p| p.id == key.0) else {
+            return;
+        };
+        let had = match key.1 {
+            VideoKind::Camera => std::mem::replace(&mut p.camera, image.clone()).is_some(),
+            VideoKind::Screen => std::mem::replace(&mut p.screen, image.clone()).is_some(),
+        };
+        // A new frame for a tile that already shows video: update that row only.
+        if had
+            && image.is_some()
+            && let Some(row) = self.keys.iter().position(|k| k == key)
+            && let Some(mut tile) = slint::Model::row_data(&*self.tiles, row)
+        {
+            tile.video = image.unwrap();
+            slint::Model::set_row_data(&*self.tiles, row, tile);
+            return;
+        }
+        self.refresh();
+    }
+
+    /// Rebuilds tiles and the people list from the participants.
+    fn refresh(&mut self) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        let mut keys = vec![];
+        let mut tiles = vec![];
+        // Shared screens first: they are what people look at.
+        for p in &self.participants {
+            if let Some(screen) = &p.screen {
+                keys.push((p.id.clone(), VideoKind::Screen));
+                tiles.push(Tile {
+                    id: p.id.clone().into(),
+                    name: format!("Schermo di {}", self.short_name(p)).into(),
+                    initials: initials(&p.name).into(),
+                    hue: hue_for(&p.id),
+                    video: screen.clone(),
+                    has_video: true,
+                    muted: false,
+                    speaking: false,
+                    hand: false,
+                    is_local: p.id == LOCAL_ID,
+                    is_screen: true,
+                });
+            }
+        }
+        for p in &self.participants {
+            keys.push((p.id.clone(), VideoKind::Camera));
+            tiles.push(Tile {
+                id: p.id.clone().into(),
+                name: self.short_name(p).into(),
+                initials: initials(&p.name).into(),
+                hue: hue_for(&p.id),
+                video: p.camera.clone().unwrap_or_default(),
+                has_video: p.camera.is_some(),
+                muted: p.muted,
+                speaking: p.speaking,
+                hand: p.hand,
+                is_local: p.id == LOCAL_ID,
+                is_screen: false,
+            });
+        }
+        let screens_before = self
+            .keys
+            .iter()
+            .filter(|k| k.1 == VideoKind::Screen)
+            .count();
+        let screens_now = keys.iter().filter(|k| k.1 == VideoKind::Screen).count();
+        if keys == self.keys {
+            for (row, tile) in tiles.into_iter().enumerate() {
+                slint::Model::set_row_data(&*self.tiles, row, tile);
+            }
+        } else {
+            self.tiles.set_vec(tiles);
+            self.keys = keys;
+        }
+        // A new shared screen goes big automatically.
+        if screens_now > screens_before {
+            window.set_featured(0);
+            window.set_focus_mode(true);
+        } else if screens_now < screens_before {
+            window.set_focus_mode(false);
+        }
+        let people: Vec<Person> = self
+            .participants
+            .iter()
+            .map(|p| Person {
+                name: p.name.clone().into(),
+                initials: initials(&p.name).into(),
+                hue: hue_for(&p.id),
+                muted: p.muted,
+                is_local: p.id == LOCAL_ID,
+            })
+            .collect();
+        self.people.set_vec(people);
+    }
+
+    fn short_name(&self, p: &Participant) -> String {
+        if p.id == LOCAL_ID {
+            "Tu".into()
+        } else {
+            p.name
+                .split_whitespace()
+                .next()
+                .unwrap_or(&p.name)
+                .to_string()
+        }
+    }
+}
+
+fn initials(name: &str) -> String {
+    name.split_whitespace()
+        .filter_map(|w| w.chars().next())
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect()
+}
+
+/// A soft, stable colour for each person.
+fn hue_for(id: &str) -> Color {
+    let hash = id
+        .bytes()
+        .fold(2166136261u32, |h, b| (h ^ b as u32).wrapping_mul(16777619));
+    let hue = (hash % 360) as f32;
+    let (r, g, b) = hsl_to_rgb(hue, 0.42, 0.56);
+    Color::from_rgb_u8(r, g, b)
+}
+
+fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (u8, u8, u8) {
+    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+    let hp = h / 60.0;
+    let x = c * (1.0 - (hp % 2.0 - 1.0).abs());
+    let (r, g, b) = match hp as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = l - c / 2.0;
+    let to = |v: f32| ((v + m) * 255.0).round() as u8;
+    (to(r), to(g), to(b))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initials_take_two_words() {
+        assert_eq!(initials("Luca Moretti"), "LM");
+        assert_eq!(initials("sara"), "S");
+        assert_eq!(initials("Anna Maria Rossi"), "AM");
+    }
+
+    #[test]
+    fn room_title_is_readable() {
+        assert_eq!(room_title("team-prodotto"), "Team prodotto");
+    }
+
+    #[test]
+    fn identity_is_lowercase_and_safe() {
+        assert!(identity_for("Luca Moretti").starts_with("luca-moretti@"));
+    }
+}

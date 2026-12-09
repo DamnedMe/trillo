@@ -1,0 +1,51 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/trillo-protocol",
+    "crates/trillo-crypto",
+    "crates/trillo-core",
+    "crates/trillo-media",
+    "apps/trillo-desktop",
+    "apps/trillo-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "UNLICENSED"
+publish = false
+
+[workspace.dependencies]
+trillo-protocol = { path = "crates/trillo-protocol" }
+trillo-crypto = { path = "crates/trillo-crypto" }
+trillo-core = { path = "crates/trillo-core" }
+trillo-media = { path = "crates/trillo-media", default-features = false }
+
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+slint = "1.19"
+slint-build = "1.19"
+livekit = "0.13"
+livekit-token = "0.6"
+axum = "0.8"
+hkdf = "0.13"
+sha2 = "0.11"
+nokhwa = { version = "0.10", features = ["input-native"] }
+ureq = { version = "3", features = ["json"] }
+futures-util = "0.3"
+image = { version = "0.25", default-features = false }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[profile.dev.package."*"]
+opt-level = 2

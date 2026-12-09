@@ -1,0 +1,35 @@
+[package]
+name = "trillo-desktop"
+description = "Trillo desktop app (Windows and Linux)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "trillo"
+path = "src/main.rs"
+
+[features]
+default = ["camera", "livekit"]
+camera = ["trillo-media/camera"]
+livekit = ["trillo-media/livekit"]
+
+[dependencies]
+trillo-protocol.workspace = true
+trillo-crypto.workspace = true
+trillo-core.workspace = true
+trillo-media.workspace = true
+anyhow.workspace = true
+slint.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+ureq.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

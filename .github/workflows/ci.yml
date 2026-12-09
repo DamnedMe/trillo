@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  # Fast checks that do not need libwebrtc.
+  check:
+    name: Formato, lint e test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Dipendenze di sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libfontconfig-dev libudev-dev libv4l-dev
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --no-default-features --features trillo-desktop/camera -- -D warnings
+      - run: cargo test --workspace --no-default-features --features trillo-desktop/camera
+
+  linux:
+    name: Linux (CachyOS e altre distro)
+    needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-release
+      - name: Dipendenze di sistema e clang 21 (richiesto da libwebrtc)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libfontconfig-dev libudev-dev libv4l-dev \
+            libasound2-dev libpulse-dev libva-dev libdrm-dev libgbm-dev libegl1-mesa-dev \
+            libxcomposite-dev libxdamage-dev libxfixes-dev libxrandr-dev libxtst-dev \
+            libpipewire-0.3-dev libspa-0.2-dev libglib2.0-dev
+          wget -q https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 21
+      - name: Compila
+        env:
+          CC: clang-21
+          CXX: clang++-21
+        run: cargo build --release -p trillo-desktop -p trillo-server
+      - name: Pacchetto
+        run: |
+          mkdir -p dist/trillo
+          cp target/release/trillo target/release/trillo-server dist/trillo/
+          cp README.md dist/trillo/
+          tar -C dist -czf trillo-linux-x86_64.tar.gz trillo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trillo-linux-x86_64
+          path: trillo-linux-x86_64.tar.gz
+
+  windows:
+    name: Windows 11
+    needs: check
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-release
+      - name: Compila
+        run: cargo build --release -p trillo-desktop -p trillo-server
+      - name: Pacchetto
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/trillo | Out-Null
+          Copy-Item target/release/trillo.exe, target/release/trillo-server.exe, README.md dist/trillo/
+          Compress-Archive -Path dist/trillo -DestinationPath trillo-windows-x86_64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trillo-windows-x86_64
+          path: trillo-windows-x86_64.zip

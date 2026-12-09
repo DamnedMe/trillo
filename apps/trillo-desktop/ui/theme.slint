@@ -1,0 +1,27 @@
+// Colours and sizes of the Trillo design (see the design canvas).
+// Light and dark themes; graphite accent, magenta reserved for the trillo.
+
+export global Theme {
+    in-out property <bool> dark: false;
+
+    out property <color> text: dark ? #F4F4F5 : #18181B;
+    out property <color> muted: dark ? #A1A1AA : #71717A;
+    // Glass islands: translucent over the pre-blurred background.
+    out property <color> glass: dark ? #FFFFFF12 : #FFFFFFB8;
+    out property <color> glass-border: dark ? #FFFFFF1A : #FFFFFFE0;
+    out property <color> glass-shadow: dark ? #00000080 : #14162814;
+    out property <color> button: dark ? #FFFFFF14 : #18181B0D;
+    out property <color> button-hover: dark ? #FFFFFF24 : #18181B17;
+    out property <color> button-on: dark ? #F4F4F5 : #18181B;
+    out property <color> button-on-text: dark ? #18181B : #FFFFFF;
+    out property <color> tile: dark ? #17171C : #DADDE6;
+    out property <color> danger: #E5484D;
+    out property <color> trillo: #DB2777;
+    out property <color> speaking: dark ? #F4F4F5 : #18181B;
+    out property <image> background: dark ? @image-url("assets/bg-dark.png") : @image-url("assets/bg-light.png");
+
+    out property <length> radius-island: 26px;
+    out property <length> radius-tile: 22px;
+    out property <duration> quick: 180ms;
+    out property <duration> smooth: 320ms;
+}
