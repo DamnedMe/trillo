@@ -423,7 +423,11 @@ impl UiCall {
                 keys.push((p.id.clone(), VideoKind::Screen));
                 tiles.push(Tile {
                     id: p.id.clone().into(),
-                    name: format!("Schermo di {}", self.short_name(p)).into(),
+                    name: if p.id == LOCAL_ID {
+                        "Il tuo schermo".into()
+                    } else {
+                        format!("Schermo di {}", self.short_name(p)).into()
+                    },
                     initials: initials(&p.name).into(),
                     hue: hue_for(&p.id),
                     video: screen.clone(),

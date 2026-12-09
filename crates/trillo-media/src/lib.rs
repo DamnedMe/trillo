@@ -141,7 +141,7 @@ pub fn start_local_video(
     let fake = std::env::var("TRILLO_FAKE_CAMERA").is_ok_and(|v| v == "1");
     if fake {
         return Some(LocalVideo::Synthetic(synth::Generator::start(
-            synth::Pattern::NoCamera,
+            synth::Pattern::Person { hue: 28.0, seed: 7 },
             on_frame,
         )));
     }

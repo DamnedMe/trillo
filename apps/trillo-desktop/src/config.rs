@@ -82,7 +82,7 @@ impl Config {
 fn default_name() -> String {
     std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
-        .unwrap_or_else(|_| "Io".to_string())
+        .unwrap_or_else(|_| "Ospite".to_string())
 }
 
 #[cfg(test)]
