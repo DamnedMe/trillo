@@ -2,3 +2,4 @@
 *.log
 .env
 /target-docsrs
+deploy/.env

@@ -1,0 +1,16 @@
+# TRILLO_SITE is the domain (automatic HTTPS certificate) or "http://" when
+# the server has no domain yet (plain HTTP on port 80, only for tests).
+{$TRILLO_SITE} {
+	encode gzip
+	# Trillo's own API.
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8080
+	}
+	handle /health {
+		reverse_proxy 127.0.0.1:8080
+	}
+	# Everything else is LiveKit signalling (WebSocket).
+	handle {
+		reverse_proxy 127.0.0.1:7880
+	}
+}

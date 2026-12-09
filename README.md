@@ -52,6 +52,10 @@ Su Windows (PowerShell) le variabili si impostano con `$env:TRILLO_TEAM_SECRET="
 `--key` attiva la cifratura end-to-end dei flussi audio e video: tutti devono usare la stessa frase.
 Il server e LiveKit non la vedono mai. Nella fase 3 la chiave arriverà dal gruppo MLS e l'opzione sparirà.
 
+## Server per il team
+
+Per installare LiveKit e `trillo-server` su un server (es. Oracle Cloud) vedi [`deploy/README.md`](deploy/README.md).
+
 ## Sviluppo
 
 ```sh

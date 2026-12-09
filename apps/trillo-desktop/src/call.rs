@@ -218,10 +218,20 @@ fn connect_via_server(server: String, secret: String, config: Config, sink: Even
                 });
             }
             Err(e) => sink(CallEvent::Disconnected {
-                reason: format!("server non raggiungibile: {e}"),
+                reason: server_error_text(&e),
             }),
         }
     });
+}
+
+/// Explains a failed token request in words the user can act on.
+fn server_error_text(e: &ureq::Error) -> String {
+    match e {
+        ureq::Error::StatusCode(401) => "codice del team errato: controlla --secret".into(),
+        ureq::Error::StatusCode(400) => "nome o stanza non validi".into(),
+        ureq::Error::StatusCode(code) => format!("il server ha risposto con errore {code}"),
+        other => format!("server non raggiungibile: {other}"),
+    }
 }
 
 #[cfg(feature = "livekit")]
