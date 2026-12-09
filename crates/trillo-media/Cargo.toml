@@ -15,6 +15,9 @@ camera = ["dep:nokhwa", "dep:zune-jpeg", "dep:zune-core"]
 # downloaded by the build script; on Linux it needs clang 21 or newer.
 livekit = ["dep:livekit", "dep:tokio", "dep:futures-util"]
 
+[build-dependencies]
+pkg-config = "0.3"
+
 [dependencies]
 trillo-protocol.workspace = true
 tracing.workspace = true

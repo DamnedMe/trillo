@@ -6697,6 +6697,7 @@ dependencies = [
  "futures-util",
  "livekit",
  "nokhwa",
+ "pkg-config",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
