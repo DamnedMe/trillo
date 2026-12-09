@@ -10,7 +10,7 @@ publish.workspace = true
 [features]
 default = ["camera", "livekit"]
 # Real webcam capture (Media Foundation on Windows, V4L2 on Linux).
-camera = ["dep:nokhwa"]
+camera = ["dep:nokhwa", "dep:zune-jpeg", "dep:zune-core"]
 # Real calls through a LiveKit server. Needs the prebuilt libwebrtc, which is
 # downloaded by the build script; on Linux it needs clang 21 or newer.
 livekit = ["dep:livekit", "dep:tokio", "dep:futures-util"]
@@ -20,6 +20,8 @@ trillo-protocol.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
 nokhwa = { workspace = true, optional = true }
+zune-jpeg = { workspace = true, optional = true }
+zune-core = { workspace = true, optional = true }
 livekit = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }

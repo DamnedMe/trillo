@@ -1,0 +1,4 @@
+# libwebrtc (LiveKit) is built with the static C runtime on Windows: link the
+# whole app the same way, or MSVC fails with LNK2038 (RuntimeLibrary mismatch).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

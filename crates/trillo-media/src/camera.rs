@@ -51,14 +51,8 @@ impl Webcam {
                 let res = camera.resolution();
                 let _ = ready_tx.send(Ok((res.width(), res.height())));
                 while !stop_flag.load(Ordering::Relaxed) {
-                    match camera
-                        .frame()
-                        .and_then(|buf| buf.decode_image::<RgbAFormat>())
-                    {
-                        Ok(img) => {
-                            let (w, h) = img.dimensions();
-                            on_frame(w, h, img.into_raw());
-                        }
+                    match camera.frame().map_err(|e| e.to_string()).and_then(to_rgba) {
+                        Ok((w, h, rgba)) => on_frame(w, h, rgba),
                         Err(e) => {
                             tracing::warn!("fotogramma della webcam perso: {e}");
                             std::thread::sleep(std::time::Duration::from_millis(50));
@@ -93,6 +87,33 @@ impl Webcam {
             }
         }
     }
+}
+
+/// Converts a camera frame to RGBA. MJPEG (what most webcams send at 720p)
+/// is decoded with zune-jpeg; raw formats go through nokhwa.
+fn to_rgba(buf: nokhwa::Buffer) -> Result<(u32, u32, Vec<u8>), String> {
+    if buf.source_frame_format() == FrameFormat::MJPEG {
+        return decode_jpeg(buf.buffer());
+    }
+    let img = buf
+        .decode_image::<RgbAFormat>()
+        .map_err(|e| e.to_string())?;
+    let (w, h) = img.dimensions();
+    Ok((w, h, img.into_raw()))
+}
+
+fn decode_jpeg(data: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    use zune_core::bytestream::ZCursor;
+    use zune_core::colorspace::ColorSpace;
+    use zune_core::options::DecoderOptions;
+
+    let options = DecoderOptions::default()
+        .jpeg_set_out_colorspace(ColorSpace::RGBA)
+        .set_strict_mode(false);
+    let mut decoder = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(data), options);
+    let pixels = decoder.decode().map_err(|e| e.to_string())?;
+    let (w, h) = decoder.dimensions().ok_or("JPEG senza dimensioni")?;
+    Ok((w as u32, h as u32, pixels))
 }
 
 fn unreachable_callback(e: String) -> ! {
