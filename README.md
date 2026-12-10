@@ -119,7 +119,7 @@ Documentazione in italiano, codice e commenti in inglese.
 2. `git tag v0.2.0 && git push origin v0.2.0` (il tag deve corrispondere alla versione).
 
 La CI compila gli installer, li firma e li carica sul server del team: le app installate si aggiornano entro
-qualche ora. Serve il segreto GitHub `TRILLO_UPDATE_SECRET` (una frase lunga a piacere, scelta una volta sola):
+qualche ora. Serve il segreto GitHub `TRILLO_UPDATE_SECRET` (una frase di almeno 20 caratteri, scelta una volta sola):
 vedi [ADR 010](docs/adr/010-aggiornamenti.md).
 
 ## Licenze di terze parti

@@ -71,7 +71,13 @@ jobs:
           TRILLO_UPDATE_SECRET: ${{ secrets.TRILLO_UPDATE_SECRET }}
         run: |
           if [ -n "$TRILLO_UPDATE_SECRET" ]; then
-            echo "TRILLO_UPDATE_PUBKEY=$(cargo run -q -p trillo-update --features cli --bin trillo-release -- pubkey)" >> "$GITHUB_ENV"
+            # A secret that is there but not usable must stop the build: it
+            # would otherwise come out without automatic updates, unnoticed.
+            if ! key=$(cargo run -q -p trillo-update --features cli --bin trillo-release -- pubkey); then
+              echo "::error::Il segreto TRILLO_UPDATE_SECRET non va bene: deve avere almeno 20 caratteri."
+              exit 1
+            fi
+            echo "TRILLO_UPDATE_PUBKEY=$key" >> "$GITHUB_ENV"
           else
             echo "TRILLO_UPDATE_PUBKEY=none" >> "$GITHUB_ENV"
             echo "::notice::Manca il segreto TRILLO_UPDATE_SECRET: build senza aggiornamenti automatici."
@@ -156,7 +162,13 @@ jobs:
           TRILLO_UPDATE_SECRET: ${{ secrets.TRILLO_UPDATE_SECRET }}
         run: |
           if [ -n "$TRILLO_UPDATE_SECRET" ]; then
-            echo "TRILLO_UPDATE_PUBKEY=$(cargo run -q -p trillo-update --features cli --bin trillo-release -- pubkey)" >> "$GITHUB_ENV"
+            # A secret that is there but not usable must stop the build: it
+            # would otherwise come out without automatic updates, unnoticed.
+            if ! key=$(cargo run -q -p trillo-update --features cli --bin trillo-release -- pubkey); then
+              echo "::error::Il segreto TRILLO_UPDATE_SECRET non va bene: deve avere almeno 20 caratteri."
+              exit 1
+            fi
+            echo "TRILLO_UPDATE_PUBKEY=$key" >> "$GITHUB_ENV"
           else
             echo "TRILLO_UPDATE_PUBKEY=none" >> "$GITHUB_ENV"
             echo "::notice::Manca il segreto TRILLO_UPDATE_SECRET: build senza aggiornamenti automatici."
@@ -207,7 +219,13 @@ jobs:
           TRILLO_UPDATE_SECRET: ${{ secrets.TRILLO_UPDATE_SECRET }}
         run: |
           if [ -n "$TRILLO_UPDATE_SECRET" ]; then
-            echo "TRILLO_UPDATE_PUBKEY=$(cargo run -q -p trillo-update --features cli --bin trillo-release -- pubkey)" >> "$GITHUB_ENV"
+            # A secret that is there but not usable must stop the build: it
+            # would otherwise come out without automatic updates, unnoticed.
+            if ! key=$(cargo run -q -p trillo-update --features cli --bin trillo-release -- pubkey); then
+              echo "::error::Il segreto TRILLO_UPDATE_SECRET non va bene: deve avere almeno 20 caratteri."
+              exit 1
+            fi
+            echo "TRILLO_UPDATE_PUBKEY=$key" >> "$GITHUB_ENV"
           else
             echo "TRILLO_UPDATE_PUBKEY=none" >> "$GITHUB_ENV"
             echo "::notice::Manca il segreto TRILLO_UPDATE_SECRET: build senza aggiornamenti automatici."
