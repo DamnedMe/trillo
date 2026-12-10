@@ -64,6 +64,8 @@ struct Ui {
     toast_timer: slint::Timer,
     /// Chat whose call is being prepared (token and key).
     pending_call: Option<String>,
+    /// A newer version, downloaded and ready to install.
+    update: Option<crate::update::Ready>,
     /// A colleague to call as soon as the direct chat with them is open.
     pending_direct_call: Option<(String, bool)>,
     calendar: Calendar,
@@ -126,6 +128,7 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
                 .remember_reminders(settings::data_dir().join("promemoria.txt")),
             toast_timer: slint::Timer::default(),
             pending_call: None,
+            update: None,
             pending_direct_call: None,
         })
     });
@@ -133,6 +136,17 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
         ui.calendar.start(|| {
             with_ui(Ui::calendar_tick);
         });
+        // Before `pending`, which tidies up after an installed update.
+        if let Some(done) = crate::update::just_installed() {
+            ui.toast(&match done.notes.trim() {
+                "" => format!("Trillo aggiornato alla versione {}", done.version),
+                notes => format!("Trillo {}: {notes}", done.version),
+            });
+        }
+        ui.update = crate::update::pending();
+        if let Some(r) = &ui.update {
+            ui.window.set_update_version(r.version.clone().into());
+        }
     });
     connect();
     Ok(())
@@ -411,6 +425,20 @@ fn wire(w: &MainWindow) {
             }
             ui.refresh_colleagues();
         });
+    });
+    w.on_apply_update(|| {
+        let Some(ready) = with_ui(|ui| ui.update.clone()).flatten() else {
+            return;
+        };
+        match crate::update::apply(&ready, false) {
+            // The installer waits for this window to close.
+            Ok(()) => {
+                let _ = slint::quit_event_loop();
+            }
+            Err(e) => {
+                with_ui(|ui| ui.toast(&format!("Aggiornamento non avviato: {e}"))).unwrap_or(())
+            }
+        }
     });
     w.on_open_settings(|| {
         let Some(settings) = with_ui(|ui| ui.settings.clone()) else {
@@ -769,6 +797,10 @@ impl Ui {
             }
             Event::Error(e) => self.toast(&e),
             Event::Notice(n) => self.toast(&n),
+            Event::UpdateReady(ready) => {
+                self.window.set_update_version(ready.version.clone().into());
+                self.update = Some(ready);
+            }
         }
     }
 

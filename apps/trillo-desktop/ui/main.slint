@@ -529,6 +529,9 @@ export component MainWindow inherits Window {
     in-out property <MessageMenu> deleting;
     // The chat of the whole team (empty until it exists).
     in property <string> team-chat;
+    // A newer Trillo downloaded and ready ("" when none).
+    in property <string> update-version;
+    callback apply-update();
 
     callback search(string);
     callback open-chat(string, bool);
@@ -646,6 +649,40 @@ export component MainWindow inherits Window {
                 tools := HorizontalLayout {
                     padding: 6px;
                     spacing: 4px;
+                    if root.update-version != "": Rectangle {
+                        width: upd-row.preferred-width + 30px;
+                        border-radius: 20px;
+                        background: Theme.button-on;
+                        opacity: upd-touch.has-hover ? 0.85 : 1;
+                        accessible-role: button;
+                        accessible-label: "Riavvia Trillo e installa la versione " + root.update-version;
+                        upd-row := HorizontalLayout {
+                            alignment: center;
+                            spacing: 8px;
+                            Path {
+                                y: (parent.height - self.height) / 2;
+                                width: 16px;
+                                height: 16px;
+                                commands: "M12 4v10m0 0-4-4m4 4 4-4M5 19h14";
+                                viewbox-width: 24;
+                                viewbox-height: 24;
+                                stroke: Theme.button-on-text;
+                                stroke-width: 2.2px;
+                                fill: transparent;
+                            }
+                            Text {
+                                text: "Aggiorna a " + root.update-version;
+                                color: Theme.button-on-text;
+                                font-size: 13px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                        upd-touch := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.apply-update(); }
+                        }
+                    }
                     IconButton { icon: Icons.widgets; label: "Mostra o nascondi i widget"; on: false; tint: Theme.text; clicked => { root.widgets-open = !root.widgets-open; } }
                     IconButton { icon: Icons.sidebar; label: "Espandi o comprimi l'elenco chat"; clicked => { root.list-open = !root.list-open; } }
                     IconButton {

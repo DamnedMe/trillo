@@ -21,6 +21,9 @@ new_sqlite_classes = ["Team"]
 [vars]
 # Replaced at deploy time with the URL of your LiveKit Cloud project.
 LIVEKIT_URL = "wss://example.livekit.cloud"
+# Public key that checks releases (ADR 010); CI sets it from TRILLO_UPDATE_SECRET.
+# Empty: no automatic updates.
+TRILLO_UPDATE_PUBKEY = ""
 
 # Secrets (set once, never in this file):
 #   npx wrangler secret put TRILLO_TEAM_SECRET

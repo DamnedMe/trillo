@@ -36,9 +36,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libfontconfig-dev libudev-dev libv4l-dev libasound2-dev
+      - name: Il tag corrisponde alla versione
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          V=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "trillo-desktop") | .version')
+          [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "::error::Il tag $GITHUB_REF_NAME non corrisponde alla versione $V di Cargo.toml"; exit 1; }
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --no-default-features --features trillo-desktop/camera,trillo-desktop/sound -- -D warnings
-      - run: cargo test --workspace --no-default-features --features trillo-desktop/camera,trillo-desktop/sound
+      - run: cargo clippy --workspace --all-targets --no-default-features --features trillo-desktop/camera,trillo-desktop/sound,trillo-update/cli -- -D warnings
+      - run: cargo test --workspace --no-default-features --features trillo-desktop/camera,trillo-desktop/sound,trillo-update/cli
 
   # The server on Cloudflare. Always built; deployed on every push to main
   # once the Cloudflare secrets exist (see deploy/cloudflare.md).
@@ -57,6 +62,20 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: worker
+      # The public half of the key that signs releases is built into the
+      # app and given to the server (ADR 010). Without the secret the app is
+      # built without automatic updates.
+      - name: Chiave degli aggiornamenti
+        shell: bash
+        env:
+          TRILLO_UPDATE_SECRET: ${{ secrets.TRILLO_UPDATE_SECRET }}
+        run: |
+          if [ -n "$TRILLO_UPDATE_SECRET" ]; then
+            echo "TRILLO_UPDATE_PUBKEY=$(cargo run -q -p trillo-update --features cli --bin trillo-release -- pubkey)" >> "$GITHUB_ENV"
+          else
+            echo "TRILLO_UPDATE_PUBKEY=none" >> "$GITHUB_ENV"
+            echo "::notice::Manca il segreto TRILLO_UPDATE_SECRET: build senza aggiornamenti automatici."
+          fi
       - run: cargo clippy -p trillo-worker --target wasm32-unknown-unknown --release -- -D warnings
       - name: Compila il Worker
         working-directory: apps/trillo-worker
@@ -70,15 +89,24 @@ jobs:
         working-directory: apps/trillo-worker
         run: |
           printf 'TRILLO_TEAM_SECRET=prova-ci\nLIVEKIT_API_KEY=prova\nLIVEKIT_API_SECRET=prova-ci-segreto\n' > .dev.vars
-          npx --yes wrangler@4 dev --port 8787 > wrangler.log 2>&1 &
+          release() { cargo run -q -p trillo-update --features cli --bin trillo-release -- "$@"; }
+          export TRILLO_UPDATE_SECRET=prova-ci-aggiornamenti-0123456789
+          npx --yes wrangler@4 dev --port 8787 --var "TRILLO_UPDATE_PUBKEY:$(release pubkey)" > wrangler.log 2>&1 &
           for i in $(seq 1 90); do curl -sf http://127.0.0.1:8787/health && break; sleep 2; done
           TRILLO_TEST_SERVER=http://127.0.0.1:8787 TRILLO_TEST_SECRET=prova-ci \
             cargo test -p trillo-core --test server -- --nocapture || { cat wrangler.log; exit 1; }
+          # Releases: CI's key publishes, any other key is refused.
+          head -c 300000 /dev/urandom > finto-setup
+          release publish --server http://127.0.0.1:8787 --version 9.9.9 --file linux-x86_64=finto-setup || { cat wrangler.log; exit 1; }
+          if TRILLO_UPDATE_SECRET=una-chiave-che-non-e-la-nostra-000 release publish --server http://127.0.0.1:8787 --version 9.9.10 --file linux-x86_64=finto-setup; then
+            echo "::error::Il server ha accettato una versione firmata con un'altra chiave"; exit 1
+          fi
       - name: Pubblica su Cloudflare
         if: env.CAN_DEPLOY == 'true'
         uses: cloudflare/wrangler-action@v4
         env:
           LIVEKIT_URL: ${{ vars.LIVEKIT_URL }}
+          TRILLO_UPDATE_PUBKEY: ${{ env.TRILLO_UPDATE_PUBKEY }}
           TRILLO_TEAM_SECRET: ${{ secrets.TRILLO_TEAM_SECRET }}
           LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
           LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
@@ -89,6 +117,7 @@ jobs:
           wranglerVersion: "4"
           vars: |
             LIVEKIT_URL
+            TRILLO_UPDATE_PUBKEY
           secrets: |
             TRILLO_TEAM_SECRET
             LIVEKIT_API_KEY
@@ -118,6 +147,20 @@ jobs:
           wget -q https://apt.llvm.org/llvm.sh
           chmod +x llvm.sh
           sudo ./llvm.sh 21
+      # The public half of the key that signs releases is built into the
+      # app and given to the server (ADR 010). Without the secret the app is
+      # built without automatic updates.
+      - name: Chiave degli aggiornamenti
+        shell: bash
+        env:
+          TRILLO_UPDATE_SECRET: ${{ secrets.TRILLO_UPDATE_SECRET }}
+        run: |
+          if [ -n "$TRILLO_UPDATE_SECRET" ]; then
+            echo "TRILLO_UPDATE_PUBKEY=$(cargo run -q -p trillo-update --features cli --bin trillo-release -- pubkey)" >> "$GITHUB_ENV"
+          else
+            echo "TRILLO_UPDATE_PUBKEY=none" >> "$GITHUB_ENV"
+            echo "::notice::Manca il segreto TRILLO_UPDATE_SECRET: build senza aggiornamenti automatici."
+          fi
       - name: Compila
         env:
           CC: clang-21
@@ -155,6 +198,20 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: windows-release
+      # The public half of the key that signs releases is built into the
+      # app and given to the server (ADR 010). Without the secret the app is
+      # built without automatic updates.
+      - name: Chiave degli aggiornamenti
+        shell: bash
+        env:
+          TRILLO_UPDATE_SECRET: ${{ secrets.TRILLO_UPDATE_SECRET }}
+        run: |
+          if [ -n "$TRILLO_UPDATE_SECRET" ]; then
+            echo "TRILLO_UPDATE_PUBKEY=$(cargo run -q -p trillo-update --features cli --bin trillo-release -- pubkey)" >> "$GITHUB_ENV"
+          else
+            echo "TRILLO_UPDATE_PUBKEY=none" >> "$GITHUB_ENV"
+            echo "::notice::Manca il segreto TRILLO_UPDATE_SECRET: build senza aggiornamenti automatici."
+          fi
       - name: Compila
         run: cargo build --release -p trillo-desktop -p trillo-server
       - name: Pacchetto
@@ -178,7 +235,8 @@ jobs:
           name: Trillo-Setup-Windows
           path: Trillo-Setup.exe
 
-  # A tag like v0.2.0 publishes both installers as a GitHub release.
+  # A tag like v0.2.0 publishes the release: the installers go to the team's
+  # server, signed, and every installed Trillo updates itself (ADR 010).
   release:
     name: Rilascio
     if: startsWith(github.ref, 'refs/tags/v')
@@ -187,10 +245,29 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-tool
       - uses: actions/download-artifact@v5
         with:
           pattern: Trillo-Setup-*
           merge-multiple: true
+      - name: Pubblica per gli aggiornamenti automatici
+        env:
+          TRILLO_UPDATE_SECRET: ${{ secrets.TRILLO_UPDATE_SECRET }}
+          TRILLO_SERVER_URL: ${{ vars.TRILLO_SERVER_URL || 'https://trillo.damiantateo.workers.dev' }}
+        run: |
+          if [ -z "$TRILLO_UPDATE_SECRET" ]; then
+            echo "::warning::Manca il segreto TRILLO_UPDATE_SECRET: versione non pubblicata per gli aggiornamenti automatici."
+            exit 0
+          fi
+          tar -xzf Trillo-Setup-Linux.tar.gz
+          cargo run -q -p trillo-update --features cli --bin trillo-release -- publish \
+            --server "$TRILLO_SERVER_URL" --version "${GITHUB_REF_NAME#v}" \
+            --notes "$(tr '\n' ' ' < NOVITA.txt | sed 's/ *$//')" \
+            --file windows-x86_64=Trillo-Setup.exe --file linux-x86_64=Trillo-Setup
       - uses: softprops/action-gh-release@v2
         with:
           files: |

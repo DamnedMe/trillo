@@ -14,5 +14,6 @@ In breve:
 - **Calendario**: le riunioni sono messaggi cifrati nella chat degli invitati (ADR 008).
 - **Hosting**: server su Cloudflare Workers, chiamate su LiveKit Cloud (ADR 006).
 - **Installer** Slint per utente, senza amministratore, uguale su Windows e Linux (`trillo-installer`, ADR 009).
+- **Aggiornamenti automatici** firmati dalla CI e distribuiti dal server del team (`trillo-update`, ADR 010).
 
 Le decisioni principali sono in [`adr/`](adr/).

@@ -136,7 +136,7 @@ component Step inherits Rectangle {
 }
 
 export component InstallerWindow inherits Window {
-    title: root.uninstalling ? "Disinstalla Trillo" : "Installa Trillo";
+    title: root.uninstalling ? "Disinstalla Trillo" : root.auto ? "Aggiorna Trillo" : "Installa Trillo";
     icon: @image-url("../../trillo-desktop/assets/trillo.png");
     width: 880px;
     height: 560px;
@@ -145,6 +145,9 @@ export component InstallerWindow inherits Window {
 
     // Removing Trillo instead of installing it.
     in property <bool> uninstalling;
+    // Started by the app with a downloaded release: no questions, straight
+    // to the progress bar, then the new version starts.
+    in property <bool> auto;
     // 0 welcome, 1 options, 2 working, 3 done
     in-out property <int> step: 0;
     in property <string> os-name;
@@ -172,9 +175,11 @@ export component InstallerWindow inherits Window {
     property <bool> busy: step == 2 && error == "";
     property <[string]> labels: uninstalling
         ? ["Conferma", "Rimozione", "Fatto"]
+        : auto ? ["Scaricato", "Aggiornamento", "Fatto"]
         : ["Benvenuto", "Opzioni", "Installazione", "Fatto"];
-    // Where the uninstaller is in the four steps (it has no options step).
-    property <int> mark: uninstalling ? (step == 0 ? 0 : step - 1) : step;
+    // Where the uninstaller and the updater are in the four steps (they
+    // have no options step).
+    property <int> mark: (uninstalling || auto) ? (step == 0 ? 0 : step - 1) : step;
     property <length> bob: 0;
     Timer {
         interval: 1200ms;
@@ -513,7 +518,7 @@ export component InstallerWindow inherits Window {
                 if root.step == 0 && root.uninstalling: Button { text: "Disinstalla"; danger: true; clicked => { root.start(); } }
                 if root.step == 0 && !root.uninstalling: Button { text: root.updating ? "Continua" : "Iniziamo"; primary: true; width: max(150px, self.min-width); clicked => { root.step = 1; } }
                 if root.step == 1: Button { text: root.updating ? "Aggiorna" : "Installa"; primary: true; width: max(150px, self.min-width); clicked => { root.start(); } }
-                if root.step == 2 && root.error == "": Button { text: root.uninstalling ? "Rimuovo…" : "Installo…"; primary: true; enabled: false; width: max(150px, self.min-width); }
+                if root.step == 2 && root.error == "": Button { text: root.uninstalling ? "Rimuovo…" : root.updating ? "Aggiorno…" : "Installo…"; primary: true; enabled: false; width: max(150px, self.min-width); }
                 if root.step == 2 && root.error != "": Button { text: "Chiudi"; clicked => { root.quit(); } }
                 if root.step == 2 && root.error != "": Button { text: "Riprova"; primary: true; clicked => { root.start(); } }
                 if root.step == 3 && (root.uninstalling || root.open-after): Button { text: "Chiudi"; primary: true; width: max(150px, self.min-width); clicked => { root.quit(); } }

@@ -181,6 +181,22 @@ pub fn data_dirs() -> Vec<PathBuf> {
     vec![data_home().join("trillo"), config_home().join("trillo")]
 }
 
+/// (autostart, desktop icon) as they are now.
+pub fn current_choices() -> (bool, bool) {
+    (
+        autostart_entry().exists(),
+        desktop_icon().is_some_and(|p| p.exists()),
+    )
+}
+
+pub fn is_running(pid: u32) -> bool {
+    // "pid (name) S …": a zombie (Z) has already closed its window and files.
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|s| s.rsplit_once(") ").map(|(_, rest)| !rest.starts_with('Z')))
+        .unwrap_or(false)
+}
+
 /// Closes a running Trillo so its file can be replaced cleanly.
 pub fn close_running() {
     let _ = std::process::Command::new("pkill")

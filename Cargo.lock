@@ -8187,7 +8187,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "getrandom 0.3.4",
  "rusqlite",
@@ -8205,7 +8205,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-crypto"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chacha20poly1305",
  "hkdf 0.13.0",
@@ -8224,15 +8224,17 @@ dependencies = [
 
 [[package]]
 name = "trillo-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "arboard",
  "chrono",
  "dirs",
+ "ed25519-dalek",
  "notify-rust",
  "rfd",
  "serde",
+ "serde_json",
  "slint",
  "slint-build",
  "tempfile",
@@ -8243,6 +8245,7 @@ dependencies = [
  "trillo-crypto",
  "trillo-media",
  "trillo-protocol",
+ "trillo-update",
  "ureq",
  "windows-sys 0.61.2",
  "winresource",
@@ -8250,7 +8253,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-installer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -8266,7 +8269,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-media"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cpal",
  "futures-util",
@@ -8282,7 +8285,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -8291,7 +8294,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -8308,7 +8311,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-tokens"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "hmac 0.13.0",
@@ -8320,14 +8323,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "trillo-worker"
-version = "0.1.0"
+name = "trillo-update"
+version = "0.2.0"
 dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "ed25519-dalek",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "ureq",
+]
+
+[[package]]
+name = "trillo-worker"
+version = "0.2.0"
+dependencies = [
+ "ed25519-dalek",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "trillo-protocol",
  "trillo-tokens",
+ "trillo-update",
  "wasm-bindgen",
  "worker",
 ]

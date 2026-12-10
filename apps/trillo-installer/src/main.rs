@@ -20,10 +20,19 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 slint::include_modules!();
 
 fn main() -> Result<(), slint::PlatformError> {
-    let uninstalling = std::env::args().any(|a| a == "--uninstall");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let uninstalling = args.iter().any(|a| a == "--uninstall");
+    // Started by the app (`--update --wait PID`): update it without asking.
+    let wait_pid: Option<u32> = args
+        .iter()
+        .position(|a| a == "--wait")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|p| p.parse().ok());
+    let minimized = args.iter().any(|a| a == "--minimized");
     let ui = InstallerWindow::new()?;
 
     let existing = install::installed();
+    let auto = !uninstalling && existing.is_some() && args.iter().any(|a| a == "--update");
     let dir = Arc::new(Mutex::new(
         existing
             .as_ref()
@@ -34,6 +43,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let app: Arc<Mutex<Option<PathBuf>>> = Arc::default();
 
     ui.set_uninstalling(uninstalling);
+    ui.set_auto(auto);
+    ui.set_open_after(auto);
     ui.set_windows(cfg!(windows));
     ui.set_os_name(if cfg!(windows) { "Windows 11" } else { "Linux" }.into());
     ui.set_version(install::VERSION.into());
@@ -92,15 +103,22 @@ fn main() -> Result<(), slint::PlatformError> {
             if uninstalling {
                 ui.set_tasks(tasks(install::uninstall_tasks(remove_data)));
             }
-            let opts = install::Options {
-                dir: dir.lock().unwrap().clone(),
-                autostart: ui.get_autostart(),
-                shortcut: ui.get_shortcut(),
+            let opts = if auto {
+                install::current_options(dir.lock().unwrap().clone())
+            } else {
+                install::Options {
+                    dir: dir.lock().unwrap().clone(),
+                    autostart: ui.get_autostart(),
+                    shortcut: ui.get_shortcut(),
+                }
             };
-            let open_after = ui.get_open_after();
+            let open_after = auto || ui.get_open_after();
             let weak = ui_weak.clone();
             let app = app.clone();
             std::thread::spawn(move || {
+                if let Some(pid) = wait_pid {
+                    install::wait_for(pid);
+                }
                 let progress = {
                     let weak = weak.clone();
                     move |task: usize, fraction: f32| {
@@ -126,9 +144,19 @@ fn main() -> Result<(), slint::PlatformError> {
                             ui.set_step(3);
                             if let Some(path) = installed {
                                 if open_after {
-                                    let _ = install::launch(&path);
+                                    let _ = install::launch(&path, auto && minimized);
                                 }
                                 *app.lock().unwrap() = Some(path);
+                                if auto {
+                                    // The new version is starting: a moment
+                                    // to read "aggiornato", then go.
+                                    slint::Timer::single_shot(
+                                        std::time::Duration::from_millis(1800),
+                                        || {
+                                            let _ = slint::quit_event_loop();
+                                        },
+                                    );
+                                }
                             }
                         }
                         Err(e) => ui.set_error(error_text(&e).into()),
@@ -142,7 +170,11 @@ fn main() -> Result<(), slint::PlatformError> {
         let app = app.clone();
         let ui = ui.as_weak();
         move || {
-            let launched = app.lock().unwrap().as_ref().map(|p| install::launch(p));
+            let launched = app
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(|p| install::launch(p, false));
             if let Some(Err(e)) = launched {
                 if let Some(ui) = ui.upgrade() {
                     ui.set_step(2);
@@ -157,6 +189,16 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.on_quit(|| {
         let _ = slint::quit_event_loop();
     });
+
+    if auto {
+        ui.set_step(2);
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(std::time::Duration::from_millis(300), move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.invoke_start();
+            }
+        });
+    }
 
     ui.run()
 }

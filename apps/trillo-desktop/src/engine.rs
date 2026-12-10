@@ -110,6 +110,8 @@ pub enum Command {
         answer: Rsvp,
     },
     Sync,
+    /// The updater downloaded a release (from its own thread).
+    UpdateReady(crate::update::Ready),
     Quit,
 }
 
@@ -169,6 +171,8 @@ pub enum Event {
     Error(String),
     /// Something worked; a short sentence for the user.
     Notice(String),
+    /// A newer Trillo is downloaded and checked.
+    UpdateReady(crate::update::Ready),
 }
 
 /// How to get an account.
@@ -221,6 +225,12 @@ fn run(start: Start, rx: Receiver<Command>, tx: Sender<Command>, emit: &dyn Fn(E
     };
     emit(Event::Ready {
         me: client.me().to_string(),
+    });
+
+    // Releases are checked with this device's account, on their own thread.
+    let update_tx = tx.clone();
+    crate::update::start(client.api().clone(), move |ready| {
+        let _ = update_tx.send(Command::UpdateReady(ready));
     });
 
     let _live = Live::start(
@@ -494,6 +504,10 @@ impl Engine<'_> {
                 .client
                 .answer_event(&chat, &event, answer)
                 .map_err(|e| format!("risposta non inviata: {e}")),
+            Command::UpdateReady(ready) => {
+                (self.emit)(Event::UpdateReady(ready));
+                Ok(())
+            }
             Command::Sync | Command::Quit => Ok(()),
         };
         if let Err(e) = result {

@@ -6,6 +6,7 @@ members = [
     "crates/trillo-core",
     "crates/trillo-media",
     "crates/trillo-tokens",
+    "crates/trillo-update",
     "apps/trillo-desktop",
     "apps/trillo-installer",
     "apps/trillo-server",
@@ -13,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.91"
 license = "UNLICENSED"
@@ -25,6 +26,7 @@ trillo-crypto = { path = "crates/trillo-crypto" }
 trillo-core = { path = "crates/trillo-core" }
 trillo-media = { path = "crates/trillo-media", default-features = false }
 trillo-tokens = { path = "crates/trillo-tokens" }
+trillo-update = { path = "crates/trillo-update" }
 
 anyhow = "1"
 thiserror = "2"

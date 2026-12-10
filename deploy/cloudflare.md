@@ -45,6 +45,7 @@ Scheda **Secrets** (*New repository secret*):
 | `LIVEKIT_API_KEY` | API Key di LiveKit |
 | `LIVEKIT_API_SECRET` | API Secret di LiveKit |
 | `TRILLO_TEAM_SECRET` | un codice lungo a scelta, da dare ai colleghi |
+| `TRILLO_UPDATE_SECRET` | una frase lunga a scelta (almeno 20 caratteri), da non dare a nessuno: firma gli aggiornamenti automatici ([ADR 010](../docs/adr/010-aggiornamenti.md)) |
 
 Scheda **Variables** (*New repository variable*):
 

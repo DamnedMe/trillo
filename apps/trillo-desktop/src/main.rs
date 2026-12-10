@@ -22,6 +22,7 @@ mod identity;
 mod notify;
 mod settings;
 mod setup;
+mod update;
 mod voice;
 
 slint::include_modules!();
@@ -57,6 +58,11 @@ fn main() -> anyhow::Result<()> {
         };
         call::open(config)?;
     } else if let Some(saved) = saved {
+        // A release downloaded last time: the installer takes over and
+        // starts the new version.
+        if update::apply_at_start(minimized) {
+            return Ok(());
+        }
         chat::open(saved)?;
         if minimized {
             chat::minimize();

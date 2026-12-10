@@ -24,6 +24,7 @@ Scritta in Rust, interfaccia in [Slint](https://slint.dev). Gira su Windows 11 e
 | `crates/trillo-core` | Logica dell'app senza interfaccia: account, gruppi, archivio locale, calendario, trilli |
 | `crates/trillo-media` | Webcam, condivisione schermo, collegamento a LiveKit, demo locale |
 | `crates/trillo-tokens` | Controllo delle richieste e token di chiamata (usato da server e Worker) |
+| `crates/trillo-update` | Aggiornamenti automatici: manifesto firmato e strumento di rilascio per la CI |
 | `apps/trillo-desktop` | L'app (binario `trillo`) |
 | `apps/trillo-installer` | L'installer per Windows e Linux (binario `trillo-setup`) |
 | `apps/trillo-server` | Server per lo sviluppo locale (binario `trillo-server`) |
@@ -39,7 +40,8 @@ Dall'ultima esecuzione della [CI](../../actions) (o dalla pagina dei rilasci, pe
 - **CachyOS e altre distro:** `Trillo-Setup-Linux`, estrai `Trillo-Setup` e aprilo (o `./Trillo-Setup` dal terminale).
 
 Non servono permessi di amministratore: Trillo si installa nella cartella dell'utente, con la voce nel menu,
-l'icona sul desktop e l'avvio automatico (si possono togliere). Per aggiornare basta avviare un installer più nuovo.
+l'icona sul desktop e l'avvio automatico (si possono togliere). Poi Trillo si aggiorna da solo: quando esce una
+versione la scarica e mostra "Aggiorna a…" in alto; un clic, o il prossimo avvio, e riparte aggiornato.
 Per disinstallare: "App installate" su Windows, oppure il clic destro sulla voce di Trillo nel menu di KDE.
 Dettagli in [ADR 009](docs/adr/009-installer.md).
 
@@ -97,6 +99,15 @@ La build completa (con LiveKit) scarica libwebrtc già compilata e su Linux rich
 La CI in `.github/workflows/ci.yml` mostra i pacchetti necessari.
 
 Documentazione in italiano, codice e commenti in inglese.
+
+## Pubblicare una versione
+
+1. Aggiorna `version` in `Cargo.toml` e scrivi le novità in una riga in `NOVITA.txt`.
+2. `git tag v0.2.0 && git push origin v0.2.0` (il tag deve corrispondere alla versione).
+
+La CI compila gli installer, li firma e li carica sul server del team: le app installate si aggiornano entro
+qualche ora. Serve il segreto GitHub `TRILLO_UPDATE_SECRET` (una frase lunga a piacere, scelta una volta sola):
+vedi [ADR 010](docs/adr/010-aggiornamenti.md).
 
 ## Licenze di terze parti
 

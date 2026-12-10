@@ -9,6 +9,8 @@
 //! Every SQL read-check-write below runs without an `.await` in between, so
 //! the Workers runtime never interleaves two requests inside it.
 
+mod updates;
+
 use sha2::{Digest, Sha256};
 use trillo_protocol::Presence;
 use trillo_protocol::api::*;
@@ -94,7 +96,8 @@ impl Team {
 
     fn migrate(&self) -> Result<()> {
         let sql = self.sql();
-        for stmt in SCHEMA.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+        let all = [SCHEMA, updates::SCHEMA].concat();
+        for stmt in all.split(';').map(str::trim).filter(|s| !s.is_empty()) {
             sql.exec(stmt, None)?;
         }
         Ok(())
@@ -112,6 +115,20 @@ impl Team {
                 .unwrap_or_default();
             let body: RegisterRequest = json_body(&mut req).await?;
             return self.register(&secret, body);
+        }
+
+        // Releases come from CI, which proves itself with the update key
+        // instead of a device token.
+        match (&method, parts.as_slice()) {
+            (Method::Put, ["api", "v1", "updates", "files", sha]) => {
+                let sha = sha.to_string();
+                return self.upload_update_file(&mut req, &sha).await;
+            }
+            (Method::Post, ["api", "v1", "updates"]) => {
+                let signed = json_body(&mut req).await?;
+                return self.publish_update(signed);
+            }
+            _ => {}
         }
 
         let caller = self.authenticate(&req)?;
@@ -164,6 +181,8 @@ impl Team {
                 self.store_blob(&caller, bytes)
             }
             (Method::Get, ["api", "v1", "blobs", id]) => self.load_blob(id),
+            (Method::Get, ["api", "v1", "updates"]) => self.latest_update(),
+            (Method::Get, ["api", "v1", "updates", "files", sha]) => self.update_file(sha),
             _ => Err(ApiError(404, "indirizzo sconosciuto")),
         }
     }

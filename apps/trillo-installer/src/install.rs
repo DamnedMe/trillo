@@ -63,6 +63,24 @@ pub fn installed() -> Option<Installed> {
     os::installed()
 }
 
+/// The choices made at install time, kept when updating.
+pub fn current_options(dir: PathBuf) -> Options {
+    let (autostart, shortcut) = os::current_choices();
+    Options {
+        dir,
+        autostart,
+        shortcut,
+    }
+}
+
+/// Waits (up to 20 seconds) for the app that started the update to close.
+pub fn wait_for(pid: u32) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while os::is_running(pid) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
+
 /// The app inside `dir`.
 pub fn app_path(dir: &Path) -> PathBuf {
     dir.join(if cfg!(windows) {
@@ -156,9 +174,11 @@ pub fn our_files(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Starts the installed app and returns at once.
-pub fn launch(app: &Path) -> Result<()> {
+/// Starts the installed app and returns at once; `minimized` as it was
+/// when an update began in the background.
+pub fn launch(app: &Path, minimized: bool) -> Result<()> {
     std::process::Command::new(app)
+        .args(minimized.then_some("--minimized"))
         .current_dir(app.parent().unwrap_or(Path::new(".")))
         .spawn()
         .with_context(|| format!("non riesco ad avviare {}", app.display()))?;

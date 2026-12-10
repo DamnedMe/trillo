@@ -277,6 +277,29 @@ pub fn data_dirs() -> Vec<PathBuf> {
         .collect()
 }
 
+/// (autostart, desktop shortcut) as they are now.
+pub fn current_choices() -> (bool, bool) {
+    (
+        get_string(RUN_KEY, "Trillo").is_some(),
+        desktop_link().is_some_and(|p| p.exists()),
+    )
+}
+
+pub fn is_running(pid: u32) -> bool {
+    use windows::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    };
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else {
+            return false;
+        };
+        let still = WaitForSingleObject(handle, 0) == WAIT_TIMEOUT;
+        let _ = CloseHandle(handle);
+        still
+    }
+}
+
 /// Asks a running Trillo to close (like clicking its X), then waits a bit.
 pub fn close_running() {
     use std::os::windows::process::CommandExt;
