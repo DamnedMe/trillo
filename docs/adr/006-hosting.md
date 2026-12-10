@@ -3,8 +3,8 @@
 **Stato:** accettata (10 dicembre 2026). Sostituisce la versione con Oracle Cloud.
 
 **Decisione.** Il server di Trillo è un Cloudflare Worker scritto in Rust (`apps/trillo-worker`).
-Oggi rilascia i token di chiamata; nella fase 3 ospiterà la casella dei messaggi cifrati MLS
-su Durable Objects e i file cifrati su R2. Le chiamate passano da LiveKit Cloud (piano Build gratuito),
+Rilascia i token di chiamata e ospita in un Durable Object la coda dei messaggi cifrati MLS
+e i file cifrati (vedi ADR 004 e 005; R2 più avanti, se servirà spazio). Le chiamate passano da LiveKit Cloud (piano Build gratuito),
 con la nostra interfaccia e cifratura end-to-end lato client.
 
 **Perché.** La VM Ampere di Oracle Always Free non era disponibile a Milano ("Out of capacity")

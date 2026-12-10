@@ -1,9 +1,12 @@
 //! End-to-end encryption for Trillo.
 //!
-//! Phase 3 adds the MLS groups (OpenMLS). Today this crate only holds the
-//! derivation of the call key, which the video-call prototype already uses:
-//! every participant derives the same frame key from a secret they share,
-//! so the media server forwards frames it cannot read.
+//! - [`mls`]: the MLS groups (OpenMLS) that encrypt every conversation.
+//! - [`files`]: per-file keys for shared files.
+//! - [`derive_call_key`]: the frame key of a call. Every participant derives
+//!   the same key, so the media server forwards frames it cannot read.
+
+pub mod files;
+pub mod mls;
 
 use hkdf::Hkdf;
 use sha2::Sha256;

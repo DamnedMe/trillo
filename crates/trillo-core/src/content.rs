@@ -1,0 +1,180 @@
+//! What travels inside an MLS application message.
+//!
+//! The server only sees ciphertext; once decrypted, every message is one
+//! [`Content`] serialised as JSON. New kinds can be added later: an older
+//! client shows them as "messaggio non supportato" instead of failing.
+
+use serde::{Deserialize, Serialize};
+use trillo_protocol::api::BlobId;
+
+/// A message identifier chosen by the sender, unique in the conversation.
+/// Replies, reactions, votes and edits point at it.
+pub type MessageId = String;
+
+/// One decrypted message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Content {
+    pub id: MessageId,
+    #[serde(flatten)]
+    pub body: Body,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Body {
+    /// Text, possibly a reply or a forward.
+    Text {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_to: Option<MessageId>,
+        /// Display name of the original author, when forwarded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        forwarded_from: Option<String>,
+    },
+    /// A file stored encrypted on the server.
+    File {
+        file: FileRef,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        caption: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        forwarded_from: Option<String>,
+    },
+    /// A voice message.
+    Voice { file: FileRef, duration_ms: u32 },
+    /// A poll.
+    Poll {
+        question: String,
+        options: Vec<String>,
+        /// More than one option may be picked.
+        multiple: bool,
+    },
+    /// A vote on a poll: the full current choice of this person (an empty
+    /// list withdraws the vote).
+    Vote { poll: MessageId, choices: Vec<u16> },
+    /// An emoji reaction; sending the same one again removes it.
+    Reaction { target: MessageId, emoji: String },
+    /// The nudge.
+    Trillo,
+    /// New text for one of my own messages.
+    Edit { target: MessageId, text: String },
+    /// Withdraws one of my own messages.
+    Delete { target: MessageId },
+    /// Name or photo of a group.
+    ChatMeta {
+        title: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        avatar: Option<FileRef>,
+    },
+    /// Read up to this message (read receipts).
+    Read { up_to: MessageId },
+    /// A kind this version does not know.
+    #[serde(other)]
+    Unsupported,
+}
+
+/// Where to download a file and how to open it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileRef {
+    pub blob: BlobId,
+    #[serde(with = "trillo_protocol::api::b64")]
+    pub key: Vec<u8>,
+    pub name: String,
+    pub size: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub mime: String,
+}
+
+impl Content {
+    pub fn new(body: Body) -> Self {
+        Self {
+            id: new_message_id(),
+            body,
+        }
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        serde_json::to_vec(self).expect("content always serialises")
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        serde_json::from_slice(bytes).ok()
+    }
+
+    /// One line for the chat list and notifications.
+    pub fn preview(&self) -> String {
+        match &self.body {
+            Body::Text { text, .. } => text.lines().next().unwrap_or_default().to_string(),
+            Body::File { file, .. } => format!("📎 {}", file.name),
+            Body::Voice { duration_ms, .. } => {
+                let s = duration_ms / 1000;
+                format!("🎤 Messaggio vocale ({}:{:02})", s / 60, s % 60)
+            }
+            Body::Poll { question, .. } => format!("📊 {question}"),
+            Body::Trillo => "Trillo!".into(),
+            Body::ChatMeta { title, .. } => format!("Nome del gruppo: {title}"),
+            Body::Unsupported => "Messaggio non supportato da questa versione".into(),
+            Body::Vote { .. }
+            | Body::Reaction { .. }
+            | Body::Edit { .. }
+            | Body::Delete { .. }
+            | Body::Read { .. } => String::new(),
+        }
+    }
+
+    /// Whether this message shows as its own bubble (votes, reactions and
+    /// edits change another message instead).
+    pub fn is_visible(&self) -> bool {
+        matches!(
+            self.body,
+            Body::Text { .. }
+                | Body::File { .. }
+                | Body::Voice { .. }
+                | Body::Poll { .. }
+                | Body::Trillo
+                | Body::ChatMeta { .. }
+                | Body::Unsupported
+        )
+    }
+}
+
+/// A random 128-bit id in hex.
+pub fn new_message_id() -> MessageId {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).expect("the OS random generator is available");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trip_and_unknown_kinds() {
+        let c = Content::new(Body::Text {
+            text: "ciao".into(),
+            reply_to: Some("abc".into()),
+            forwarded_from: None,
+        });
+        assert_eq!(Content::from_bytes(&c.to_bytes()), Some(c));
+
+        let future = br#"{"id":"x","type":"sticker","pack":"cip"}"#;
+        assert_eq!(Content::from_bytes(future).unwrap().body, Body::Unsupported);
+    }
+
+    #[test]
+    fn previews() {
+        let voice = Content::new(Body::Voice {
+            file: FileRef {
+                blob: "b".into(),
+                key: vec![1],
+                name: "v.ogg".into(),
+                size: 3,
+                mime: String::new(),
+            },
+            duration_ms: 75_000,
+        });
+        assert_eq!(voice.preview(), "🎤 Messaggio vocale (1:15)");
+        assert!(!Content::new(Body::Trillo).preview().is_empty());
+        assert_ne!(new_message_id(), new_message_id());
+    }
+}

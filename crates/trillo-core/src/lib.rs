@@ -1,9 +1,19 @@
 //! Trillo client logic without any user interface.
 //!
-//! Phase 3 moves chat state, sync and local storage here. For now it holds
-//! the rules that the call prototype needs and that a future mobile app must
-//! share with the desktop one.
+//! - [`client::Client`]: the chat engine of one device (account, MLS groups,
+//!   local archive, sync with the server).
+//! - [`content`]: what a decrypted message contains.
+//! - [`store`]: the local archive.
+//! - [`api`]: the server's HTTP API; [`live`]: its WebSocket notifications.
+//! - [`trillo`]: the nudge rules.
+//!
+//! A future mobile app reuses this crate as it is.
 
+pub mod api;
+pub mod client;
+pub mod content;
+pub mod live;
+pub mod store;
 pub mod trillo;
 
 pub use trillo_protocol::Presence;

@@ -1,0 +1,767 @@
+//! The local archive of one device: account, colleagues, chats, messages.
+//!
+//! Messages are kept decrypted here, so the file lives in the user's private
+//! folder (MLS cannot decrypt a message twice, so this is the only copy).
+
+use std::path::Path;
+
+use rusqlite::{Connection, OptionalExtension, params};
+use trillo_protocol::{
+    Presence,
+    api::{ChatId, ChatKind, UserId, UserInfo},
+};
+
+use crate::content::{Body, Content, MessageId};
+
+pub type StoreResult<T> = Result<T, rusqlite::Error>;
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS account (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  server TEXT NOT NULL, user_id TEXT NOT NULL, device_id TEXT NOT NULL,
+  token TEXT NOT NULL, cursor INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, presence TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT '', avatar TEXT, devices TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE IF NOT EXISTS chats (
+  id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL, last_at INTEGER NOT NULL,
+  last_preview TEXT NOT NULL DEFAULT '', unread INTEGER NOT NULL DEFAULT 0,
+  trillo INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0,
+  muted INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS chat_members (
+  chat_id TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (chat_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS messages (
+  chat_id TEXT NOT NULL, id TEXT NOT NULL, seq INTEGER NOT NULL,
+  sender TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL,
+  edited INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (chat_id, id)
+);
+CREATE INDEX IF NOT EXISTS messages_by_seq ON messages (chat_id, seq);
+CREATE TABLE IF NOT EXISTS reactions (
+  chat_id TEXT NOT NULL, target TEXT NOT NULL, user_id TEXT NOT NULL, emoji TEXT NOT NULL,
+  PRIMARY KEY (chat_id, target, user_id, emoji)
+);
+CREATE TABLE IF NOT EXISTS votes (
+  chat_id TEXT NOT NULL, poll TEXT NOT NULL, user_id TEXT NOT NULL, choices TEXT NOT NULL,
+  PRIMARY KEY (chat_id, poll, user_id)
+);
+CREATE TABLE IF NOT EXISTS reads (
+  chat_id TEXT NOT NULL, user_id TEXT NOT NULL, up_to_seq INTEGER NOT NULL,
+  PRIMARY KEY (chat_id, user_id)
+);
+";
+
+/// The account of this device on its server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Account {
+    pub server: String,
+    pub user_id: UserId,
+    pub device_id: String,
+    pub token: String,
+}
+
+/// A colleague.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct User {
+    pub id: UserId,
+    pub name: String,
+    pub presence: Presence,
+    pub status: String,
+    pub avatar: Option<String>,
+    pub devices: Vec<String>,
+}
+
+/// One row of the chat list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatSummary {
+    pub id: ChatId,
+    pub kind: ChatKind,
+    /// The group name, or the other person's name for a direct chat.
+    pub title: String,
+    pub members: Vec<UserId>,
+    pub last_at: i64,
+    pub last_preview: String,
+    pub unread: u32,
+    /// An unread trillo is waiting.
+    pub trillo: bool,
+    pub pinned: bool,
+    pub muted: bool,
+    /// False once this device left or was removed.
+    pub active: bool,
+}
+
+/// A message as the UI shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub chat_id: ChatId,
+    pub content: Content,
+    pub seq: u64,
+    pub sender: UserId,
+    pub at: i64,
+    pub edited: bool,
+    pub deleted: bool,
+    /// Emoji and who reacted with it.
+    pub reactions: Vec<(String, Vec<UserId>)>,
+    /// For polls: votes per option, and my own choice.
+    pub tally: Option<PollTally>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PollTally {
+    pub counts: Vec<u32>,
+    pub voters: u32,
+    pub mine: Vec<u16>,
+}
+
+pub struct Store {
+    db: Connection,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> StoreResult<Self> {
+        Self::from_connection(Connection::open(path)?)
+    }
+
+    pub fn in_memory() -> StoreResult<Self> {
+        Self::from_connection(Connection::open_in_memory()?)
+    }
+
+    fn from_connection(db: Connection) -> StoreResult<Self> {
+        db.pragma_update(None, "journal_mode", "WAL")?;
+        db.execute_batch(SCHEMA)?;
+        Ok(Self { db })
+    }
+
+    // ---- account ---------------------------------------------------------
+
+    pub fn account(&self) -> StoreResult<Option<Account>> {
+        self.db
+            .query_row(
+                "SELECT server, user_id, device_id, token FROM account WHERE id = 1",
+                [],
+                |r| {
+                    Ok(Account {
+                        server: r.get(0)?,
+                        user_id: r.get(1)?,
+                        device_id: r.get(2)?,
+                        token: r.get(3)?,
+                    })
+                },
+            )
+            .optional()
+    }
+
+    pub fn save_account(&self, a: &Account) -> StoreResult<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO account (id, server, user_id, device_id, token, cursor) \
+             VALUES (1, ?1, ?2, ?3, ?4, 0)",
+            params![a.server, a.user_id, a.device_id, a.token],
+        )?;
+        Ok(())
+    }
+
+    /// The last server event already handled.
+    pub fn cursor(&self) -> StoreResult<u64> {
+        Ok(self
+            .db
+            .query_row("SELECT cursor FROM account WHERE id = 1", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .optional()?
+            .unwrap_or(0) as u64)
+    }
+
+    pub fn set_cursor(&self, seq: u64) -> StoreResult<()> {
+        self.db
+            .execute("UPDATE account SET cursor = ?1 WHERE id = 1", [seq as i64])?;
+        Ok(())
+    }
+
+    // ---- colleagues ------------------------------------------------------
+
+    pub fn save_user(&self, u: &UserInfo) -> StoreResult<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO users (id, name, presence, status, avatar, devices) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                u.user_id,
+                u.display_name,
+                presence_name(u.presence),
+                u.status_text,
+                u.avatar,
+                serde_json::to_string(&u.devices).unwrap_or_default(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn users(&self) -> StoreResult<Vec<User>> {
+        let mut stmt = self.db.prepare(
+            "SELECT id, name, presence, status, avatar, devices FROM users ORDER BY name COLLATE NOCASE",
+        )?;
+        let rows = stmt.query_map([], user_row)?;
+        rows.collect()
+    }
+
+    pub fn user(&self, id: &str) -> StoreResult<Option<User>> {
+        self.db
+            .query_row(
+                "SELECT id, name, presence, status, avatar, devices FROM users WHERE id = ?1",
+                [id],
+                user_row,
+            )
+            .optional()
+    }
+
+    pub fn user_name(&self, id: &str) -> String {
+        self.user(id)
+            .ok()
+            .flatten()
+            .map(|u| u.name)
+            .unwrap_or_else(|| "Collega".into())
+    }
+
+    // ---- chats -----------------------------------------------------------
+
+    pub fn save_chat(&self, id: &str, kind: ChatKind, at: i64) -> StoreResult<()> {
+        self.db.execute(
+            "INSERT INTO chats (id, kind, created_at, last_at) VALUES (?1, ?2, ?3, ?3) \
+             ON CONFLICT(id) DO UPDATE SET active = 1",
+            params![id, kind_name(kind), at],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_members(&self, chat: &str, members: &[UserId]) -> StoreResult<()> {
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute("DELETE FROM chat_members WHERE chat_id = ?1", [chat])?;
+        for m in members {
+            tx.execute(
+                "INSERT OR IGNORE INTO chat_members (chat_id, user_id) VALUES (?1, ?2)",
+                [chat, m.as_str()],
+            )?;
+        }
+        tx.commit()
+    }
+
+    pub fn set_title(&self, chat: &str, title: &str) -> StoreResult<()> {
+        self.db
+            .execute("UPDATE chats SET title = ?2 WHERE id = ?1", [chat, title])?;
+        Ok(())
+    }
+
+    pub fn set_active(&self, chat: &str, active: bool) -> StoreResult<()> {
+        self.db.execute(
+            "UPDATE chats SET active = ?2 WHERE id = ?1",
+            params![chat, active as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_pinned(&self, chat: &str, pinned: bool) -> StoreResult<()> {
+        self.db.execute(
+            "UPDATE chats SET pinned = ?2 WHERE id = ?1",
+            params![chat, pinned as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_muted(&self, chat: &str, muted: bool) -> StoreResult<()> {
+        self.db.execute(
+            "UPDATE chats SET muted = ?2 WHERE id = ?1",
+            params![chat, muted as i64],
+        )?;
+        Ok(())
+    }
+
+    /// Clears the unread counter and the trillo mark.
+    pub fn mark_read(&self, chat: &str) -> StoreResult<()> {
+        self.db.execute(
+            "UPDATE chats SET unread = 0, trillo = 0 WHERE id = ?1",
+            [chat],
+        )?;
+        Ok(())
+    }
+
+    pub fn chats(&self, me: &str) -> StoreResult<Vec<ChatSummary>> {
+        let mut stmt = self.db.prepare(
+            "SELECT id, kind, title, last_at, last_preview, unread, trillo, pinned, muted, active \
+             FROM chats ORDER BY pinned DESC, trillo DESC, last_at DESC",
+        )?;
+        let rows: Vec<ChatSummary> = stmt
+            .query_map([], |r| {
+                Ok(ChatSummary {
+                    id: r.get(0)?,
+                    kind: kind_from(&r.get::<_, String>(1)?),
+                    title: r.get(2)?,
+                    members: vec![],
+                    last_at: r.get(3)?,
+                    last_preview: r.get(4)?,
+                    unread: r.get::<_, i64>(5)? as u32,
+                    trillo: r.get::<_, i64>(6)? != 0,
+                    pinned: r.get::<_, i64>(7)? != 0,
+                    muted: r.get::<_, i64>(8)? != 0,
+                    active: r.get::<_, i64>(9)? != 0,
+                })
+            })?
+            .collect::<StoreResult<_>>()?;
+        rows.into_iter()
+            .map(|mut c| {
+                c.members = self.members(&c.id)?;
+                if c.kind == ChatKind::Direct || c.title.is_empty() {
+                    let others: Vec<String> = c
+                        .members
+                        .iter()
+                        .filter(|m| m.as_str() != me)
+                        .map(|m| self.user_name(m))
+                        .collect();
+                    if c.kind == ChatKind::Direct || !others.is_empty() {
+                        c.title = if others.is_empty() {
+                            "Solo tu".into()
+                        } else {
+                            others.join(", ")
+                        };
+                    }
+                }
+                Ok(c)
+            })
+            .collect()
+    }
+
+    pub fn chat(&self, me: &str, id: &str) -> StoreResult<Option<ChatSummary>> {
+        Ok(self.chats(me)?.into_iter().find(|c| c.id == id))
+    }
+
+    pub fn members(&self, chat: &str) -> StoreResult<Vec<UserId>> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT user_id FROM chat_members WHERE chat_id = ?1 ORDER BY user_id")?;
+        let rows = stmt.query_map([chat], |r| r.get(0))?;
+        rows.collect()
+    }
+
+    /// The direct chat with this colleague, if there is one.
+    pub fn direct_chat_with(&self, me: &str, other: &str) -> StoreResult<Option<ChatId>> {
+        self.db
+            .query_row(
+                "SELECT c.id FROM chats c WHERE c.kind = 'direct' AND c.active = 1 \
+                 AND EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id = c.id AND m.user_id = ?1) \
+                 AND EXISTS (SELECT 1 FROM chat_members m WHERE m.chat_id = c.id AND m.user_id = ?2) \
+                 AND (SELECT COUNT(*) FROM chat_members m WHERE m.chat_id = c.id) = 2",
+                [me, other],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
+    // ---- messages --------------------------------------------------------
+
+    /// Stores a message and applies its effect. `mine` is true for messages
+    /// this device sent. Returns true if a new bubble appeared.
+    pub fn apply(
+        &self,
+        chat: &str,
+        content: &Content,
+        seq: u64,
+        sender: &str,
+        at: i64,
+        mine: bool,
+    ) -> StoreResult<bool> {
+        match &content.body {
+            Body::Reaction { target, emoji } => {
+                let removed = self.db.execute(
+                    "DELETE FROM reactions WHERE chat_id = ?1 AND target = ?2 AND user_id = ?3 AND emoji = ?4",
+                    [chat, target, sender, emoji],
+                )?;
+                if removed == 0 {
+                    self.db.execute(
+                        "INSERT INTO reactions (chat_id, target, user_id, emoji) VALUES (?1, ?2, ?3, ?4)",
+                        [chat, target, sender, emoji],
+                    )?;
+                }
+                Ok(false)
+            }
+            Body::Vote { poll, choices } => {
+                self.db.execute(
+                    "INSERT OR REPLACE INTO votes (chat_id, poll, user_id, choices) VALUES (?1, ?2, ?3, ?4)",
+                    [chat, poll, sender, &serde_json::to_string(choices).unwrap_or_default()],
+                )?;
+                Ok(false)
+            }
+            Body::Edit { target, text } => {
+                if let Some(mut original) = self.message_content(chat, target, sender)?
+                    && let Body::Text { text: old, .. } = &mut original.body
+                {
+                    *old = text.clone();
+                    self.db.execute(
+                        "UPDATE messages SET body = ?3, edited = 1 WHERE chat_id = ?1 AND id = ?2",
+                        [
+                            chat,
+                            target,
+                            &serde_json::to_string(&original).unwrap_or_default(),
+                        ],
+                    )?;
+                }
+                Ok(false)
+            }
+            Body::Delete { target } => {
+                self.db.execute(
+                    "UPDATE messages SET deleted = 1 WHERE chat_id = ?1 AND id = ?2 AND sender = ?3",
+                    [chat, target, sender],
+                )?;
+                Ok(false)
+            }
+            Body::Read { up_to } => {
+                if let Some(seq) = self.seq_of(chat, up_to)? {
+                    self.db.execute(
+                        "INSERT INTO reads (chat_id, user_id, up_to_seq) VALUES (?1, ?2, ?3) \
+                         ON CONFLICT(chat_id, user_id) DO UPDATE SET up_to_seq = MAX(up_to_seq, ?3)",
+                        params![chat, sender, seq as i64],
+                    )?;
+                }
+                Ok(false)
+            }
+            _ => {
+                let inserted = self.db.execute(
+                    "INSERT OR IGNORE INTO messages (chat_id, id, seq, sender, at, body) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        chat,
+                        content.id,
+                        seq as i64,
+                        sender,
+                        at,
+                        serde_json::to_string(content).unwrap_or_default()
+                    ],
+                )?;
+                if inserted == 0 {
+                    return Ok(false);
+                }
+                if let Body::ChatMeta { title, .. } = &content.body {
+                    self.set_title(chat, title)?;
+                }
+                let trillo = matches!(content.body, Body::Trillo) && !mine;
+                self.db.execute(
+                    "UPDATE chats SET last_at = MAX(last_at, ?2), last_preview = ?3, \
+                     unread = unread + ?4, trillo = MAX(trillo, ?5) WHERE id = ?1",
+                    params![chat, at, content.preview(), (!mine) as i64, trillo as i64],
+                )?;
+                Ok(true)
+            }
+        }
+    }
+
+    /// A system line, such as "Anna ha aggiunto Bruno".
+    pub fn system_message(&self, chat: &str, seq: u64, at: i64, text: &str) -> StoreResult<()> {
+        let content = Content {
+            id: format!("sys-{seq}"),
+            body: Body::Text {
+                text: text.to_string(),
+                reply_to: None,
+                forwarded_from: None,
+            },
+        };
+        self.db.execute(
+            "INSERT OR IGNORE INTO messages (chat_id, id, seq, sender, at, body) VALUES (?1, ?2, ?3, '', ?4, ?5)",
+            params![chat, content.id, seq as i64, at, serde_json::to_string(&content).unwrap_or_default()],
+        )?;
+        self.db.execute(
+            "UPDATE chats SET last_at = MAX(last_at, ?2), last_preview = ?3 WHERE id = ?1",
+            params![chat, at, text],
+        )?;
+        Ok(())
+    }
+
+    /// The last `limit` messages of a chat, oldest first, ending before `before_seq`.
+    pub fn messages(
+        &self,
+        chat: &str,
+        before_seq: Option<u64>,
+        limit: u32,
+        me: &str,
+    ) -> StoreResult<Vec<Message>> {
+        let mut stmt = self.db.prepare(
+            "SELECT id, seq, sender, at, body, edited, deleted FROM messages \
+             WHERE chat_id = ?1 AND seq < ?2 ORDER BY seq DESC, at DESC LIMIT ?3",
+        )?;
+        let before = before_seq.map(|s| s as i64).unwrap_or(i64::MAX);
+        let mut out: Vec<Message> = stmt
+            .query_map(params![chat, before, limit as i64], |r| {
+                let body: String = r.get(4)?;
+                Ok(Message {
+                    chat_id: chat.to_string(),
+                    content: serde_json::from_str(&body).unwrap_or(Content {
+                        id: r.get(0)?,
+                        body: Body::Unsupported,
+                    }),
+                    seq: r.get::<_, i64>(1)? as u64,
+                    sender: r.get(2)?,
+                    at: r.get(3)?,
+                    edited: r.get::<_, i64>(5)? != 0,
+                    deleted: r.get::<_, i64>(6)? != 0,
+                    reactions: vec![],
+                    tally: None,
+                })
+            })?
+            .collect::<StoreResult<_>>()?;
+        out.reverse();
+        for m in &mut out {
+            m.reactions = self.reactions(chat, &m.content.id)?;
+            if let Body::Poll { options, .. } = &m.content.body {
+                m.tally = Some(self.tally(chat, &m.content.id, options.len(), me)?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// How many other members have read up to `seq`.
+    pub fn read_by(&self, chat: &str, seq: u64, me: &str) -> StoreResult<u32> {
+        self.db.query_row(
+            "SELECT COUNT(*) FROM reads WHERE chat_id = ?1 AND up_to_seq >= ?2 AND user_id != ?3",
+            params![chat, seq as i64, me],
+            |r| r.get::<_, i64>(0).map(|n| n as u32),
+        )
+    }
+
+    fn reactions(&self, chat: &str, target: &str) -> StoreResult<Vec<(String, Vec<UserId>)>> {
+        let mut stmt = self.db.prepare(
+            "SELECT emoji, user_id FROM reactions WHERE chat_id = ?1 AND target = ?2 ORDER BY rowid",
+        )?;
+        let mut out: Vec<(String, Vec<UserId>)> = vec![];
+        for row in stmt.query_map([chat, target], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))? {
+            let (emoji, user) = row?;
+            match out.iter_mut().find(|(e, _)| *e == emoji) {
+                Some((_, users)) => users.push(user),
+                None => out.push((emoji, vec![user])),
+            }
+        }
+        Ok(out)
+    }
+
+    fn tally(&self, chat: &str, poll: &str, options: usize, me: &str) -> StoreResult<PollTally> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT user_id, choices FROM votes WHERE chat_id = ?1 AND poll = ?2")?;
+        let mut tally = PollTally {
+            counts: vec![0; options],
+            ..Default::default()
+        };
+        for row in stmt.query_map([chat, poll], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })? {
+            let (user, choices) = row?;
+            let choices: Vec<u16> = serde_json::from_str(&choices).unwrap_or_default();
+            if choices.is_empty() {
+                continue;
+            }
+            tally.voters += 1;
+            for c in &choices {
+                if let Some(n) = tally.counts.get_mut(*c as usize) {
+                    *n += 1;
+                }
+            }
+            if user == me {
+                tally.mine = choices;
+            }
+        }
+        Ok(tally)
+    }
+
+    fn message_content(&self, chat: &str, id: &str, sender: &str) -> StoreResult<Option<Content>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT body FROM messages WHERE chat_id = ?1 AND id = ?2 AND sender = ?3",
+                [chat, id, sender],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .and_then(|b| serde_json::from_str(&b).ok()))
+    }
+
+    fn seq_of(&self, chat: &str, id: &MessageId) -> StoreResult<Option<u64>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT seq FROM messages WHERE chat_id = ?1 AND id = ?2",
+                [chat, id.as_str()],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+            .map(|s| s as u64))
+    }
+}
+
+fn user_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<User> {
+    Ok(User {
+        id: r.get(0)?,
+        name: r.get(1)?,
+        presence: presence_from(&r.get::<_, String>(2)?),
+        status: r.get(3)?,
+        avatar: r.get(4)?,
+        devices: serde_json::from_str(&r.get::<_, String>(5)?).unwrap_or_default(),
+    })
+}
+
+fn presence_name(p: Presence) -> &'static str {
+    match p {
+        Presence::Automatic => "automatic",
+        Presence::Available => "available",
+        Presence::Busy => "busy",
+        Presence::DoNotDisturb => "do_not_disturb",
+        Presence::Away => "away",
+        Presence::Invisible => "invisible",
+    }
+}
+
+fn presence_from(s: &str) -> Presence {
+    match s {
+        "available" => Presence::Available,
+        "busy" => Presence::Busy,
+        "do_not_disturb" => Presence::DoNotDisturb,
+        "away" => Presence::Away,
+        "invisible" => Presence::Invisible,
+        _ => Presence::Automatic,
+    }
+}
+
+fn kind_name(k: ChatKind) -> &'static str {
+    match k {
+        ChatKind::Direct => "direct",
+        ChatKind::Group => "group",
+    }
+}
+
+fn kind_from(s: &str) -> ChatKind {
+    if s == "direct" {
+        ChatKind::Direct
+    } else {
+        ChatKind::Group
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(t: &str) -> Content {
+        Content::new(Body::Text {
+            text: t.into(),
+            reply_to: None,
+            forwarded_from: None,
+        })
+    }
+
+    fn user(id: &str, name: &str) -> UserInfo {
+        UserInfo {
+            user_id: id.into(),
+            display_name: name.into(),
+            presence: Presence::Busy,
+            status_text: "in riunione".into(),
+            avatar: None,
+            devices: vec!["d1".into()],
+        }
+    }
+
+    #[test]
+    fn chat_list_messages_reactions_polls() {
+        let s = Store::in_memory().unwrap();
+        s.save_user(&user("me", "Damian")).unwrap();
+        s.save_user(&user("anna", "Anna")).unwrap();
+        assert_eq!(s.user("anna").unwrap().unwrap().presence, Presence::Busy);
+
+        s.save_chat("c1", ChatKind::Direct, 10).unwrap();
+        s.set_members("c1", &["me".into(), "anna".into()]).unwrap();
+        assert_eq!(s.direct_chat_with("me", "anna").unwrap(), Some("c1".into()));
+
+        let hello = text("ciao");
+        assert!(s.apply("c1", &hello, 5, "anna", 20, false).unwrap());
+        assert!(
+            !s.apply("c1", &hello, 5, "anna", 20, false).unwrap(),
+            "duplicates ignored"
+        );
+        let poll = Content::new(Body::Poll {
+            question: "Pizza?".into(),
+            options: vec!["Sì".into(), "No".into()],
+            multiple: false,
+        });
+        s.apply("c1", &poll, 6, "me", 21, true).unwrap();
+        let vote = |user: &str, choices: Vec<u16>| {
+            let v = Content::new(Body::Vote {
+                poll: poll.id.clone(),
+                choices,
+            });
+            s.apply("c1", &v, 7, user, 22, false).unwrap();
+        };
+        vote("anna", vec![0]);
+        vote("me", vec![1]);
+        vote("anna", vec![1]);
+        let react = Content::new(Body::Reaction {
+            target: hello.id.clone(),
+            emoji: "👍".into(),
+        });
+        s.apply("c1", &react, 8, "me", 23, true).unwrap();
+        let edit = Content::new(Body::Edit {
+            target: hello.id.clone(),
+            text: "ciao a tutti".into(),
+        });
+        s.apply("c1", &edit, 9, "anna", 24, false).unwrap();
+
+        let chats = s.chats("me").unwrap();
+        assert_eq!(chats[0].title, "Anna");
+        assert_eq!(chats[0].unread, 1);
+        assert_eq!(chats[0].last_preview, "📊 Pizza?");
+
+        let msgs = s.messages("c1", None, 50, "me").unwrap();
+        assert_eq!(msgs.len(), 2);
+        assert!(msgs[0].edited);
+        assert!(matches!(&msgs[0].content.body, Body::Text { text, .. } if text == "ciao a tutti"));
+        assert_eq!(
+            msgs[0].reactions,
+            vec![("👍".to_string(), vec!["me".to_string()])]
+        );
+        assert_eq!(
+            msgs[1].tally,
+            Some(PollTally {
+                counts: vec![0, 2],
+                voters: 2,
+                mine: vec![1]
+            })
+        );
+
+        // Same reaction again removes it.
+        s.apply("c1", &react, 10, "me", 25, true).unwrap();
+        assert!(
+            s.messages("c1", None, 50, "me").unwrap()[0]
+                .reactions
+                .is_empty()
+        );
+
+        let read = Content::new(Body::Read {
+            up_to: poll.id.clone(),
+        });
+        s.apply("c1", &read, 11, "anna", 26, false).unwrap();
+        assert_eq!(s.read_by("c1", 6, "me").unwrap(), 1);
+        assert_eq!(s.read_by("c1", 7, "me").unwrap(), 0);
+    }
+
+    #[test]
+    fn trillo_floats_the_chat_until_read() {
+        let s = Store::in_memory().unwrap();
+        s.save_chat("a", ChatKind::Group, 1).unwrap();
+        s.save_chat("b", ChatKind::Group, 1).unwrap();
+        s.apply("a", &text("x"), 1, "anna", 100, false).unwrap();
+        s.apply("b", &Content::new(Body::Trillo), 2, "anna", 50, false)
+            .unwrap();
+        let chats = s.chats("me").unwrap();
+        assert_eq!(chats[0].id, "b");
+        assert!(chats[0].trillo);
+        s.mark_read("b").unwrap();
+        assert_eq!(s.chats("me").unwrap()[0].id, "a");
+    }
+}

@@ -56,6 +56,17 @@ jobs:
         run: |
           cargo install -q --locked "worker-build@^0.9"
           worker-build --release
+      # Three test clients chat end to end (MLS, files, polls, live
+      # notifications) against the Worker running locally: a server that
+      # breaks the chat is never published.
+      - name: Prova la chat completa sul server locale
+        working-directory: apps/trillo-worker
+        run: |
+          printf 'TRILLO_TEAM_SECRET=prova-ci\nLIVEKIT_API_KEY=prova\nLIVEKIT_API_SECRET=prova-ci-segreto\n' > .dev.vars
+          npx --yes wrangler@4 dev --port 8787 > wrangler.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8787/health && break; sleep 2; done
+          TRILLO_TEST_SERVER=http://127.0.0.1:8787 TRILLO_TEST_SECRET=prova-ci \
+            cargo test -p trillo-core --test server -- --nocapture || { cat wrangler.log; exit 1; }
       - name: Pubblica su Cloudflare
         if: env.CAN_DEPLOY == 'true'
         uses: cloudflare/wrangler-action@v4
