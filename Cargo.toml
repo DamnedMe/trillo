@@ -48,6 +48,8 @@ zune-jpeg = "0.5"
 zune-core = "0.5"
 ureq = { version = "3", features = ["json"] }
 futures-util = "0.3"
+toml = "1"
+dirs = "7"
 image = { version = "0.25", default-features = false }
 
 [profile.release]

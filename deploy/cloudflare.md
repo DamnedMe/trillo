@@ -61,12 +61,21 @@ comparire `ok`.
 
 ## 4. Sui PC del team
 
-```
-trillo --server https://trillo.<sottodominio>.workers.dev --secret CODICE --room team --name "Nome Cognome" --key "frase condivisa"
-```
+Al primo avvio Trillo chiede quattro dati e li salva nel profilo dell'utente:
 
-`--key` è la frase per la cifratura end-to-end della chiamata: deve essere
-uguale per tutti e non passa mai dal server. Nella fase 3 la sostituisce MLS.
+| Campo | Cosa scrivere |
+|---|---|
+| Il tuo nome | come ti vedono gli altri |
+| Indirizzo del server | `trillo.<sottodominio>.workers.dev` (`https://` si aggiunge da solo) |
+| Codice del team | il valore di `TRILLO_TEAM_SECRET` |
+| Frase segreta delle chiamate | una frase uguale per tutti: cifra audio e video e non passa mai dal server (nella fase 3 la sostituisce MLS) |
+
+"Entra" controlla subito server e codice, poi salva. Dai successivi avvii Trillo
+entra direttamente nella chiamata del team. Per cambiare i dati: "Impostazioni"
+sulla schermata di fine chiamata, oppure `trillo --setup`.
+
+Le impostazioni stanno in `%APPDATA%\Trillo\impostazioni.toml` (Windows) o
+`~/.config/trillo/impostazioni.toml` (Linux).
 
 ## Quanto dura il piano gratuito
 

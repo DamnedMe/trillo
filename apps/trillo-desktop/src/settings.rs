@@ -1,0 +1,184 @@
+//! Settings saved on first start, so Trillo opens straight into the call.
+//!
+//! Stored as TOML in the user's config folder:
+//! `%APPDATA%\Trillo\impostazioni.toml` on Windows,
+//! `~/.config/trillo/impostazioni.toml` on Linux.
+//!
+//! The team code and the call passphrase are stored in clear in the user's
+//! own profile, readable only by them on Linux. Phase 3 moves them to the
+//! system keyring when accounts and MLS arrive.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::Context;
+use serde::{Deserialize, Serialize};
+
+use crate::config::{Config, Mode};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    pub name: String,
+    pub server: String,
+    pub team_secret: String,
+    /// Passphrase for end-to-end encryption of calls; empty means none.
+    #[serde(default)]
+    pub call_key: String,
+    #[serde(default = "default_room")]
+    pub room: String,
+    #[serde(default)]
+    pub dark: bool,
+}
+
+fn default_room() -> String {
+    "team".into()
+}
+
+impl Settings {
+    /// Empty fields, with the name taken from the operating system.
+    pub fn first_start(dark: bool) -> Self {
+        Self {
+            name: crate::config::default_name(),
+            server: String::new(),
+            team_secret: String::new(),
+            call_key: String::new(),
+            room: default_room(),
+            dark,
+        }
+    }
+
+    /// Settings matching a running call, so they can be edited.
+    pub fn from_config(config: &Config) -> Self {
+        let mut s = load().unwrap_or_else(|| Self::first_start(config.dark));
+        if let Mode::Server { url, secret } = &config.mode {
+            s.server = url.clone();
+            s.team_secret = secret.clone();
+            s.name = config.name.clone();
+            s.room = config.room.clone();
+            s.call_key = config.key.clone().unwrap_or_default();
+        }
+        s.dark = config.dark;
+        s
+    }
+
+    /// Trims what the user typed; `https://` is added when missing.
+    pub fn normalized(mut self) -> Self {
+        self.name = self.name.trim().to_string();
+        self.team_secret = self.team_secret.trim().to_string();
+        let server = self.server.trim().trim_end_matches('/');
+        self.server = if server.is_empty() || server.contains("://") {
+            server.to_string()
+        } else {
+            format!("https://{server}")
+        };
+        if self.room.trim().is_empty() {
+            self.room = default_room();
+        }
+        self
+    }
+
+    pub fn to_config(&self) -> Config {
+        Config {
+            mode: Mode::Server {
+                url: self.server.clone(),
+                secret: self.team_secret.clone(),
+            },
+            room: self.room.clone(),
+            name: self.name.clone(),
+            key: (!self.call_key.is_empty()).then(|| self.call_key.clone()),
+            dark: self.dark,
+        }
+    }
+}
+
+fn path() -> Option<PathBuf> {
+    let dir = if cfg!(windows) { "Trillo" } else { "trillo" };
+    Some(dirs::config_dir()?.join(dir).join("impostazioni.toml"))
+}
+
+/// The saved settings, or `None` on first start (or if the file is unreadable).
+pub fn load() -> Option<Settings> {
+    let path = path()?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    match toml::from_str(&text) {
+        Ok(s) => Some(s),
+        Err(e) => {
+            tracing::warn!("impostazioni illeggibili in {}: {e}", path.display());
+            None
+        }
+    }
+}
+
+pub fn save(settings: &Settings) -> anyhow::Result<()> {
+    let path = path().context("cartella delle impostazioni non trovata")?;
+    write_to(&path, settings)
+}
+
+fn write_to(path: &Path, settings: &Settings) -> anyhow::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)
+            .with_context(|| format!("impossibile creare {}", dir.display()))?;
+    }
+    let text = toml::to_string_pretty(settings)?;
+    std::fs::write(path, text)
+        .with_context(|| format!("impossibile scrivere {}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Settings {
+        Settings {
+            name: " Luca Moretti ".into(),
+            server: "trillo.esempio.workers.dev/".into(),
+            team_secret: " codice ".into(),
+            call_key: "frase".into(),
+            room: "".into(),
+            dark: true,
+        }
+    }
+
+    #[test]
+    fn normalizing_trims_and_adds_https() {
+        let s = sample().normalized();
+        assert_eq!(s.name, "Luca Moretti");
+        assert_eq!(s.server, "https://trillo.esempio.workers.dev");
+        assert_eq!(s.team_secret, "codice");
+        assert_eq!(s.room, "team");
+        let local = Settings {
+            server: "http://192.168.1.10:8080".into(),
+            ..sample()
+        };
+        assert_eq!(local.normalized().server, "http://192.168.1.10:8080");
+    }
+
+    #[test]
+    fn settings_round_trip_through_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("trillo").join("impostazioni.toml");
+        let s = sample().normalized();
+        write_to(&path, &s).unwrap();
+        let back: Settings = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(back, s);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "only the owner may read the file");
+        }
+    }
+
+    #[test]
+    fn config_uses_the_key_only_when_set() {
+        let mut s = sample().normalized();
+        assert_eq!(s.to_config().key.as_deref(), Some("frase"));
+        s.call_key.clear();
+        assert_eq!(s.to_config().key, None);
+    }
+}

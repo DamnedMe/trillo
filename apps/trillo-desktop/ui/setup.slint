@@ -1,0 +1,254 @@
+// First start: the few settings Trillo needs before the first call.
+// Same glass look as the call screen. Shown again from "Impostazioni"
+// on the end-of-call card.
+
+import { Theme } from "theme.slint";
+import { Icons, Icon, Logo, Island } from "widgets.slint";
+
+// Labelled text field. `secret` hides the text, with an eye to show it.
+component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> hint;
+    in property <string> placeholder;
+    in property <bool> secret: false;
+    in-out property <string> text <=> input.text;
+    property <bool> reveal: false;
+    callback accepted();
+    callback edited();
+    spacing: 6px;
+
+    Text {
+        text: root.label;
+        color: Theme.text;
+        font-weight: 600;
+        font-size: 13px;
+    }
+    box := Rectangle {
+        height: 42px;
+        border-radius: 14px;
+        background: Theme.dark ? #FFFFFF0F : #FFFFFFCC;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.text : Theme.dark ? #FFFFFF1F : #18181B1F;
+        animate border-color { duration: Theme.quick; }
+        TouchArea {
+            mouse-cursor: MouseCursor.text;
+            clicked => { input.focus(); }
+        }
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: root.secret ? 6px : 14px;
+            spacing: 4px;
+            Rectangle {
+                input := TextInput {
+                    width: 100%;
+                    vertical-alignment: center;
+                    color: Theme.text;
+                    selection-background-color: Theme.dark ? #FFFFFF40 : #18181B30;
+                    font-size: 14px;
+                    single-line: true;
+                    input-type: root.secret && !root.reveal ? InputType.password : InputType.text;
+                    accessible-label: root.label;
+                    accepted => { root.accepted(); }
+                    edited => { root.edited(); }
+                }
+                if input.text == "": Text {
+                    x: 0;
+                    text: root.placeholder;
+                    color: Theme.muted;
+                    font-size: 14px;
+                    vertical-alignment: center;
+                }
+            }
+            if root.secret: Rectangle {
+                width: 32px;
+                Icon {
+                    name: root.reveal ? Icons.eye-off : Icons.eye;
+                    stroke: Theme.muted;
+                    width: 18px;
+                    height: 18px;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.reveal = !root.reveal; }
+                }
+                accessible-role: button;
+                accessible-label: root.reveal ? "Nascondi" : "Mostra";
+            }
+        }
+    }
+    if root.hint != "": Text {
+        text: root.hint;
+        color: Theme.muted;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+
+    public function focus-input() {
+        input.focus();
+    }
+}
+
+component PillButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 44px;
+    border-radius: 22px;
+    background: primary ? (enabled ? Theme.button-on : Theme.muted) : touch.has-hover ? Theme.button-hover : Theme.button;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { if enabled { root.clicked(); } }
+    Text {
+        text: root.label;
+        color: root.primary ? Theme.button-on-text : Theme.text;
+        font-weight: 700;
+    }
+    touch := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { if root.enabled { root.clicked(); } }
+    }
+}
+
+export component SetupWindow inherits Window {
+    title: "Trillo · Benvenuto";
+    preferred-width: 560px;
+    preferred-height: 760px;
+    min-width: 560px;
+    min-height: 700px;
+    icon: @image-url("../assets/trillo.png");
+    default-font-family: "Inter";
+    default-font-size: 14px;
+    background: Theme.dark ? #030304 : #E9ECF5;
+
+    in-out property <bool> dark <=> Theme.dark;
+    in-out property <string> name <=> name-field.text;
+    in-out property <string> server <=> server-field.text;
+    in-out property <string> team-secret <=> secret-field.text;
+    in-out property <string> call-key <=> key-field.text;
+    // True when editing saved settings rather than starting for the first time.
+    in property <bool> editing: false;
+    in property <bool> busy: false;
+    in-out property <string> error: "";
+
+    callback save();
+    callback demo();
+    callback cancel();
+
+    property <bool> complete: name-field.text != "" && server-field.text != "" && secret-field.text != "";
+
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: Theme.background;
+        image-fit: cover;
+    }
+
+    Island {
+        width: 460px;
+        height: card.preferred-height;
+        border-radius: 32px;
+        background: Theme.dark ? #17171CE6 : #FFFFFFE6;
+
+        // Theme switch in the corner.
+        Rectangle {
+            x: parent.width - 52px;
+            y: 16px;
+            width: 36px;
+            height: 36px;
+            border-radius: 18px;
+            background: theme-touch.has-hover ? Theme.button-hover : transparent;
+            Icon {
+                name: Theme.dark ? Icons.sun : Icons.moon;
+                stroke: Theme.muted;
+                width: 18px;
+                height: 18px;
+            }
+            theme-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { Theme.dark = !Theme.dark; }
+            }
+            accessible-role: button;
+            accessible-label: Theme.dark ? "Tema chiaro" : "Tema scuro";
+        }
+
+        card := VerticalLayout {
+            padding: 32px;
+            spacing: 16px;
+
+            VerticalLayout {
+                spacing: 6px;
+                Logo { width: 40px; height: 40px; }
+                Text {
+                    text: root.editing ? "Impostazioni" : "Benvenuto in Trillo";
+                    font-family: "Space Grotesk";
+                    font-weight: 700;
+                    font-size: 26px;
+                    color: Theme.text;
+                }
+                Text {
+                    text: root.editing
+                        ? "Le modifiche valgono dalla prossima chiamata."
+                        : "Bastano quattro dati, te li chiede solo la prima volta.";
+                    color: Theme.muted;
+                    wrap: word-wrap;
+                }
+            }
+
+            name-field := Field {
+                edited => { root.error = ""; }
+                label: "Il tuo nome";
+                placeholder: "Nome Cognome";
+                accepted => { server-field.focus-input(); }
+            }
+            server-field := Field {
+                edited => { root.error = ""; }
+                label: "Indirizzo del server";
+                placeholder: "https://trillo.esempio.workers.dev";
+                accepted => { secret-field.focus-input(); }
+            }
+            secret-field := Field {
+                edited => { root.error = ""; }
+                label: "Codice del team";
+                hint: "Te lo dà chi gestisce il team.";
+                secret: true;
+                accepted => { key-field.focus-input(); }
+            }
+            key-field := Field {
+                edited => { root.error = ""; }
+                label: "Frase segreta delle chiamate";
+                hint: "Uguale per tutti: cifra audio e video, il server non la vede mai.";
+                secret: true;
+                accepted => { if root.complete && !root.busy { root.save(); } }
+            }
+
+            if root.error != "": Text {
+                text: root.error;
+                color: Theme.danger;
+                font-weight: 500;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                padding-top: 4px;
+                PillButton {
+                    label: root.busy ? "Verifica in corso…" : root.editing ? "Salva ed entra" : "Entra";
+                    primary: true;
+                    enabled: root.complete && !root.busy;
+                    clicked => { root.save(); }
+                }
+                PillButton {
+                    width: 150px;
+                    label: root.editing ? "Annulla" : "Prova la demo";
+                    clicked => { root.editing ? root.cancel() : root.demo(); }
+                }
+            }
+        }
+    }
+
+    init => {
+        if name-field.text == "" { name-field.focus-input(); } else { server-field.focus-input(); }
+    }
+}

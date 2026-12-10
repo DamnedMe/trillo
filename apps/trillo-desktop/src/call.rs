@@ -7,6 +7,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -38,6 +39,8 @@ struct Participant {
 
 /// Call state owned by the UI thread.
 struct UiCall {
+    /// Keeps the window alive while the event loop runs.
+    strong: CallWindow,
     window: slint::Weak<CallWindow>,
     participants: Vec<Participant>,
     tiles: Rc<VecModel<Tile>>,
@@ -47,13 +50,20 @@ struct UiCall {
     clock: slint::Timer,
     toast_timer: slint::Timer,
     handle: Option<CallHandle>,
+    generation: u64,
 }
+
+/// Bumped for every call started, so late events of a call that was left
+/// (or of a window that was replaced) never reach the current one.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     static CALL: RefCell<Option<UiCall>> = const { RefCell::new(None) };
 }
 
-pub fn run(config: Config) -> anyhow::Result<()> {
+/// Opens a call window for `config` and starts the call. A call window that
+/// is already open (after "Impostazioni") is closed once the new one shows.
+pub fn open(config: Config) -> anyhow::Result<()> {
     let window = CallWindow::new()?;
     window.set_dark(config.dark);
     window.set_call_title(SharedString::from(match config.mode {
@@ -67,8 +77,17 @@ pub fn run(config: Config) -> anyhow::Result<()> {
     window.set_tiles(ModelRc::from(tiles.clone()));
     window.set_people(ModelRc::from(people.clone()));
 
+    window.show()?;
+    let previous = CALL.with(|c| c.borrow_mut().take());
+    if let Some(previous) = previous {
+        if let Some(handle) = &previous.handle {
+            handle.send(CallCommand::Leave);
+        }
+        let _ = previous.strong.hide();
+    }
     CALL.with(|c| {
         *c.borrow_mut() = Some(UiCall {
+            strong: window.clone_strong(),
             window: window.as_weak(),
             participants: vec![],
             tiles,
@@ -78,6 +97,7 @@ pub fn run(config: Config) -> anyhow::Result<()> {
             clock: slint::Timer::default(),
             toast_timer: slint::Timer::default(),
             handle: None,
+            generation: 0,
         })
     });
 
@@ -128,10 +148,50 @@ pub fn run(config: Config) -> anyhow::Result<()> {
         w.set_ended(false);
         start_call(&w, &cfg);
     });
-
-    window.run()?;
-    send(CallCommand::Leave);
+    let cfg = config.clone();
+    window.on_open_settings(move || {
+        let settings = crate::settings::Settings::from_config(&cfg);
+        if let Err(e) = crate::setup::open(settings, true) {
+            tracing::error!("impostazioni non aperte: {e}");
+        }
+    });
     Ok(())
+}
+
+/// Leaves the call, if any. Called once the event loop has ended.
+pub fn shutdown() {
+    send(CallCommand::Leave);
+}
+
+/// Asks the server for a call token.
+fn request_token(
+    server: &str,
+    secret: &str,
+    config: &Config,
+) -> Result<trillo_protocol::CallTokenResponse, ureq::Error> {
+    let request = trillo_protocol::CallTokenRequest {
+        room: config.room.clone(),
+        identity: identity_for(&config.name),
+        display_name: config.name.clone(),
+    };
+    ureq::post(format!("{server}{}", trillo_protocol::CALL_TOKEN_PATH))
+        .header(trillo_protocol::TEAM_SECRET_HEADER, secret)
+        .send_json(&request)
+        .and_then(|mut res| {
+            res.body_mut()
+                .read_json::<trillo_protocol::CallTokenResponse>()
+        })
+}
+
+/// Checks that the server answers and accepts the team code. Blocking:
+/// call it from a background thread.
+pub fn check_server(config: &Config) -> Result<(), String> {
+    match &config.mode {
+        Mode::Server { url, secret } => request_token(url, secret, config)
+            .map(|_| ())
+            .map_err(|e| server_error_text(&e)),
+        _ => Ok(()),
+    }
 }
 
 fn room_title(room: &str) -> String {
@@ -148,6 +208,16 @@ fn room_title(room: &str) -> String {
 
 fn with_call<R>(f: impl FnOnce(&mut UiCall) -> R) -> Option<R> {
     CALL.with(|c| c.borrow_mut().as_mut().map(f))
+}
+
+/// Like [`with_call`], but only while call `generation` is the current one.
+fn with_current_call<R>(generation: u64, f: impl FnOnce(&mut UiCall) -> R) -> Option<R> {
+    CALL.with(|c| {
+        c.borrow_mut()
+            .as_mut()
+            .filter(|call| call.generation == generation)
+            .map(f)
+    })
 }
 
 fn send(command: CallCommand) {
@@ -179,12 +249,20 @@ fn start_call(window: &CallWindow, config: &Config) {
         call.refresh();
     });
 
-    let sink = make_sink();
+    let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
+    with_call(|call| call.generation = generation);
+    let sink = make_sink(generation);
     let handle = match &config.mode {
         Mode::Demo => Some(trillo_media::demo::start(sink)),
         Mode::Server { url, secret } => {
             window.set_status("Connessione in corso…".into());
-            connect_via_server(url.clone(), secret.clone(), config.clone(), sink);
+            connect_via_server(
+                url.clone(),
+                secret.clone(),
+                config.clone(),
+                sink,
+                generation,
+            );
             None
         }
         Mode::Direct { url, token } => {
@@ -196,25 +274,26 @@ fn start_call(window: &CallWindow, config: &Config) {
 }
 
 /// Asks trillo-server for a token on a background thread, then joins.
-fn connect_via_server(server: String, secret: String, config: Config, sink: EventSink) {
+fn connect_via_server(
+    server: String,
+    secret: String,
+    config: Config,
+    sink: EventSink,
+    generation: u64,
+) {
     std::thread::spawn(move || {
-        let request = trillo_protocol::CallTokenRequest {
-            room: config.room.clone(),
-            identity: identity_for(&config.name),
-            display_name: config.name.clone(),
-        };
-        let answer = ureq::post(format!("{server}{}", trillo_protocol::CALL_TOKEN_PATH))
-            .header(trillo_protocol::TEAM_SECRET_HEADER, &secret)
-            .send_json(&request)
-            .and_then(|mut res| {
-                res.body_mut()
-                    .read_json::<trillo_protocol::CallTokenResponse>()
-            });
+        let answer = request_token(&server, &secret, &config);
         match answer {
             Ok(token) => {
                 let handle = connect_livekit(token.url, token.token, &config, sink);
                 let _ = slint::invoke_from_event_loop(move || {
-                    with_call(|call| call.handle = handle);
+                    let stale = with_current_call(generation, |call| call.handle = handle.clone());
+                    if stale.is_none() {
+                        // The user left or reconfigured while we were connecting.
+                        if let Some(handle) = handle {
+                            handle.send(CallCommand::Leave);
+                        }
+                    }
                 });
             }
             Err(e) => sink(CallEvent::Disconnected {
@@ -227,10 +306,10 @@ fn connect_via_server(server: String, secret: String, config: Config, sink: Even
 /// Explains a failed token request in words the user can act on.
 fn server_error_text(e: &ureq::Error) -> String {
     match e {
-        ureq::Error::StatusCode(401) => "codice del team errato: controlla --secret".into(),
+        ureq::Error::StatusCode(401) => "codice del team errato".into(),
         ureq::Error::StatusCode(400) => "nome o stanza non validi".into(),
         ureq::Error::StatusCode(code) => format!("il server ha risposto con errore {code}"),
-        other => format!("server non raggiungibile: {other}"),
+        other => format!("server non raggiungibile ({other}): controlla l'indirizzo"),
     }
 }
 
@@ -281,7 +360,7 @@ fn identity_for(name: &str) -> String {
     format!("{base}@{}", host.to_lowercase())
 }
 
-fn make_sink() -> EventSink {
+fn make_sink(generation: u64) -> EventSink {
     let pending = Arc::new(PendingFrames::default());
     Arc::new(move |event| match event {
         CallEvent::Video(frame) => {
@@ -305,14 +384,16 @@ fn make_sink() -> EventSink {
                 let _ = slint::invoke_from_event_loop(move || {
                     let buffer = pending.frames.lock().unwrap().remove(&key);
                     if let Some(buffer) = buffer {
-                        with_call(|call| call.set_video(&key, Some(Image::from_rgba8(buffer))));
+                        with_current_call(generation, |call| {
+                            call.set_video(&key, Some(Image::from_rgba8(buffer)))
+                        });
                     }
                 });
             }
         }
         other => {
             let _ = slint::invoke_from_event_loop(move || {
-                with_call(|call| call.apply(other));
+                with_current_call(generation, |call| call.apply(other));
             });
         }
     })

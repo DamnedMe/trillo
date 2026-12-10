@@ -3,6 +3,8 @@
 import { Theme } from "theme.slint";
 import { Icons, Icon, Logo, Island, RoundButton } from "widgets.slint";
 
+export { SetupWindow } from "setup.slint";
+
 import "fonts/Inter-400.ttf";
 import "fonts/Inter-500.ttf";
 import "fonts/Inter-600.ttf";
@@ -157,6 +159,7 @@ export component CallWindow inherits Window {
     callback leave();
     callback close-window();
     callback rejoin();
+    callback open-settings();
 
     // Layout of the stage (area between the top islands and the dock).
     property <length> pad: 10px;
@@ -439,7 +442,7 @@ export component CallWindow inherits Window {
         background: Theme.dark ? #030304C0 : #E9ECF5C0;
         Island {
             width: 420px;
-            height: 330px;
+            height: 360px;
             border-radius: 32px;
             background: Theme.dark ? #17171CF2 : #FFFFFFF2;
             VerticalLayout {
@@ -499,6 +502,16 @@ export component CallWindow inherits Window {
                         Text { text: "Chiudi"; color: Theme.text; font-weight: 600; }
                         TouchArea { mouse-cursor: pointer; clicked => { root.close-window(); } }
                     }
+                }
+                Text {
+                    text: "Impostazioni";
+                    color: Theme.muted;
+                    font-weight: 600;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    TouchArea { mouse-cursor: pointer; clicked => { root.open-settings(); } }
+                    accessible-role: button;
+                    accessible-label: "Impostazioni";
                 }
             }
         }

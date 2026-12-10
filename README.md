@@ -24,9 +24,11 @@ Scritta in Rust, interfaccia in [Slint](https://slint.dev). Gira su Windows 11 e
 Scarica l'archivio per il tuo sistema dall'ultima esecuzione della [CI](../../actions), estrailo e avvia `trillo` (o `trillo.exe`).
 La demo simula quattro colleghi e usa la tua webcam, se c'è.
 
+Al primo avvio scegli "Prova la demo", oppure:
+
 ```sh
-trillo            # tema chiaro
-trillo --dark     # tema scuro
+trillo --demo            # tema chiaro
+trillo --demo --dark     # tema scuro
 ```
 
 Senza webcam vedi le tue iniziali. Con `TRILLO_FAKE_CAMERA=1` l'app invia un'immagine generata al posto della webcam.
@@ -45,13 +47,14 @@ LIVEKIT_URL=ws://IP-DEL-PC:7880 \
 LIVEKIT_API_KEY=devkey LIVEKIT_API_SECRET=secret \
 trillo-server
 
-# 3. Su ogni PC del team
+# 3. Su ogni PC del team: avvia trillo e, al primo avvio, scrivi
+#    http://IP-DEL-PC:8080 come server e il codice del team. Oppure, senza salvare nulla:
 trillo --server http://IP-DEL-PC:8080 --secret un-codice-del-team --room prova --name "Mario Rossi" --key "frase segreta"
 ```
 
 Su Windows (PowerShell) le variabili si impostano con `$env:TRILLO_TEAM_SECRET="..."`.
 
-`--key` attiva la cifratura end-to-end dei flussi audio e video: tutti devono usare la stessa frase.
+La frase segreta (`--key`) attiva la cifratura end-to-end dei flussi audio e video: tutti devono usare la stessa frase.
 Il server e LiveKit non la vedono mai. Nella fase 3 la chiave arriverà dal gruppo MLS e l'opzione sparirà.
 
 ## Server per il team

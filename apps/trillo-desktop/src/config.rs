@@ -1,9 +1,12 @@
-//! Command-line options of the prototype.
+//! Command-line options, mostly for development. Normal starts use the
+//! settings saved by the first-start window (see `settings.rs`).
 
 use anyhow::{Context, bail};
 
 pub const USAGE: &str = "Uso:
-  trillo                                   demo senza server
+  trillo                                   chiamata con le impostazioni salvate (al primo avvio le chiede)
+  trillo --setup                           cambia le impostazioni
+  trillo --demo                            demo senza server
   trillo --server URL --secret CODICE --room STANZA --name \"Nome Cognome\" [--key FRASE]
   trillo --livekit URL --token TOKEN [--key FRASE]
 Opzioni: --dark (tema scuro)";
@@ -51,6 +54,7 @@ impl Config {
                 "--name" => name = Some(value("--name")?),
                 "--key" => key = Some(value("--key")?),
                 "--dark" => dark = true,
+                "--demo" => {}
                 "-h" | "--help" => bail!("Trillo, prototipo della videochiamata"),
                 other => bail!("opzione sconosciuta: {other}"),
             }
@@ -79,7 +83,7 @@ impl Config {
     }
 }
 
-fn default_name() -> String {
+pub fn default_name() -> String {
     std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
         .unwrap_or_else(|_| "Ospite".to_string())
