@@ -11,6 +11,6 @@ In breve:
 - **Chiamate** con LiveKit (SFU) e TURN di Cloudflare. I flussi sono cifrati end-to-end con una chiave
   che il server non conosce.
 - **Chat** cifrata end-to-end con MLS (OpenMLS). Il server vede solo dati cifrati.
-- **Hosting** su Oracle Cloud Always Free (regione UE).
+- **Hosting**: server su Cloudflare Workers, chiamate su LiveKit Cloud (ADR 006).
 
 Le decisioni principali sono in [`adr/`](adr/).

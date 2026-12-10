@@ -3,3 +3,7 @@
 .env
 /target-docsrs
 deploy/.env
+/apps/trillo-worker/build
+/apps/trillo-worker/.wrangler
+.dev.vars
+node_modules

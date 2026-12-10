@@ -33,6 +33,52 @@ jobs:
       - run: cargo clippy --workspace --all-targets --no-default-features --features trillo-desktop/camera -- -D warnings
       - run: cargo test --workspace --no-default-features --features trillo-desktop/camera
 
+  # The server on Cloudflare. Always built; deployed on every push to main
+  # once the Cloudflare secrets exist (see deploy/cloudflare.md).
+  worker:
+    name: Server su Cloudflare (Worker)
+    needs: check
+    runs-on: ubuntu-24.04
+    env:
+      CAN_DEPLOY: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && secrets.CLOUDFLARE_API_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: worker
+      - run: cargo clippy -p trillo-worker --target wasm32-unknown-unknown --release -- -D warnings
+      - name: Compila il Worker
+        working-directory: apps/trillo-worker
+        run: |
+          cargo install -q --locked "worker-build@^0.9"
+          worker-build --release
+      - name: Pubblica su Cloudflare
+        if: env.CAN_DEPLOY == 'true'
+        uses: cloudflare/wrangler-action@v4
+        env:
+          LIVEKIT_URL: ${{ vars.LIVEKIT_URL }}
+          TRILLO_TEAM_SECRET: ${{ secrets.TRILLO_TEAM_SECRET }}
+          LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
+          LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: apps/trillo-worker
+          wranglerVersion: "4"
+          vars: |
+            LIVEKIT_URL
+          secrets: |
+            TRILLO_TEAM_SECRET
+            LIVEKIT_API_KEY
+            LIVEKIT_API_SECRET
+      - name: Non pubblicato
+        if: env.CAN_DEPLOY != 'true'
+        run: echo "::notice::Worker compilato ma non pubblicato (manca il segreto CLOUDFLARE_API_TOKEN oppure non è un push su main)."
+
   linux:
     name: Linux (CachyOS e altre distro)
     needs: check

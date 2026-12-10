@@ -1,0 +1,18 @@
+[package]
+name = "trillo-worker"
+description = "Trillo server on Cloudflare Workers. For now it only hands out call tokens for LiveKit Cloud."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# Everything is WebAssembly-only: on the desktop targets this crate is empty,
+# so `cargo clippy --workspace` keeps working without the Workers SDK.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+trillo-protocol.workspace = true
+trillo-tokens.workspace = true
+worker = "0.9"

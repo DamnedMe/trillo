@@ -13,8 +13,10 @@ Scritta in Rust, interfaccia in [Slint](https://slint.dev). Gira su Windows 11 e
 | `crates/trillo-crypto` | Derivazione delle chiavi (oggi: chiave della chiamata; poi MLS) |
 | `crates/trillo-core` | Logica dell'app senza interfaccia (es. limite dei trilli) |
 | `crates/trillo-media` | Webcam, condivisione schermo, collegamento a LiveKit, demo locale |
+| `crates/trillo-tokens` | Controllo delle richieste e token di chiamata (usato da server e Worker) |
 | `apps/trillo-desktop` | L'app (binario `trillo`) |
-| `apps/trillo-server` | Il server del team (binario `trillo-server`) |
+| `apps/trillo-server` | Server per lo sviluppo locale (binario `trillo-server`) |
+| `apps/trillo-worker` | Il server del team su Cloudflare Workers |
 | `docs/` | Architettura e decisioni (ADR) |
 
 ## Provare la demo (senza server)
@@ -54,7 +56,8 @@ Il server e LiveKit non la vedono mai. Nella fase 3 la chiave arriverà dal grup
 
 ## Server per il team
 
-Per installare LiveKit e `trillo-server` su un server (es. Oracle Cloud) vedi [`deploy/README.md`](deploy/README.md).
+Il server del team gira su Cloudflare Workers e le chiamate su LiveKit Cloud, entrambi gratis: vedi [`deploy/cloudflare.md`](deploy/cloudflare.md).
+Chi preferisce una VM propria con LiveKit installato trova il kit in [`deploy/README.md`](deploy/README.md).
 
 ## Sviluppo
 

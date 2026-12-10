@@ -13,38 +13,25 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use livekit_token::{AccessToken, VideoGrants};
 use trillo_protocol::{CALL_TOKEN_PATH, CallTokenRequest, CallTokenResponse, TEAM_SECRET_HEADER};
+use trillo_tokens::Config;
 
-/// How long a call token stays valid. Joining must happen within this time.
-const TOKEN_TTL: Duration = Duration::from_secs(10 * 60);
-
-#[derive(Clone)]
-struct Config {
-    team_secret: String,
-    livekit_url: String,
-    api_key: String,
-    api_secret: String,
-}
-
-impl Config {
-    fn from_env() -> anyhow::Result<Self> {
-        let var =
-            |name: &str| std::env::var(name).with_context(|| format!("variabile {name} mancante"));
-        Ok(Self {
-            team_secret: var("TRILLO_TEAM_SECRET")?,
-            livekit_url: var("LIVEKIT_URL")?,
-            api_key: var("LIVEKIT_API_KEY")?,
-            api_secret: var("LIVEKIT_API_SECRET")?,
-        })
-    }
+fn config_from_env() -> anyhow::Result<Config> {
+    let var =
+        |name: &str| std::env::var(name).with_context(|| format!("variabile {name} mancante"));
+    Ok(Config {
+        team_secret: var("TRILLO_TEAM_SECRET")?,
+        livekit_url: var("LIVEKIT_URL")?,
+        api_key: var("LIVEKIT_API_KEY")?,
+        api_secret: var("LIVEKIT_API_SECRET")?,
+    })
 }
 
 fn app(config: Config) -> Router {
@@ -52,10 +39,6 @@ fn app(config: Config) -> Router {
         .route("/health", get(|| async { "ok" }))
         .route(CALL_TOKEN_PATH, post(call_token))
         .with_state(Arc::new(config))
-}
-
-fn valid_name(s: &str, max: usize) -> bool {
-    !s.trim().is_empty() && s.chars().count() <= max && !s.chars().any(char::is_control)
 }
 
 async fn call_token(
@@ -67,46 +50,20 @@ async fn call_token(
         .get(TEAM_SECRET_HEADER)
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default();
-    if !constant_time_eq(secret.as_bytes(), config.team_secret.as_bytes()) {
-        return Err((StatusCode::UNAUTHORIZED, "codice del team non valido"));
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default();
+    match trillo_tokens::issue(&config, secret, &req, now) {
+        Ok(res) => {
+            tracing::info!(room = %req.room, identity = %req.identity, "token di chiamata rilasciato");
+            Ok(Json(res))
+        }
+        Err(refusal) => Err((
+            StatusCode::from_u16(refusal.status).unwrap_or(StatusCode::BAD_REQUEST),
+            refusal.message,
+        )),
     }
-    if !valid_name(&req.room, 64)
-        || !valid_name(&req.identity, 64)
-        || !valid_name(&req.display_name, 80)
-    {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "stanza, identità o nome non validi",
-        ));
-    }
-    let token = AccessToken::with_api_key(&config.api_key, &config.api_secret)
-        .with_identity(&req.identity)
-        .with_name(&req.display_name)
-        .with_ttl(TOKEN_TTL)
-        .with_grants(VideoGrants {
-            room_join: true,
-            room: req.room.clone(),
-            can_publish: Some(true),
-            can_subscribe: Some(true),
-            ..Default::default()
-        })
-        .to_jwt()
-        .map_err(|e| {
-            tracing::error!("token LiveKit non creato: {e}");
-            (StatusCode::INTERNAL_SERVER_ERROR, "token non creato")
-        })?;
-    tracing::info!(room = %req.room, identity = %req.identity, "token di chiamata rilasciato");
-    Ok(Json(CallTokenResponse {
-        url: config.livekit_url.clone(),
-        token,
-    }))
-}
-
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 #[tokio::main]
@@ -116,7 +73,7 @@ async fn main() -> anyhow::Result<()> {
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
-    let config = Config::from_env()?;
+    let config = config_from_env()?;
     let bind: SocketAddr = std::env::var("TRILLO_BIND")
         .unwrap_or_else(|_| "0.0.0.0:8080".into())
         .parse()

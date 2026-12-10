@@ -5,14 +5,16 @@ members = [
     "crates/trillo-crypto",
     "crates/trillo-core",
     "crates/trillo-media",
+    "crates/trillo-tokens",
     "apps/trillo-desktop",
     "apps/trillo-server",
+    "apps/trillo-worker",
 ]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.90"
+rust-version = "1.91"
 license = "UNLICENSED"
 publish = false
 
@@ -21,6 +23,7 @@ trillo-protocol = { path = "crates/trillo-protocol" }
 trillo-crypto = { path = "crates/trillo-crypto" }
 trillo-core = { path = "crates/trillo-core" }
 trillo-media = { path = "crates/trillo-media", default-features = false }
+trillo-tokens = { path = "crates/trillo-tokens" }
 
 anyhow = "1"
 thiserror = "2"
@@ -36,6 +39,8 @@ livekit-token = "0.6"
 axum = "0.8"
 hkdf = "0.13"
 sha2 = "0.11"
+hmac = "0.13"
+base64 = "0.22"
 # Without the default "decoding" feature: it links mozjpeg, whose libjpeg
 # symbols clash with the copy inside libwebrtc. MJPEG is decoded with zune-jpeg.
 nokhwa = { version = "0.10", default-features = false, features = ["input-native"] }
@@ -53,3 +58,8 @@ panic = "abort"
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# wasm-bindgen reads a custom section that `strip` would remove; worker-build
+# shrinks the Worker with wasm-opt instead.
+[profile.release.package.trillo-worker]
+strip = false

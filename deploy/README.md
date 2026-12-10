@@ -1,4 +1,7 @@
-# Server di Trillo
+# Server di Trillo su una VM propria
+
+> La strada consigliata è [Cloudflare + LiveKit Cloud](cloudflare.md), senza macchine da gestire.
+> Questo kit serve se volete ospitare tutto su un vostro server.
 
 Un solo server Linux con IP pubblico (per esempio la VM gratuita di Oracle Cloud) ospita:
 

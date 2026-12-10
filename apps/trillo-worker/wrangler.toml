@@ -1,0 +1,19 @@
+# Cloudflare Worker for Trillo. Deployed by GitHub Actions (see
+# deploy/cloudflare.md); by hand: `npx wrangler deploy` from this folder.
+name = "trillo"
+main = "build/index.js"
+compatibility_date = "2026-12-01"
+# No custom domain for now: the Worker answers on trillo.<account>.workers.dev.
+workers_dev = true
+
+[build]
+command = "cargo install -q \"worker-build@^0.9\" && worker-build --release"
+
+[vars]
+# Replaced at deploy time with the URL of your LiveKit Cloud project.
+LIVEKIT_URL = "wss://example.livekit.cloud"
+
+# Secrets (set once, never in this file):
+#   npx wrangler secret put TRILLO_TEAM_SECRET
+#   npx wrangler secret put LIVEKIT_API_KEY
+#   npx wrangler secret put LIVEKIT_API_SECRET
