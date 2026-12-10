@@ -7,6 +7,7 @@ members = [
     "crates/trillo-media",
     "crates/trillo-tokens",
     "apps/trillo-desktop",
+    "apps/trillo-installer",
     "apps/trillo-server",
     "apps/trillo-worker",
 ]
@@ -66,6 +67,14 @@ lto = "thin"
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# The installer's build script compresses the whole app: a named override
+# also covers build dependencies, so that takes seconds instead of minutes.
+[profile.release.package.miniz_oxide]
+opt-level = 3
+
+[profile.release.package.sha2]
+opt-level = 3
 
 [profile.dev.package."*"]
 opt-level = 2

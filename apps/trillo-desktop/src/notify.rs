@@ -25,6 +25,10 @@ pub fn show(title: String, body: String, on_click: impl FnOnce() + Send + 'stati
                 .summary(&title)
                 .body(&body)
                 .timeout(notify_rust::Timeout::Milliseconds(8000));
+            #[cfg(windows)]
+            if crate::identity::installed_shortcut() {
+                n.app_id(crate::identity::APP_ID);
+            }
             #[cfg(all(unix, not(target_os = "macos")))]
             {
                 n.action("default", "Apri")

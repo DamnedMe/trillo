@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -132,6 +133,17 @@ jobs:
         with:
           name: trillo-linux-x86_64
           path: trillo-linux-x86_64.tar.gz
+      # The installer carries the app just built (see apps/trillo-installer).
+      # Inside a .tar.gz so it stays executable once downloaded.
+      - name: Installer
+        run: |
+          TRILLO_PAYLOAD=$PWD/target/release/trillo cargo build --release -p trillo-installer
+          mkdir -p setup && cp target/release/trillo-setup setup/Trillo-Setup
+          tar -C setup -czf Trillo-Setup-Linux.tar.gz Trillo-Setup
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Trillo-Setup-Linux
+          path: Trillo-Setup-Linux.tar.gz
 
   windows:
     name: Windows 11
@@ -155,3 +167,32 @@ jobs:
         with:
           name: trillo-windows-x86_64
           path: trillo-windows-x86_64.zip
+      - name: Installer
+        shell: pwsh
+        run: |
+          $env:TRILLO_PAYLOAD = "$PWD\target\release\trillo.exe"
+          cargo build --release -p trillo-installer
+          Copy-Item target/release/trillo-setup.exe Trillo-Setup.exe
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Trillo-Setup-Windows
+          path: Trillo-Setup.exe
+
+  # A tag like v0.2.0 publishes both installers as a GitHub release.
+  release:
+    name: Rilascio
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: Trillo-Setup-*
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            Trillo-Setup.exe
+            Trillo-Setup-Linux.tar.gz

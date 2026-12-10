@@ -18,6 +18,7 @@ mod call;
 mod chat;
 mod config;
 mod engine;
+mod identity;
 mod notify;
 mod settings;
 mod setup;
@@ -31,7 +32,12 @@ fn main() -> anyhow::Result<()> {
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // Started with the computer (the installer's autostart): open in the
+    // background, ready for messages and trilli.
+    let minimized = args.iter().any(|a| a == "--minimized");
+    args.retain(|a| a != "--minimized");
+    identity::set_process();
     let dark = args.iter().any(|a| a == "--dark");
     let saved = settings::load();
 
@@ -52,6 +58,9 @@ fn main() -> anyhow::Result<()> {
         call::open(config)?;
     } else if let Some(saved) = saved {
         chat::open(saved)?;
+        if minimized {
+            chat::minimize();
+        }
     } else {
         setup::open(settings::Settings::first_start(dark), false)?;
     }

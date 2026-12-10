@@ -3,7 +3,7 @@
 App desktop leggera per la messaggistica del team, con chiamate audio e video cifrate end-to-end.
 Scritta in Rust, interfaccia in [Slint](https://slint.dev). Gira su Windows 11 e Linux (Wayland e PipeWire).
 
-> Stato: **fase 4, calendario e riunioni.** Mancano le rifiniture finali e gli installer (fase 5).
+> Stato: **fase 5, installer e rifiniture.** Chat, chiamate e calendario sono pronti.
 
 ## Cosa fa
 
@@ -25,9 +25,23 @@ Scritta in Rust, interfaccia in [Slint](https://slint.dev). Gira su Windows 11 e
 | `crates/trillo-media` | Webcam, condivisione schermo, collegamento a LiveKit, demo locale |
 | `crates/trillo-tokens` | Controllo delle richieste e token di chiamata (usato da server e Worker) |
 | `apps/trillo-desktop` | L'app (binario `trillo`) |
+| `apps/trillo-installer` | L'installer per Windows e Linux (binario `trillo-setup`) |
 | `apps/trillo-server` | Server per lo sviluppo locale (binario `trillo-server`) |
 | `apps/trillo-worker` | Il server del team su Cloudflare Workers |
 | `docs/` | Architettura e decisioni (ADR) |
+
+## Installare
+
+Dall'ultima esecuzione della [CI](../../actions) (o dalla pagina dei rilasci, per le versioni `v…`) scarica:
+
+- **Windows 11:** `Trillo-Setup-Windows`, poi avvia `Trillo-Setup.exe`. Non è firmato: se compare
+  "PC protetto da Windows" scegli "Ulteriori informazioni" e poi "Esegui comunque".
+- **CachyOS e altre distro:** `Trillo-Setup-Linux`, estrai `Trillo-Setup` e aprilo (o `./Trillo-Setup` dal terminale).
+
+Non servono permessi di amministratore: Trillo si installa nella cartella dell'utente, con la voce nel menu,
+l'icona sul desktop e l'avvio automatico (si possono togliere). Per aggiornare basta avviare un installer più nuovo.
+Per disinstallare: "App installate" su Windows, oppure il clic destro sulla voce di Trillo nel menu di KDE.
+Dettagli in [ADR 009](docs/adr/009-installer.md).
 
 ## Provare la demo (senza server)
 

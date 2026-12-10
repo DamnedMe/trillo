@@ -13,5 +13,6 @@ In breve:
 - **Chat** cifrata end-to-end con MLS (OpenMLS). Il server vede solo dati cifrati.
 - **Calendario**: le riunioni sono messaggi cifrati nella chat degli invitati (ADR 008).
 - **Hosting**: server su Cloudflare Workers, chiamate su LiveKit Cloud (ADR 006).
+- **Installer** Slint per utente, senza amministratore, uguale su Windows e Linux (`trillo-installer`, ADR 009).
 
 Le decisioni principali sono in [`adr/`](adr/).

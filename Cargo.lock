@@ -8244,6 +8244,23 @@ dependencies = [
  "trillo-media",
  "trillo-protocol",
  "ureq",
+ "windows-sys 0.61.2",
+ "winresource",
+]
+
+[[package]]
+name = "trillo-installer"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "dirs",
+ "flate2",
+ "rfd",
+ "sha2 0.11.3",
+ "slint",
+ "slint-build",
+ "tempfile",
+ "windows",
  "winresource",
 ]
 

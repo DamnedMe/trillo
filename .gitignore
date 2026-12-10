@@ -7,3 +7,4 @@ deploy/.env
 /apps/trillo-worker/.wrangler
 .dev.vars
 node_modules
+/target-win

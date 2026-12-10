@@ -86,6 +86,7 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
         return Ok(());
     }
     let window = MainWindow::new()?;
+    crate::identity::name_windows();
     window.set_dark(settings.dark);
     let pane_model = Rc::new(VecModel::<PaneData>::default());
     let chat_model = Rc::new(VecModel::<ChatItem>::default());
@@ -144,6 +145,15 @@ pub fn close() {
         }
         let _ = ui.window.hide();
     }
+}
+
+/// Sends the window to the taskbar right after start (autostart with the
+/// computer). A moment later, because a window that is not on screen yet
+/// ignores the request on some desktops.
+pub fn minimize() {
+    slint::Timer::single_shot(std::time::Duration::from_millis(400), || {
+        with_ui(|ui| ui.window.window().set_minimized(true));
+    });
 }
 
 pub fn shutdown() {

@@ -1,0 +1,525 @@
+// The installer (board "Installer" of the design canvas): one window,
+// four steps on the left, the same look on Windows and CachyOS. With
+// `--uninstall` the same window removes Trillo.
+
+import { Palette } from "std-widgets.slint";
+
+import "../../trillo-desktop/ui/fonts/Inter-400.ttf";
+import "../../trillo-desktop/ui/fonts/Inter-600.ttf";
+import "../../trillo-desktop/ui/fonts/Inter-700.ttf";
+import "../../trillo-desktop/ui/fonts/SpaceGrotesk-700.ttf";
+
+global T {
+    in-out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> win: dark ? #121318 : #FFFFFF;
+    out property <color> side: dark ? #0B0C10 : #F3F4F8;
+    out property <color> text: dark ? #F2F3F7 : #14161F;
+    out property <color> muted: dark ? #A3A9B7 : #5B6170;
+    out property <color> card2: dark ? #FFFFFF0F : #14161F0D;
+    out property <color> card2-hover: dark ? #FFFFFF1A : #14161F17;
+    out property <color> solid: dark ? #1C1D24 : #FFFFFF;
+    out property <color> edge: dark ? #FFFFFF14 : #14161F14;
+    out property <color> accent: dark ? #F4F4F5 : #18181B;
+    out property <color> accent2: dark ? #A1A1AA : #71717A;
+    out property <color> btn: dark ? #F4F4F5 : #18181B;
+    out property <color> btn-text: dark ? #09090B : #FFFFFF;
+    out property <color> done: dark ? #22C55E : #16A34A;
+    out property <color> danger: #E5484D;
+}
+
+// The app icon: graphite tile, white bubble, magenta echoes.
+component AppIcon inherits Rectangle {
+    width: 34px;
+    height: 34px;
+    border-radius: self.width * 30 / 128;
+    background: @linear-gradient(180deg, #2A2A30 0%, #0E0E11 100%);
+    border-width: 1px;
+    border-color: #FFFFFF24;
+    property <string> bubble: "M64 30c-21 0-36 13-36 30 0 9 4 16 11 22l-4 14 15-8c4 1 9 2 14 2 21 0 36-13 36-30S85 30 64 30Z";
+    Path { commands: root.bubble; viewbox-x: 14.4; viewbox-y: 0.4; viewbox-width: 128; viewbox-height: 128; width: parent.width * 0.9; height: parent.height * 0.9; fill: #DB2777E6; }
+    Path { commands: root.bubble; viewbox-x: -1.6; viewbox-y: 11.4; viewbox-width: 128; viewbox-height: 128; width: parent.width * 0.9; height: parent.height * 0.9; fill: #F9A8D48C; }
+    Path { commands: root.bubble; viewbox-x: 6.4; viewbox-y: 6.4; viewbox-width: 128; viewbox-height: 128; width: parent.width * 0.9; height: parent.height * 0.9; fill: #FFFFFF; }
+    for dot in [50, 64, 78]: Path {
+        commands: "M\{dot - 5.5} 60a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0 -11 0z";
+        viewbox-x: 6.4; viewbox-y: 6.4; viewbox-width: 128; viewbox-height: 128;
+        width: parent.width * 0.9; height: parent.height * 0.9;
+        fill: #18181B;
+    }
+}
+
+component Button inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 44px;
+    min-width: label.preferred-width + (primary ? 48px : 40px);
+    border-radius: 22px;
+    background: danger ? T.danger : primary ? T.btn : touch.has-hover ? T.card2-hover : T.card2;
+    opacity: enabled ? 1 : 0.5;
+    drop-shadow-blur: primary && !T.dark ? 22px : 0;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #18181B47;
+    accessible-role: button;
+    accessible-label: text;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    animate background { duration: 150ms; }
+    label := Text {
+        text: root.text;
+        color: root.danger ? #FFFFFF : root.primary ? T.btn-text : T.text;
+        font-size: 14px;
+        font-weight: 700;
+    }
+    touch := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { if (root.enabled) { root.clicked(); } }
+    }
+}
+
+component Check inherits Rectangle {
+    in property <string> label;
+    in property <string> description;
+    in-out property <bool> checked;
+    height: 52px;
+    accessible-role: checkbox;
+    accessible-checked: checked;
+    accessible-label: label;
+    accessible-action-default => { root.checked = !root.checked; }
+    HorizontalLayout {
+        spacing: 12px;
+        padding-left: 2px;
+        Rectangle {
+            y: 15px;
+            width: 22px;
+            height: 22px;
+            border-radius: 7px;
+            background: root.checked ? T.btn : transparent;
+            border-width: 2px;
+            border-color: root.checked ? T.btn : T.muted;
+            animate background { duration: 150ms; }
+            if root.checked: Path {
+                commands: "M5 12l5 5 9-10";
+                viewbox-width: 24;
+                viewbox-height: 24;
+                width: 13px;
+                height: 13px;
+                stroke: T.btn-text;
+                stroke-width: 3.4px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
+                fill: transparent;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Text { text: root.label; color: T.text; font-size: 14px; font-weight: 600; }
+            Text { text: root.description; color: T.muted; font-size: 12px; }
+        }
+    }
+    TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.checked = !root.checked; } }
+}
+
+// A step slides in from the right.
+component Step inherits Rectangle {
+    property <bool> shown: false;
+    init => { shown = true; }
+    opacity: shown ? 1 : 0;
+    animate opacity { duration: 350ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    inner := Rectangle {
+        x: root.shown ? 0 : 18px;
+        width: root.width;
+        height: root.height;
+        animate x { duration: 350ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        @children
+    }
+}
+
+export component InstallerWindow inherits Window {
+    title: root.uninstalling ? "Disinstalla Trillo" : "Installa Trillo";
+    icon: @image-url("../../trillo-desktop/assets/trillo.png");
+    width: 880px;
+    height: 560px;
+    default-font-family: "Inter";
+    background: T.win;
+
+    // Removing Trillo instead of installing it.
+    in property <bool> uninstalling;
+    // 0 welcome, 1 options, 2 working, 3 done
+    in-out property <int> step: 0;
+    in property <string> os-name;
+    in property <bool> windows;
+    in property <string> version;
+    in property <string> size;
+    // An older Trillo is already there: this updates it.
+    in property <bool> updating;
+    in property <string> old-version;
+    in property <string> path;
+    in-out property <bool> autostart: true;
+    in-out property <bool> shortcut: true;
+    in-out property <bool> open-after: false;
+    in-out property <bool> remove-data: false;
+    in property <float> progress;
+    in property <int> task;
+    in property <[string]> tasks;
+    in property <string> error;
+
+    callback start();
+    callback change-folder();
+    callback open-app();
+    callback quit();
+
+    property <bool> busy: step == 2 && error == "";
+    property <[string]> labels: uninstalling
+        ? ["Conferma", "Rimozione", "Fatto"]
+        : ["Benvenuto", "Opzioni", "Installazione", "Fatto"];
+    // Where the uninstaller is in the four steps (it has no options step).
+    property <int> mark: uninstalling ? (step == 0 ? 0 : step - 1) : step;
+    property <length> bob: 0;
+    Timer {
+        interval: 1200ms;
+        running: root.step == 0;
+        triggered => { root.bob = root.bob == 0 ? -6px : 0; }
+    }
+
+    HorizontalLayout {
+        // Steps
+        Rectangle {
+            width: 260px;
+            background: T.side;
+            VerticalLayout {
+                padding: 22px;
+                padding-top: 26px;
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    padding-bottom: 14px;
+                    AppIcon {}
+                    Text { text: "Trillo"; color: T.text; font-family: "Space Grotesk"; font-size: 24px; font-weight: 700; vertical-alignment: center; }
+                }
+                for l[i] in root.labels: HorizontalLayout {
+                    height: 40px;
+                    spacing: 12px;
+                    Rectangle {
+                        y: 7px;
+                        width: 26px;
+                        height: 26px;
+                        border-radius: 13px;
+                        background: i < root.mark ? T.done : i == root.mark ? T.btn : transparent;
+                        border-width: i > root.mark ? 2px : 0;
+                        border-color: T.edge;
+                        animate background { duration: 300ms; }
+                        if i < root.mark: Path {
+                            commands: "M5 12l5 5 9-10";
+                            viewbox-width: 24;
+                            viewbox-height: 24;
+                            width: 12px;
+                            height: 12px;
+                            stroke: #FFFFFF;
+                            stroke-width: 3.4px;
+                            stroke-line-cap: round;
+                            fill: transparent;
+                        }
+                        if i >= root.mark: Text {
+                            text: i + 1;
+                            color: i == root.mark ? T.btn-text : T.muted;
+                            font-size: 12px;
+                            font-weight: 700;
+                        }
+                    }
+                    Text {
+                        text: l;
+                        color: i <= root.mark ? T.text : T.muted;
+                        font-size: 14px;
+                        font-weight: i == root.mark ? 700 : 500;
+                        vertical-alignment: center;
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+                Text {
+                    text: "Versione " + root.version + " · " + root.os-name + (root.uninstalling ? "" : "\n" + root.size);
+                    color: T.muted;
+                    font-size: 12px;
+                }
+            }
+        }
+
+        // Content
+        VerticalLayout {
+            padding: 40px;
+            padding-top: 34px;
+            padding-bottom: 28px;
+
+            // Welcome
+            if root.step == 0 && !root.uninstalling: Step {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Image {
+                            y: root.bob;
+                            source: @image-url("../../trillo-desktop/ui/assets/cip-clear.png");
+                            width: 200px;
+                            height: 190px;
+                            image-fit: contain;
+                            animate y { duration: 1200ms; easing: ease-in-out; }
+                        }
+                    }
+                    Text {
+                        text: root.updating ? "Aggiorniamo Trillo" : "Ciao! Installiamo Trillo";
+                        color: T.text;
+                        font-family: "Space Grotesk";
+                        font-size: 32px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: root.updating
+                            ? "C'è già Trillo" + (root.old-version != "" ? " " + root.old-version : "") + " su questo computer: lo sostituisco con la versione " + root.version + ". Chat e impostazioni restano dove sono."
+                            : "Messaggi, chiamate e trilli per il tuo team, cifrati end-to-end. Ci vuole meno di un minuto.";
+                        color: T.muted;
+                        font-size: 15px;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+
+            // Uninstall: confirm
+            if root.step == 0 && root.uninstalling: Step {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 16px;
+                    Text { text: "Disinstallare Trillo?"; color: T.text; font-family: "Space Grotesk"; font-size: 28px; font-weight: 700; }
+                    Text {
+                        text: "Tolgo l'app, le scorciatoie e l'avvio automatico. Le chat restano su questo computer, a meno che tu non chieda di cancellarle.";
+                        color: T.muted;
+                        font-size: 14px;
+                        wrap: word-wrap;
+                    }
+                    Check {
+                        label: "Cancella anche chat e impostazioni";
+                        description: "Non si possono recuperare: i messaggi sono cifrati solo per questo computer";
+                        checked <=> root.remove-data;
+                    }
+                }
+            }
+
+            // Options
+            if root.step == 1: Step {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 18px;
+                    VerticalLayout {
+                        spacing: 6px;
+                        Text { text: "Come lo vuoi?"; color: T.text; font-family: "Space Grotesk"; font-size: 26px; font-weight: 700; }
+                        Text { text: "Vanno bene così per quasi tutti."; color: T.muted; font-size: 14px; }
+                    }
+                    Rectangle {
+                        height: 62px;
+                        border-radius: 16px;
+                        background: T.card2;
+                        HorizontalLayout {
+                            padding: 12px;
+                            padding-left: 14px;
+                            spacing: 12px;
+                            VerticalLayout {
+                                alignment: center;
+                                Path {
+                                    width: 20px;
+                                    height: 20px;
+                                    commands: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z";
+                                    viewbox-width: 24;
+                                    viewbox-height: 24;
+                                    stroke: T.text;
+                                    stroke-width: 2px;
+                                    fill: transparent;
+                                }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                Text { text: "Cartella"; color: T.muted; font-size: 12px; }
+                                Text { text: root.path; color: T.text; font-size: 13px; font-family: "monospace"; overflow: elide; }
+                            }
+                            if !root.updating: VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: change.preferred-width + 28px;
+                                    height: 34px;
+                                    border-radius: 17px;
+                                    background: change-touch.has-hover ? T.card2-hover : T.solid;
+                                    drop-shadow-blur: 2px;
+                                    drop-shadow-color: #0000001A;
+                                    change := Text { text: "Cambia"; color: T.text; font-size: 13px; font-weight: 600; }
+                                    change-touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.change-folder(); } }
+                                }
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        Check {
+                            label: "Avvia Trillo quando accendi il computer";
+                            description: "Così non perdi trilli e chiamate";
+                            checked <=> root.autostart;
+                        }
+                        Check {
+                            label: root.windows ? "Scorciatoia sul desktop" : "Icona sul desktop";
+                            description: root.windows ? "Per aprirlo al volo (nel menu Start c'è sempre)" : "Per aprirlo al volo (nel menu delle applicazioni c'è sempre)";
+                            checked <=> root.shortcut;
+                        }
+                        Check {
+                            label: "Aprilo al termine";
+                            description: "Parti subito con il codice del team";
+                            checked <=> root.open-after;
+                        }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    if !root.windows: Rectangle {
+                        height: hint.preferred-height + 24px;
+                        border-radius: 16px;
+                        background: T.card2;
+                        hint := Text {
+                            x: 14px;
+                            width: parent.width - 28px;
+                            text: "Funziona su Wayland e X11, usa PipeWire per audio e condivisione schermo. Nessun permesso di amministratore: tutto resta nella tua cartella home.";
+                            color: T.muted;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+
+            // Working
+            if root.step == 2: Step {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 22px;
+                    VerticalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: root.error != "" ? "Qualcosa non è andato"
+                                : root.uninstalling ? "Sto togliendo Trillo"
+                                : root.progress >= 1 ? "Ultimi ritocchi…" : root.updating ? "Sto aggiornando Trillo" : "Sto installando Trillo";
+                            color: T.text;
+                            font-family: "Space Grotesk";
+                            font-size: 26px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: root.error != "" ? root.error : round(root.progress * 100) + "% · " + (root.tasks[root.task]);
+                            color: root.error != "" ? T.danger : T.muted;
+                            font-size: 14px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    Rectangle {
+                        height: 12px;
+                        border-radius: 6px;
+                        background: T.card2;
+                        clip: true;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * root.progress;
+                            border-radius: 6px;
+                            background: @linear-gradient(90deg, T.accent 0%, T.accent2 50%, T.accent 100%);
+                            animate width { duration: 500ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 10px;
+                        for t[i] in root.tasks: HorizontalLayout {
+                            spacing: 10px;
+                            Rectangle {
+                                width: 20px;
+                                height: 20px;
+                                border-radius: 10px;
+                                background: i < root.task ? T.done : i == root.task ? (root.error != "" ? T.danger : T.accent2) : T.card2;
+                                animate background { duration: 300ms; }
+                                if i < root.task: Path {
+                                    commands: "M5 12l5 5 9-10";
+                                    viewbox-width: 24;
+                                    viewbox-height: 24;
+                                    width: 11px;
+                                    height: 11px;
+                                    stroke: #FFFFFF;
+                                    stroke-width: 3.4px;
+                                    stroke-line-cap: round;
+                                    fill: transparent;
+                                }
+                            }
+                            Text { text: t; color: i <= root.task ? T.text : T.muted; font-size: 14px; vertical-alignment: center; }
+                        }
+                    }
+                }
+            }
+
+            // Done
+            if root.step == 3: Step {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Image {
+                            source: @image-url("../../trillo-desktop/ui/assets/cip-clear.png");
+                            width: 200px;
+                            height: 190px;
+                            image-fit: contain;
+                            opacity: root.uninstalling ? 0.6 : 1;
+                        }
+                    }
+                    Text {
+                        text: root.uninstalling ? "Trillo è stato rimosso" : root.updating ? "Fatto, Trillo è aggiornato" : "Fatto, Trillo è pronto";
+                        color: T.text;
+                        font-family: "Space Grotesk";
+                        font-size: 30px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: root.uninstalling
+                            ? (root.remove-data ? "Ho tolto anche chat e impostazioni. A presto!" : "Le chat sono rimaste su questo computer: se reinstalli Trillo le ritrovi.")
+                            : root.updating ? "Le chat e le impostazioni sono quelle di prima."
+                            : "Al primo avvio ti chiede il tuo nome, l'indirizzo del server e il codice del team: te li manda chi gestisce Trillo.";
+                        color: T.muted;
+                        font-size: 15px;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+
+            // Buttons
+            HorizontalLayout {
+                spacing: 10px;
+                padding-top: 16px;
+                height: 60px;
+                if root.step == 1: Button { text: "Indietro"; clicked => { root.step = 0; } }
+                Rectangle { horizontal-stretch: 1; }
+                if root.step == 0 && !root.uninstalling: Text {
+                    text: "Uso interno del team · nessun dato inviato a terzi";
+                    color: T.muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                if root.step == 0 && root.uninstalling: Button { text: "Annulla"; clicked => { root.quit(); } }
+                if root.step == 0 && root.uninstalling: Button { text: "Disinstalla"; danger: true; clicked => { root.start(); } }
+                if root.step == 0 && !root.uninstalling: Button { text: root.updating ? "Continua" : "Iniziamo"; primary: true; width: max(150px, self.min-width); clicked => { root.step = 1; } }
+                if root.step == 1: Button { text: root.updating ? "Aggiorna" : "Installa"; primary: true; width: max(150px, self.min-width); clicked => { root.start(); } }
+                if root.step == 2 && root.error == "": Button { text: root.uninstalling ? "Rimuovo…" : "Installo…"; primary: true; enabled: false; width: max(150px, self.min-width); }
+                if root.step == 2 && root.error != "": Button { text: "Chiudi"; clicked => { root.quit(); } }
+                if root.step == 2 && root.error != "": Button { text: "Riprova"; primary: true; clicked => { root.start(); } }
+                if root.step == 3 && (root.uninstalling || root.open-after): Button { text: "Chiudi"; primary: true; width: max(150px, self.min-width); clicked => { root.quit(); } }
+                if root.step == 3 && !root.uninstalling && !root.open-after: Button { text: "Chiudi"; clicked => { root.quit(); } }
+                if root.step == 3 && !root.uninstalling && !root.open-after: Button { text: "Apri Trillo"; primary: true; width: max(150px, self.min-width); clicked => { root.open-app(); } }
+            }
+        }
+    }
+}

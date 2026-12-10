@@ -65,6 +65,7 @@ thread_local! {
 /// is already open (after "Impostazioni") is closed once the new one shows.
 pub fn open(config: Config) -> anyhow::Result<()> {
     let window = CallWindow::new()?;
+    crate::identity::name_windows();
     window.set_dark(config.dark);
     window.set_call_title(SharedString::from(match (&config.mode, &config.title) {
         (Mode::Demo, _) => "Team Prodotto · demo".to_string(),

@@ -25,6 +25,7 @@ pub fn open(initial: Settings, editing: bool) -> anyhow::Result<()> {
         return Ok(());
     }
     let window = SetupWindow::new()?;
+    crate::identity::name_windows();
     window.set_dark(initial.dark);
     window.set_name(initial.name.clone().into());
     window.set_server(initial.server.clone().into());
