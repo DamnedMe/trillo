@@ -22,10 +22,17 @@ generato costa qualche centesimo a chi ha messo la chiave, e Trillo deve dirlo c
 3. **Due sole chiamate a Google** (`crates/trillo-stickers/src/gemini.rs`). `GET /v1beta/models` controlla la
    chiave ed elenca i modelli di immagini che può usare: è gratis. `POST /v1beta/interactions` con
    `response_format` di tipo immagine, quadrata, disegna l'adesivo: è l'unica che costa, parte solo quando la
-   persona preme "Genera" (o "Rigenera") e mai due alla volta. Il modello predefinito è Nano Banana 2
-   (`gemini-3.1-flash-image`); la persona può sceglierne un altro tra quelli della sua chiave. Gli errori di
-   Google diventano frasi in italiano che dicono cosa fare (chiave sbagliata, credito finito, troppe richieste,
-   richiesta rifiutata).
+   persona preme "Genera" (o "Rigenera") e mai due alla volta. Il modello predefinito è Nano Banana 2.1
+   (`gemini-nano-banana-2.1`), quello che Google consiglia da ottobre 2026: circa 3 centesimi di dollaro a
+   immagine, la metà del precedente (`gemini-3.1-flash-image`, in via di sostituzione). La persona può
+   sceglierne un altro tra quelli della sua chiave, elencati con il consigliato in cima e i "Pro" in fondo. La
+   richiesta porta `store: false`, così Google non conserva lo scambio (altrimenti lo terrebbe fino a 55
+   giorni), e chiede il minimo di "ragionamento" prima del disegno (`thinking_level: minimal`): non si può
+   spegnere e si paga, e per un adesivo non ne serve di più. Se un modello rifiuta un'impostazione con un
+   errore 400, la richiesta viene ripetuta con meno impostazioni (una richiesta rifiutata non si paga). Dalla
+   risposta si prende solo l'immagine finale (`model_output`), mai le bozze che il modello mostra mentre
+   ragiona. Gli errori di Google diventano frasi in italiano che dicono cosa fare (chiave sbagliata, credito
+   finito, troppe richieste, richiesta rifiutata).
 4. **Sfondo trasparente fatto da noi.** I modelli non disegnano la trasparenza: l'adesivo viene chiesto su un
    verde piatto, con un contorno bianco, in uno di quattro stili (`prompt.rs`), e lo sfondo viene tolto in
    `cutout.rs`. Il colore di fondo si legge dalla cornice dell'immagine, si toglie tutto ciò che è di quel
@@ -63,4 +70,6 @@ leggibile solo da lui).
 esatto né la spesa: li mostra Google. Le versioni di Trillo precedenti agli adesivi mostrano questi messaggi
 come non supportati. Come per gli altri file, quello di un adesivo resta sul server anche dopo che il messaggio
 è stato eliminato. Se Google cambia nomi dei modelli o formato delle risposte si interviene in `gemini.rs`, le
-cui prove usano risposte d'esempio prese dalla documentazione.
+cui prove usano risposte d'esempio prese dalla documentazione. La richiesta è scritta sulla documentazione di
+Google (guida alle immagini e riferimento dell'Interactions API, lette a dicembre 2026) e provata contro il
+finto servizio: la prima generazione con una chiave vera è la verifica che manca, da fare a mano perché costa.

@@ -5,7 +5,13 @@
 //! - `GET /v1beta/models` lists the models of a key;
 //! - `POST /v1beta/interactions` with `response_format: {"type": "image"}`
 //!   answers with `steps`; a step of type `model_output` holds content
-//!   blocks, and an image block carries the picture as base64 in `data`.
+//!   blocks, and an image block carries the picture as base64 in `data`
+//!   (a step of type `thought` may hold drafts, which are not the answer);
+//! - `store: false` keeps the exchange off Google's servers, where it
+//!   would otherwise stay for up to 55 days;
+//! - `generation_config: {"thinking_level": "minimal"}` asks for the least
+//!   thinking before drawing (it cannot be turned off, and it is billed):
+//!   a sticker needs no more, and comes sooner and cheaper.
 //!
 //! The key travels in the `x-goog-api-key` header, to Google only.
 
@@ -15,8 +21,11 @@ use base64::Engine;
 use serde_json::{Value, json};
 
 const BASE: &str = "https://generativelanguage.googleapis.com/v1beta";
-/// Used until the models of the key are known: Nano Banana 2.
-pub const DEFAULT_MODEL: &str = "gemini-3.1-flash-image";
+/// Used unless the person picks another: Nano Banana 2.1, the model Google
+/// recommends since October 2026, at about three cents a picture. The one
+/// before it (`gemini-3.1-flash-image`) costs twice as much and is on its
+/// way out.
+pub const DEFAULT_MODEL: &str = "gemini-nano-banana-2.1";
 /// A 1024 pixel PNG in base64 is a few megabytes.
 const MAX_ANSWER: u64 = 48 * 1024 * 1024;
 
@@ -40,8 +49,11 @@ pub enum Error {
         detail(.0)
     )]
     Busy(String),
-    #[error("il modello «{0}» non è disponibile per questa chiave: scegline un altro")]
-    Model(String),
+    #[error(
+        "il modello «{id}» non è disponibile per questa chiave: scegline un altro{}",
+        detail(.message)
+    )]
+    Model { id: String, message: String },
     #[error("Google non ha disegnato l'adesivo: prova a descriverlo in un altro modo{}", detail(.0))]
     Refused(String),
     #[error("Google non è raggiungibile: {0}")]
@@ -63,9 +75,9 @@ fn detail(text: &str) -> String {
 /// An image model the key can use.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Model {
-    /// What goes in the request, such as `gemini-3.1-flash-image`.
+    /// What goes in the request, such as `gemini-nano-banana-2.1`.
     pub id: String,
-    /// Google's name for it, such as "Nano Banana 2".
+    /// Google's name for it, such as "Nano Banana 2.1".
     pub name: String,
 }
 
@@ -126,22 +138,27 @@ impl Gemini {
     /// One picture for this prompt, as Google sent it (PNG or JPEG).
     pub fn image(&self, model: &str, prompt: &str) -> Result<Vec<u8>, Error> {
         let url = format!("{}/interactions", self.base);
-        let ask = |body: Value| {
-            read(
+        let ask = |asked: Asked| {
+            read_or_status(
                 self.agent
                     .post(&url)
                     .header("x-goog-api-key", &self.key)
-                    .send_json(&body),
+                    .send_json(request(model, prompt, asked)),
                 model,
             )
         };
-        let answer = match ask(request(model, prompt, true)) {
-            // A setting this model does not take: once more with the bare
-            // minimum (a refused request is not charged).
-            Err(Error::Server { status: 400, .. }) => ask(request(model, prompt, false))?,
-            other => other?,
-        };
-        image_in(&answer)
+        let mut answer = ask(Asked::Everything);
+        for less in [Asked::Square, Asked::Nothing] {
+            // "… is not supported for this model", "unknown field …": a
+            // setting this model does not take, so once more with less (a
+            // refused request is not charged). A wrong key or no credit are
+            // told apart, and asking again would not change them.
+            match &answer {
+                Err((400, Error::Server { .. } | Error::Model { .. })) => answer = ask(less),
+                _ => break,
+            }
+        }
+        image_in(&answer.map_err(|(_, error)| error)?)
     }
 
     /// The whole way: the picture of `subject` in a style, cut out and
@@ -157,15 +174,34 @@ impl Gemini {
     }
 }
 
-fn request(model: &str, prompt: &str, square: bool) -> Value {
+/// What a request asks beyond the picture itself. Not every model takes
+/// every setting, so a refused request is tried again with less.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Asked {
+    Nothing,
+    /// A square picture, in the answer itself.
+    Square,
+    /// And little thinking before drawing.
+    Everything,
+}
+
+fn request(model: &str, prompt: &str, asked: Asked) -> Value {
     let mut body = json!({
         "model": model,
         "input": prompt,
         // Nothing to come back to: Google need not keep the exchange.
         "store": false,
     });
-    if square {
-        body["response_format"] = json!({ "type": "image", "aspect_ratio": "1:1" });
+    if asked >= Asked::Square {
+        body["response_format"] = json!({
+            "type": "image",
+            "aspect_ratio": "1:1",
+            // In the answer itself, not at an address to fetch afterwards.
+            "delivery": "inline",
+        });
+    }
+    if asked >= Asked::Everything {
+        body["generation_config"] = json!({ "thinking_level": "minimal" });
     }
     body
 }
@@ -174,21 +210,31 @@ fn read(
     res: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
     model: &str,
 ) -> Result<Value, Error> {
-    let mut res = res.map_err(|e| Error::Network(e.to_string()))?;
+    read_or_status(res, model).map_err(|(_, error)| error)
+}
+
+/// Google's answer, or what went wrong with the HTTP status it came with
+/// (0 when no answer came at all).
+fn read_or_status(
+    res: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
+    model: &str,
+) -> Result<Value, (u16, Error)> {
+    let mut res = res.map_err(|e| (0, Error::Network(e.to_string())))?;
     let status = res.status().as_u16();
     let text = res
         .body_mut()
         .with_config()
         .limit(MAX_ANSWER)
         .read_to_string()
-        .map_err(|e| Error::Network(e.to_string()))?;
+        .map_err(|e| (0, Error::Network(e.to_string())))?;
     if !(200..300).contains(&status) {
-        return Err(error_from(status, &text, model));
+        return Err((status, error_from(status, &text, model)));
     }
-    serde_json::from_str(&text).map_err(|e| Error::Server {
+    let unreadable = |e: serde_json::Error| Error::Server {
         status,
         message: format!("risposta non leggibile: {e}"),
-    })
+    };
+    serde_json::from_str(&text).map_err(|e| (status, unreadable(e)))
 }
 
 /// Google's error answers, sorted into what the person can do about them.
@@ -236,7 +282,10 @@ fn error_from(status: u16, body: &str, model: &str) -> Error {
                 "does not exist",
             ]))
     {
-        Error::Model(model.to_string())
+        Error::Model {
+            id: model.to_string(),
+            message,
+        }
     } else {
         Error::Server { status, message }
     }
@@ -245,16 +294,20 @@ fn error_from(status: u16, body: &str, model: &str) -> Error {
 /// The picture in an answer. The final output counts, not the drafts a
 /// model may show while thinking; with several pictures, the last one.
 fn image_in(answer: &Value) -> Result<Vec<u8>, Error> {
-    let mut found = vec![];
+    let mut found = Found::default();
     for step in outputs(answer) {
         collect(step, &mut found);
     }
-    if found.is_empty() {
+    if found.data.is_empty() {
         // Not the shape the documentation describes: look everywhere.
         collect(answer, &mut found);
     }
-    let Some(data) = found.last() else {
-        return Err(Error::Refused(reason_in(answer)));
+    let Some(data) = found.data.last() else {
+        return Err(if found.elsewhere {
+            Error::Image("Google ha mandato un indirizzo al posto dell'immagine".into())
+        } else {
+            Error::Refused(reason_in(answer))
+        });
     };
     let data: String = data.chars().filter(|c| !c.is_whitespace()).collect();
     let padding = base64::engine::GeneralPurposeConfig::new()
@@ -272,19 +325,33 @@ fn outputs(answer: &Value) -> impl Iterator<Item = &Value> {
         .filter(|step| step["type"] == "model_output")
 }
 
-fn collect<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
+/// The pictures of an answer, in base64.
+#[derive(Default)]
+struct Found<'a> {
+    data: Vec<&'a str>,
+    /// A picture was only named by its address (`uri`), not sent.
+    elsewhere: bool,
+}
+
+fn collect<'a>(value: &'a Value, found: &mut Found<'a>) {
     match value {
         Value::Object(map) => {
-            if map.get("type").and_then(Value::as_str) == Some("image")
-                && let Some(data) = map.get("data").and_then(Value::as_str)
-            {
-                found.push(data);
+            let kind = map.get("type").and_then(Value::as_str);
+            if kind == Some("thought") {
+                // Drafts on the way to the answer.
+                return;
+            }
+            if kind == Some("image") {
+                match map.get("data").and_then(Value::as_str) {
+                    Some(data) if !data.is_empty() => found.data.push(data),
+                    _ => found.elsewhere |= map.get("uri").is_some_and(Value::is_string),
+                }
                 return;
             }
             // The shape of the older generateContent call.
             for key in ["inlineData", "inline_data"] {
                 if let Some(data) = map.get(key).and_then(|i| i["data"].as_str()) {
-                    found.push(data);
+                    found.data.push(data);
                 }
             }
             // Not what was sent, should the answer repeat it.
@@ -338,17 +405,19 @@ fn is_image_model(id: &str) -> bool {
         && !id.contains("embedding")
 }
 
-/// Which model to offer first: the cheapest that draws well enough for a
-/// sticker, then the everyday ones, the costly "pro" last.
+/// Which model to offer first: the one Google recommends ("Nano Banana"
+/// by name since 2.1), then the quick "lite", then the older ones, the
+/// costly "pro" and what is still being tried out last. Within a group the
+/// newer comes first.
 fn rank(id: &str) -> u8 {
     let id = id.to_lowercase();
     if id.contains("preview") || id.contains("exp") {
         4
     } else if id.contains("pro") {
         3
-    } else if id.contains("lite") {
-        0
     } else if id.contains("banana") {
+        0
+    } else if id.contains("lite") {
         1
     } else {
         2
@@ -463,21 +532,91 @@ mod tests {
         assert_eq!(body["store"], false);
         assert_eq!(
             body["response_format"],
-            json!({ "type": "image", "aspect_ratio": "1:1" })
+            json!({ "type": "image", "aspect_ratio": "1:1", "delivery": "inline" })
+        );
+        assert_eq!(
+            body["generation_config"],
+            json!({ "thinking_level": "minimal" })
         );
     }
 
     #[test]
     fn a_refused_setting_is_asked_again_without_it() {
-        let refused = json!({ "error": { "code": 400, "status": "INVALID_ARGUMENT",
-            "message": "Unknown field response_format.aspect_ratio" } });
-        let answer = json!({ "steps": [{ "type": "model_output",
-            "content": [{ "type": "image", "data": b64(b"second time lucky") }] }] });
-        let (base, asked) = stand_in(vec![(400, refused.to_string()), (200, answer.to_string())]);
+        let refused = |what: &str| {
+            let body = json!({ "error": { "code": 400, "status": "INVALID_ARGUMENT",
+                "message": format!("Unknown field {what}") } });
+            (400, body.to_string())
+        };
+        let answer = |picture: &[u8]| {
+            let body = json!({ "steps": [{ "type": "model_output",
+                "content": [{ "type": "image", "data": b64(picture) }] }] });
+            (200, body.to_string())
+        };
+        // The model does not take a thinking level: the square picture stays.
+        // Google's words name the model, yet the model is not what is wrong.
+        let unsupported = json!({ "error": { "code": 400, "status": "INVALID_ARGUMENT",
+            "message": "Thinking level is not supported for this model." } });
+        let (base, asked) = stand_in(vec![(400, unsupported.to_string()), answer(b"second")]);
         let got = Gemini::at(&base, "k").image("m-image", "p");
-        assert_eq!(got, Ok(b"second time lucky".to_vec()));
-        assert!(asked.recv().unwrap().contains("response_format"));
-        assert!(!asked.recv().unwrap().contains("response_format"));
+        assert_eq!(got, Ok(b"second".to_vec()));
+        let first = asked.recv().unwrap();
+        assert!(first.contains("thinking_level") && first.contains("response_format"));
+        let second = asked.recv().unwrap();
+        assert!(!second.contains("generation_config") && second.contains("aspect_ratio"));
+
+        // Nor a format: the bare request.
+        let (base, asked) = stand_in(vec![
+            refused("thinking_level"),
+            refused("response_format.aspect_ratio"),
+            answer(b"third time lucky"),
+        ]);
+        let got = Gemini::at(&base, "k").image("m-image", "p");
+        assert_eq!(got, Ok(b"third time lucky".to_vec()));
+        let last = asked.iter().take(3).last().unwrap();
+        let body: Value = serde_json::from_str(last.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(
+            body,
+            json!({ "model": "m-image", "input": "p", "store": false })
+        );
+
+        // What is wrong with the request itself is said, after three tries.
+        let (base, asked) = stand_in(vec![refused("a"), refused("b"), refused("input")]);
+        let got = Gemini::at(&base, "k").image("m-image", "p");
+        assert_eq!(
+            got,
+            Err(Error::Server {
+                status: 400,
+                message: "Unknown field input".into()
+            })
+        );
+        assert_eq!(asked.iter().take(3).count(), 3);
+
+        // And a model that cannot draw at all is a model to change.
+        let cannot = json!({ "error": { "code": 400, "status": "INVALID_ARGUMENT",
+            "message": "Image output is not supported for this model." } });
+        let (base, _asked) = stand_in(vec![(400, cannot.to_string()); 3]);
+        let got = Gemini::at(&base, "k").image("m-image", "p").unwrap_err();
+        assert!(
+            matches!(&got, Error::Model { id, .. } if id == "m-image"),
+            "{got:?}"
+        );
+        let shown = got.to_string();
+        assert!(
+            shown.ends_with("(Image output is not supported for this model.)"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn what_no_setting_can_fix_is_not_asked_twice() {
+        let wrong = json!({ "error": { "code": 400, "status": "INVALID_ARGUMENT",
+            "message": "API key not valid. Please pass a valid API key.",
+            "details": [{ "reason": "API_KEY_INVALID" }] } });
+        // One answer only: a second request would find nobody and fail as
+        // "no network".
+        let (base, _asked) = stand_in(vec![(400, wrong.to_string())]);
+        let got = Gemini::at(&base, "k").image("m-image", "p");
+        assert!(matches!(got, Err(Error::Key(_))), "{got:?}");
     }
 
     #[test]
@@ -492,6 +631,35 @@ mod tests {
         let loose = json!({ "steps": [{ "type": "model_output",
             "content": [{ "type": "image", "data": "aGVsbG8gd29y\nbGQ" }] }] });
         assert_eq!(image_in(&loose), Ok(b"hello world".to_vec()));
+    }
+
+    #[test]
+    fn a_draft_is_never_taken_for_the_picture() {
+        // The model thought, drew a draft and then answered with words only.
+        let draft = json!({ "status": "completed", "steps": [
+            { "type": "thought", "signature": "s",
+              "summary": [{ "type": "image", "data": b64(b"a draft") }] },
+            { "type": "model_output", "content": [{ "type": "text", "text": "No." }] },
+        ]});
+        assert_eq!(image_in(&draft), Err(Error::Refused("No.".into())));
+        // The same in a shape nobody documented.
+        let odd = json!({ "result": [
+            { "type": "thought", "summary": [{ "type": "image", "data": b64(b"a draft") }] },
+            { "type": "image", "data": b64(b"the picture") },
+        ]});
+        assert_eq!(image_in(&odd), Ok(b"the picture".to_vec()));
+    }
+
+    #[test]
+    fn a_picture_left_at_an_address_is_said_so() {
+        let linked = json!({ "status": "completed", "steps": [{ "type": "model_output",
+            "content": [{ "type": "image", "mime_type": "image/jpeg",
+                "uri": "https://generativelanguage.googleapis.com/v1beta/files/abc" }] }] });
+        let error = image_in(&linked).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "immagine non leggibile: Google ha mandato un indirizzo al posto dell'immagine"
+        );
     }
 
     #[test]
@@ -562,13 +730,24 @@ mod tests {
             &google(404, "NOT_FOUND", "models/m is not found", ""),
             "m",
         );
-        assert_eq!(gone, Error::Model("m".into()));
+        assert!(
+            matches!(&gone, Error::Model { id, .. } if id == "m"),
+            "{gone:?}"
+        );
+        assert_eq!(
+            gone.to_string(),
+            "il modello «m» non è disponibile per questa chiave: scegline un altro \
+             (models/m is not found)"
+        );
         let unknown = error_from(
             400,
             &google(400, "INVALID_ARGUMENT", "Model m does not exist", ""),
             "m",
         );
-        assert_eq!(unknown, Error::Model("m".into()));
+        assert!(
+            matches!(&unknown, Error::Model { id, .. } if id == "m"),
+            "{unknown:?}"
+        );
         let odd = error_from(503, "<html>Service Unavailable</html>", "m");
         assert_eq!(
             odd,
@@ -584,7 +763,7 @@ mod tests {
     }
 
     #[test]
-    fn the_models_of_a_key_cheapest_first() {
+    fn the_models_of_a_key_recommended_first() {
         let first = json!({ "nextPageToken": "a/b=", "models": [
             { "name": "models/gemini-3-pro-image", "displayName": "Nano Banana Pro" },
             { "name": "models/gemini-3.1-flash", "displayName": "Gemini 3.1 Flash" },
@@ -596,6 +775,7 @@ mod tests {
             { "name": "models/gemini-nano-banana-2.1" },
             { "name": "models/gemini-3.1-flash-lite-image", "displayName": "Nano Banana 2 Lite" },
             { "name": "models/gemini-embedding-image-001", "displayName": "Embedding" },
+            { "name": "models/gemini-nano-banana-3-preview", "displayName": "Nano Banana 3 (prova)" },
         ]});
         let (base, asked) = stand_in(vec![(200, first.to_string()), (200, second.to_string())]);
         let models = Gemini::at(&base, "k").image_models().unwrap();
@@ -603,15 +783,18 @@ mod tests {
         assert_eq!(
             ids,
             [
-                "gemini-3.1-flash-lite-image",
                 "gemini-nano-banana-2.1",
+                "gemini-3.1-flash-lite-image",
                 "gemini-3.1-flash-image",
                 "gemini-2.5-flash-image",
                 "gemini-3-pro-image",
+                "gemini-nano-banana-3-preview",
             ]
         );
-        assert_eq!(models[0].name, "Nano Banana 2 Lite");
-        assert_eq!(models[1].name, "gemini-nano-banana-2.1");
+        assert_eq!(models[0].id, DEFAULT_MODEL);
+        // Without Google's name for it, its id.
+        assert_eq!(models[0].name, "gemini-nano-banana-2.1");
+        assert_eq!(models[1].name, "Nano Banana 2 Lite");
         assert!(
             asked
                 .recv()

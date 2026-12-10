@@ -808,7 +808,7 @@ impl Stickers {
             Err(e) => {
                 stk.set_maker_help(match e {
                     Error::Billing(_) => 1,
-                    Error::Key(_) | Error::Model(_) => 2,
+                    Error::Key(_) | Error::Model { .. } => 2,
                     _ => 0,
                 });
                 stk.set_maker_message(sentence(&e).into());
@@ -1105,7 +1105,10 @@ mod tests {
         assert_eq!(key_hint("  chiave-di-esempio_1a2B "), "…1a2B");
         assert_eq!(key_hint("corta"), "…");
         assert_eq!(
-            sentence(&Error::Model("gemini-x".into())),
+            sentence(&Error::Model {
+                id: "gemini-x".into(),
+                message: String::new()
+            }),
             "Il modello «gemini-x» non è disponibile per questa chiave: scegline un altro."
         );
         assert_eq!(sentence(&"già finita."), "Già finita.");

@@ -13,8 +13,10 @@ answer the way Google does when something is wrong:
     piena       too many requests
 
 A description that contains "vietato" gets words instead of a picture, like a
-request Google refuses. Without --picture, the sticker is a face drawn here,
-on the flat green that Trillo cuts out; its colour follows the description.
+request Google refuses. The "Pro" model refuses the thinking level, as a
+model that does not take a setting does: Trillo asks again without it.
+Without --picture, the sticker is a face drawn here, on the flat green that
+Trillo cuts out; its colour follows the description.
 """
 
 import argparse
@@ -29,6 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 MODELS = [
     ("gemini-3.1-flash-image", "Nano Banana 2"),
     ("gemini-3.1-flash-lite-image", "Nano Banana 2 Lite"),
+    ("gemini-nano-banana-2.1", "Nano Banana 2.1"),
     ("gemini-3-pro-image", "Nano Banana Pro"),
     ("gemini-3.1-flash", "Gemini 3.1 Flash"),  # not an image model: Trillo skips it
 ]
@@ -145,7 +148,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         prompt = asked.get("input", "")
         prompt = prompt if isinstance(prompt, str) else json.dumps(prompt)
+        settings = {k: asked[k] for k in ("response_format", "generation_config") if k in asked}
         print("finto-nano-banana: model", asked.get("model"), "-", prompt.splitlines()[0][:100])
+        print("finto-nano-banana: settings", json.dumps(settings))
+        if "pro" in str(asked.get("model")) and "thinking_level" in asked.get("generation_config", {}):
+            self.answer(400, {"error": {
+                "code": 400, "status": "INVALID_ARGUMENT",
+                "message": "Thinking level is not supported for this model.",
+            }})
+            return
         time.sleep(self.wait)
         if "vietato" in prompt.lower():
             content = [{"type": "text", "text": "I can't create that image."}]
@@ -156,9 +167,16 @@ class Handler(BaseHTTPRequestHandler):
                 "mime_type": "image/png",
                 "data": base64.b64encode(picture).decode(),
             }]
+        # As Google's models do, a thought comes first, with a draft in it:
+        # a red square, which must never turn up as the sticker.
+        draft = base64.b64encode(png(64, 64, lambda x, y: (200, 30, 30))).decode()
+        thought = {"type": "thought", "signature": "finto", "summary": [
+            {"type": "text", "text": "Planning the sticker."},
+            {"type": "image", "mime_type": "image/png", "data": draft},
+        ]}
         self.answer(200, {
             "id": "finto", "status": "completed", "model": asked.get("model"),
-            "steps": [{"type": "model_output", "content": content}],
+            "steps": [thought, {"type": "model_output", "content": content}],
         })
 
 

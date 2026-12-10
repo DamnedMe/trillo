@@ -357,7 +357,7 @@ component CostNote inherits Rectangle {
             horizontal-stretch: 1;
             Text { text: "Gli adesivi generati si pagano"; color: Theme.trillo-text; font-size: 13px; font-weight: 700; wrap: word-wrap; }
             Text {
-                text: root.short ? "Ogni adesivo generato, anche quando lo rigeneri, costa qualche centesimo sul credito Google di chi ha messo la chiave. Inviare un adesivo già fatto è gratis." : "Google addebita qualche centesimo per ogni adesivo generato, anche quando lo rigeneri (oggi circa 4-7 centesimi di dollaro l'uno), sul credito dell'account a cui appartiene la chiave: il tuo. Inviare un adesivo già fatto è gratis, tutte le volte che vuoi.";
+                text: root.short ? "Ogni adesivo generato, anche quando lo rigeneri, costa qualche centesimo sul credito Google di chi ha messo la chiave. Inviare un adesivo già fatto è gratis." : "Google addebita qualche centesimo per ogni adesivo generato, anche quando lo rigeneri (oggi circa 3 centesimi di dollaro l'uno con il modello consigliato, fino a 13 con gli altri), sul credito dell'account a cui appartiene la chiave: il tuo. Inviare un adesivo già fatto è gratis, tutte le volte che vuoi.";
                 color: Theme.text;
                 font-size: 12px;
                 wrap: word-wrap;
@@ -554,7 +554,7 @@ export component StickerSetup inherits Dialog {
                 pick := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Stk.choose-model(i); } }
             }
             Text {
-                text: "In cima i più economici. I prezzi li decide Google e possono cambiare.";
+                text: "In cima il modello consigliato, tra i più economici: i «Pro» costano di più. I prezzi li decide Google e possono cambiare.";
                 color: Theme.muted;
                 font-size: 11px;
                 wrap: word-wrap;
