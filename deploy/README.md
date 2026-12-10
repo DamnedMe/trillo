@@ -38,6 +38,20 @@ e avvia tutto. Alla fine stampa il comando da dare a ogni PC del team.
 
 Senza dominio l'audio e il video restano cifrati end-to-end (`--key`), ma il codice del team viaggia senza HTTPS.
 
+## Variante: chiamate su LiveKit Cloud
+
+Su una VM piccola (es. la AMD gratuita di Oracle, 1 GB) LiveKit non ci sta: le chiamate passano da
+[LiveKit Cloud](https://livekit.io) (piano gratuito: 5.000 minuti al mese) e sulla VM gira solo `trillo-server`.
+Crea un progetto su LiveKit Cloud, copia URL, API key e secret, poi:
+
+```sh
+LIVEKIT_CLOUD_URL=wss://tuo-progetto.livekit.cloud \
+LIVEKIT_CLOUD_KEY=APIxxxx LIVEKIT_CLOUD_SECRET=xxxx \
+./install.sh trillo-team.duckdns.org
+```
+
+Lo script aggiunge da solo 2 GB di swap se la RAM è poca. La prima compilazione su una VM così richiede 15-30 minuti.
+
 ## Comandi utili
 
 ```sh

@@ -2,6 +2,9 @@
 # Installs Trillo's server on Ubuntu (Oracle Cloud, any VPS).
 #   ./install.sh trillo.example.it   with a domain pointing to this server (HTTPS)
 #   ./install.sh                     without a domain: plain HTTP, only for tests
+#
+# Calls through LiveKit Cloud instead of a LiveKit on this server (for small VMs):
+#   LIVEKIT_CLOUD_URL=wss://xxx.livekit.cloud LIVEKIT_CLOUD_KEY=... LIVEKIT_CLOUD_SECRET=... ./install.sh dominio
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -10,6 +13,17 @@ DOMAIN="${1:-}"
 if ! command -v docker >/dev/null; then
   echo "== Installo Docker"
   curl -fsSL https://get.docker.com | sudo sh
+fi
+
+# Small VMs (1 GB, e.g. Oracle's free AMD one) need swap to compile trillo-server.
+MEM_KB="$(awk '/MemTotal/ {print $2}' /proc/meminfo)"
+if [ "$MEM_KB" -lt 2500000 ] && [ "$(swapon --show | wc -l)" -eq 0 ]; then
+  echo "== Poca RAM: aggiungo 2 GB di swap"
+  sudo fallocate -l 2G /swapfile
+  sudo chmod 600 /swapfile
+  sudo mkswap /swapfile >/dev/null
+  sudo swapon /swapfile
+  echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
 fi
 
 echo "== Apro le porte nel firewall del sistema"
@@ -33,13 +47,22 @@ if [ ! -f .env ]; then
   else
     SITE="http://"; PUBLIC="http://$IP"; WS="ws://$IP"
   fi
+  if [ -n "${LIVEKIT_CLOUD_URL:-}" ]; then
+    # Calls on LiveKit Cloud: no LiveKit container here.
+    PROFILES=""; WS="$LIVEKIT_CLOUD_URL"
+    KEY="${LIVEKIT_CLOUD_KEY:?manca LIVEKIT_CLOUD_KEY}"
+    SECRET="${LIVEKIT_CLOUD_SECRET:?manca LIVEKIT_CLOUD_SECRET}"
+  else
+    PROFILES="livekit"; KEY="trillo$(rand 8)"; SECRET="$(rand 40)"
+  fi
   cat > .env <<ENV
+COMPOSE_PROFILES=$PROFILES
 TRILLO_SITE=$SITE
 TRILLO_PUBLIC_URL=$PUBLIC
 LIVEKIT_PUBLIC_URL=$WS
 TRILLO_TEAM_SECRET=$(rand 24)
-LIVEKIT_API_KEY=trillo$(rand 8)
-LIVEKIT_API_SECRET=$(rand 40)
+LIVEKIT_API_KEY=$KEY
+LIVEKIT_API_SECRET=$SECRET
 ENV
   chmod 600 .env
 fi

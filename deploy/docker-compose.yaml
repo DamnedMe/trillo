@@ -3,6 +3,8 @@
 # install.sh. Host networking: LiveKit needs a wide UDP port range.
 services:
   livekit:
+    # Only when LiveKit runs here (COMPOSE_PROFILES=livekit in .env), not with LiveKit Cloud.
+    profiles: ["livekit"]
     image: livekit/livekit-server:latest
     command: --config /etc/livekit.yaml
     network_mode: host
