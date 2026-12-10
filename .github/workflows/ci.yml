@@ -83,11 +83,25 @@ jobs:
             echo "::notice::Manca il segreto TRILLO_UPDATE_SECRET: build senza aggiornamenti automatici."
           fi
       - run: cargo clippy -p trillo-worker --target wasm32-unknown-unknown --release -- -D warnings
+      - run: cargo clippy -p trillo-web --target wasm32-unknown-unknown --profile web -- -D warnings
       - name: Compila il Worker
         working-directory: apps/trillo-worker
         run: |
           cargo install -q --locked "worker-build@^0.9"
           worker-build --release
+      # The phone web app (ADR 013): the engine compiled for the browser,
+      # then the page. The Worker serves web/dist, so it comes before the
+      # local server and before publishing.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Compila la web app del telefono
+        working-directory: web
+        run: |
+          npm ci
+          npm run build
       # Three test clients chat end to end (MLS, files, polls, live
       # notifications) against the Worker running locally: a server that
       # breaks the chat is never published.
@@ -107,6 +121,18 @@ jobs:
           if TRILLO_UPDATE_SECRET=una-chiave-che-non-e-la-nostra-000 release publish --server http://127.0.0.1:8787 --version 9.9.10 --file linux-x86_64=finto-setup; then
             echo "::error::Il server ha accettato una versione firmata con un'altra chiave"; exit 1
           fi
+          # The phone web app in a real browser, as this server serves it:
+          # its self-check passes, and a browser signs up and chats,
+          # encrypted, with a desktop client. A web app that breaks is never
+          # published.
+          cd ../../web
+          npx playwright install --with-deps chromium webkit > /dev/null
+          TRILLO_TEST_SECRET=prova-ci npm test -- --trace off || { cat ../apps/trillo-worker/wrangler.log; exit 1; }
+          # Playwright's WebKit is the closest thing to an iPhone's Safari a
+          # Linux runner has, and still not the same: a failure here is a
+          # hint to look at before trying a real phone, not a blocker.
+          npx playwright test --project=webkit --trace off diagnosis \
+            || echo "::warning::La verifica del telefono non passa in WebKit: guardare prima di provare su un iPhone."
       - name: Pubblica su Cloudflare
         if: env.CAN_DEPLOY == 'true'
         uses: cloudflare/wrangler-action@v4

@@ -28,4 +28,5 @@ database del Durable Object come i file della chat, e ogni rilascio cancella i f
 **Conseguenze.** Un server compromesso può negare gli aggiornamenti ma non falsificarli. Chi perde
 `TRILLO_UPDATE_SECRET` deve cambiarlo e far reinstallare l'app a mano una volta (la chiave pubblica è dentro
 l'app). Le copie avviate dall'archivio, senza installer, non si aggiornano da sole. Per pubblicare: aggiornare
-`version` in `Cargo.toml` e `NOVITA.txt`, poi `git tag vX.Y.Z && git push origin vX.Y.Z`.
+`version` in `Cargo.toml` e `NOVITA.txt`, poi `git tag vX.Y.Z && git push origin vX.Y.Z`, oppure creare il
+rilascio `vX.Y.Z` su `main` dalla pagina "Releases" di GitHub: in entrambi i casi è il tag ad avviare la CI.

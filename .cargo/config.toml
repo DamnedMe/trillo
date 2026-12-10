@@ -2,3 +2,8 @@
 # whole app the same way, or MSVC fails with LNK2038 (RuntimeLibrary mismatch).
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
+
+# The browser build of the engine (crates/trillo-web, ADR 013): getrandom 0.3
+# takes its random numbers from the page only when asked with this flag too.
+[target.wasm32-unknown-unknown]
+rustflags = ["--cfg", "getrandom_backend=\"wasm_js\""]

@@ -138,6 +138,8 @@ impl Store {
     }
 
     fn from_connection(db: Connection) -> StoreResult<Self> {
+        // A browser's private storage keeps one file per archive: no WAL.
+        #[cfg(not(target_arch = "wasm32"))]
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.execute_batch(SCHEMA)?;
         db.execute_batch(crate::calendar::SCHEMA)?;

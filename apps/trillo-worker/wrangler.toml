@@ -9,6 +9,14 @@ workers_dev = true
 [build]
 command = "cargo install -q \"worker-build@^0.9\" && worker-build --release"
 
+# The phone web app (web/, built with `npm run build` there): the Worker
+# serves its files itself, so the page and the API share one origin. A
+# request that matches no file goes to the Worker's code, as the API always
+# does.
+[assets]
+directory = "../../web/dist"
+run_worker_first = ["/api/*", "/health"]
+
 # The team's accounts, chats, event log and encrypted files (see src/team.rs).
 [[durable_objects.bindings]]
 name = "TEAM"

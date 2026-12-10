@@ -8,11 +8,15 @@ members = [
     "crates/trillo-tokens",
     "crates/trillo-update",
     "crates/trillo-stickers",
+    "crates/trillo-web",
     "apps/trillo-desktop",
     "apps/trillo-installer",
     "apps/trillo-server",
     "apps/trillo-worker",
 ]
+# Third-party code kept in the repository (see its NOTICE.md): built as a
+# dependency, not linted or tested as one of our crates.
+exclude = ["vendor/openmls_sqlite_storage"]
 
 [workspace.package]
 version = "0.2.0"
@@ -57,9 +61,11 @@ toml = "1"
 openmls = "0.9"
 openmls_rust_crypto = "0.6"
 openmls_basic_credential = "0.6"
-openmls_sqlite_storage = "0.3"
+# Local copy of 0.3.0 that builds against rusqlite 0.41 (see its NOTICE.md).
+openmls_sqlite_storage = { path = "vendor/openmls_sqlite_storage" }
 openmls_traits = "0.6"
-rusqlite = { version = "0.37", features = ["bundled"] }
+# 0.38 and later also build SQLite for the browser (wasm32-unknown-unknown).
+rusqlite = { version = "0.41", features = ["bundled"] }
 tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
 chacha20poly1305 = { version = "0.10", features = ["std"] }
 dirs = "7"
@@ -86,4 +92,11 @@ opt-level = 2
 # wasm-bindgen reads a custom section that `strip` would remove; worker-build
 # shrinks the Worker with wasm-opt instead.
 [profile.release.package.trillo-worker]
+strip = false
+
+# The phone web app's engine: built for size, because a phone downloads it.
+# `strip` stays off for the same reason as the Worker; wasm-opt strips it.
+[profile.web]
+inherits = "release"
+opt-level = "s"
 strip = false

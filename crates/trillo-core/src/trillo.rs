@@ -3,7 +3,7 @@
 //! Nudges are rate limited on the sender side so that nobody can spam a
 //! colleague, and the receiver's presence decides whether they ring.
 
-use std::time::{Duration, Instant};
+use crate::time::{Duration, Instant};
 
 use trillo_protocol::Presence;
 

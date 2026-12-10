@@ -1,11 +1,12 @@
 //! Blocking client of the Trillo server's HTTP API.
 //!
-//! Every call blocks: the [`crate::client::Client`] runs on its own thread.
-
-use std::time::Duration;
+//! Every call blocks: the [`crate::client::Client`] runs on its own thread
+//! (in a browser, in its own worker).
 
 use serde::{Serialize, de::DeserializeOwned};
 use trillo_protocol::{TEAM_SECRET_HEADER, api::*};
+
+use crate::http::{HttpError, Method, Request, Transport};
 
 /// A failed request, with a message the user can read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -37,22 +38,20 @@ pub type ApiResult<T> = Result<T, ApiError>;
 pub struct Api {
     base: String,
     token: Option<String>,
-    agent: ureq::Agent,
+    http: Transport,
 }
+
+/// The longest JSON answer this client reads.
+const JSON_LIMIT: usize = 16 * 1024 * 1024;
+const JSON: &str = "application/json";
 
 impl Api {
     /// `base` is the server address, such as `https://trillo.example.workers.dev`.
     pub fn new(base: &str, token: Option<String>) -> Self {
-        let agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_connect(Some(Duration::from_secs(10)))
-            .timeout_global(Some(Duration::from_secs(120)))
-            .build()
-            .into();
         Self {
             base: base.trim_end_matches('/').to_string(),
             token,
-            agent,
+            http: Transport::new(),
         }
     }
 
@@ -82,14 +81,23 @@ impl Api {
         team_secret: &str,
         req: &RegisterRequest,
     ) -> ApiResult<RegisterResponse> {
-        let res = self
-            .agent
-            .post(self.url(REGISTER_PATH))
-            .header(TEAM_SECRET_HEADER, team_secret)
-            .send_json(req);
-        let out: RegisterResponse = read_json(res)?;
+        let body = encode(req)?;
+        let res = self.call(
+            Method::Post,
+            REGISTER_PATH,
+            &[(TEAM_SECRET_HEADER, team_secret)],
+            Some((JSON, &body)),
+            JSON_LIMIT,
+        )?;
+        let out: RegisterResponse = decode(&res)?;
         self.token = Some(out.token.clone());
         Ok(out)
+    }
+
+    /// Asks the server whether it is there. Needs no account.
+    pub fn health(&self) -> ApiResult<()> {
+        self.call(Method::Get, "/health", &[], None, 1024)
+            .map(|_| ())
     }
 
     pub fn users(&self) -> ApiResult<Vec<UserInfo>> {
@@ -97,10 +105,7 @@ impl Api {
     }
 
     pub fn update_me(&self, update: &UpdateMe) -> ApiResult<UserInfo> {
-        let res = self
-            .auth(self.agent.put(self.url(ME_PATH)))
-            .send_json(update);
-        read_json(res)
+        self.json(Method::Put, ME_PATH, update)
     }
 
     pub fn upload_key_packages(&self, body: &UploadKeyPackages) -> ApiResult<KeyPackageCount> {
@@ -137,74 +142,96 @@ impl Api {
     }
 
     pub fn upload_blob(&self, bytes: &[u8]) -> ApiResult<BlobUploaded> {
-        let res = self
-            .auth(self.agent.post(self.url(BLOBS_PATH)))
-            .header("content-type", "application/octet-stream")
-            .send(bytes);
-        read_json(res)
+        let res = self.authed(
+            Method::Post,
+            BLOBS_PATH,
+            Some(("application/octet-stream", bytes)),
+            JSON_LIMIT,
+        )?;
+        decode(&res)
     }
 
     pub fn download_blob(&self, blob: &str) -> ApiResult<Vec<u8>> {
-        let mut res = self
-            .auth(self.agent.get(self.url(&blob_path(blob))))
-            .call()
-            .map_err(network)?;
-        check(&mut res)?;
-        res.body_mut()
-            .with_config()
-            .limit(MAX_BLOB_SIZE as u64 + 1024)
-            .read_to_vec()
-            .map_err(network)
-    }
-
-    fn url(&self, path: &str) -> String {
-        format!("{}{path}", self.base)
-    }
-
-    fn auth<B>(&self, req: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
-        match &self.token {
-            Some(token) => req.header("authorization", format!("Bearer {token}")),
-            None => req,
-        }
+        self.authed(Method::Get, &blob_path(blob), None, MAX_BLOB_SIZE + 1024)
     }
 
     fn get<T: DeserializeOwned>(&self, path: &str) -> ApiResult<T> {
-        read_json(self.auth(self.agent.get(self.url(path))).call())
+        decode(&self.authed(Method::Get, path, None, JSON_LIMIT)?)
     }
 
     fn post<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> ApiResult<T> {
-        read_json(self.auth(self.agent.post(self.url(path))).send_json(body))
+        self.json(Method::Post, path, body)
+    }
+
+    fn json<B: Serialize, T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: &B,
+    ) -> ApiResult<T> {
+        let body = encode(body)?;
+        decode(&self.authed(method, path, Some((JSON, &body)), JSON_LIMIT)?)
+    }
+
+    /// A request as this device; gives back the body of a good answer.
+    fn authed(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<(&str, &[u8])>,
+        limit: usize,
+    ) -> ApiResult<Vec<u8>> {
+        let bearer = self.token.as_ref().map(|token| format!("Bearer {token}"));
+        match &bearer {
+            Some(bearer) => self.call(method, path, &[("authorization", bearer)], body, limit),
+            None => self.call(method, path, &[], body, limit),
+        }
+    }
+
+    fn call(
+        &self,
+        method: Method,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<(&str, &[u8])>,
+        limit: usize,
+    ) -> ApiResult<Vec<u8>> {
+        let url = format!("{}{path}", self.base);
+        let res = self
+            .http
+            .send(Request {
+                method,
+                url: &url,
+                headers,
+                body,
+                limit,
+            })
+            .map_err(|e| match e {
+                HttpError::Network(text) => ApiError::Network(text),
+                HttpError::TooLarge => ApiError::Invalid("risposta troppo grande".into()),
+            })?;
+        if (200..300).contains(&res.status) {
+            return Ok(res.body);
+        }
+        let text = String::from_utf8_lossy(&res.body);
+        let message = if text.trim().is_empty() {
+            format!("il server ha risposto con errore {}", res.status)
+        } else {
+            text.trim().to_string()
+        };
+        Err(ApiError::Status {
+            status: res.status,
+            message,
+        })
     }
 }
 
-fn network(e: ureq::Error) -> ApiError {
-    ApiError::Network(e.to_string())
+fn encode<B: Serialize>(body: &B) -> ApiResult<Vec<u8>> {
+    serde_json::to_vec(body).map_err(|e| ApiError::Invalid(e.to_string()))
 }
 
-fn check(res: &mut ureq::http::Response<ureq::Body>) -> ApiResult<()> {
-    let status = res.status().as_u16();
-    if (200..300).contains(&status) {
-        return Ok(());
-    }
-    let text = res.body_mut().read_to_string().unwrap_or_default();
-    let message = if text.trim().is_empty() {
-        format!("il server ha risposto con errore {status}")
-    } else {
-        text.trim().to_string()
-    };
-    Err(ApiError::Status { status, message })
-}
-
-fn read_json<T: DeserializeOwned>(
-    res: Result<ureq::http::Response<ureq::Body>, ureq::Error>,
-) -> ApiResult<T> {
-    let mut res = res.map_err(network)?;
-    check(&mut res)?;
-    res.body_mut()
-        .with_config()
-        .limit(16 * 1024 * 1024)
-        .read_json()
-        .map_err(|e| ApiError::Invalid(e.to_string()))
+fn decode<T: DeserializeOwned>(body: &[u8]) -> ApiResult<T> {
+    serde_json::from_slice(body).map_err(|e| ApiError::Invalid(e.to_string()))
 }
 
 #[cfg(test)]

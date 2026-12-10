@@ -30,11 +30,14 @@ Scritta in Rust, interfaccia in [Slint](https://slint.dev). Gira su Windows 11 e
 | `crates/trillo-tokens` | Controllo delle richieste e token di chiamata (usato da server e Worker) |
 | `crates/trillo-update` | Aggiornamenti automatici: manifesto firmato e strumento di rilascio per la CI |
 | `crates/trillo-stickers` | Adesivi: richiesta a Nano Banana (API di Google), ritaglio dello sfondo, controllo dei PNG |
+| `crates/trillo-web` | Il motore per il browser: `trillo-core` compilato in WebAssembly, per la web app del telefono |
+| `web/` | La web app per telefono (TypeScript, Preact, Vite): per ora la pagina "Verifica del telefono" |
 | `apps/trillo-desktop` | L'app (binario `trillo`) |
 | `apps/trillo-installer` | L'installer per Windows e Linux (binario `trillo-setup`) |
 | `apps/trillo-server` | Server per lo sviluppo locale (binario `trillo-server`) |
 | `apps/trillo-worker` | Il server del team su Cloudflare Workers |
 | `tools/` | Strumenti per chi sviluppa: elenco delle emoji, finto servizio di Google per gli adesivi |
+| `vendor/` | Codice di terzi tenuto nel repository (ognuno con il suo `NOTICE.md`) |
 | `docs/` | Architettura e decisioni (ADR) |
 
 ## Installare
@@ -111,12 +114,29 @@ TRILLO_GEMINI_URL=http://127.0.0.1:8791/v1beta cargo run -p trillo-desktop --no-
 La build completa (con LiveKit) scarica libwebrtc già compilata e su Linux richiede **clang 21**.
 La CI in `.github/workflows/ci.yml` mostra i pacchetti necessari.
 
+### La web app per telefono
+
+Servono Node 22 e `rustup target add wasm32-unknown-unknown`. Il motore è lo stesso del computer, compilato
+per il browser: vedi [ADR 013](docs/adr/013-telefono.md).
+
+```sh
+cd web
+npm ci
+npm run build      # compila il motore (crates/trillo-web) e la web app in web/dist
+npm test           # prove in Chromium: vedi web/tests/README.md
+```
+
+Il server la serve all'indirizzo principale (`[assets]` in `apps/trillo-worker/wrangler.toml`): `wrangler dev`
+e la pubblicazione vogliono `web/dist` già compilata. `npm run dev` avvia invece la pagina da sola e inoltra
+le richieste a un server locale sulla porta 8787.
+
 Documentazione in italiano, codice e commenti in inglese.
 
 ## Pubblicare una versione
 
 1. Aggiorna `version` in `Cargo.toml` e scrivi le novità in una riga in `NOVITA.txt`.
-2. `git tag v0.2.0 && git push origin v0.2.0` (il tag deve corrispondere alla versione).
+2. `git tag v0.2.0 && git push origin v0.2.0` (il tag deve corrispondere alla versione). In alternativa, dalla
+   pagina "Releases" di GitHub: "Draft a new release", tag `v0.2.0` su `main`, "Publish release".
 
 La CI compila gli installer, li firma e li carica sul server del team: le app installate si aggiornano entro
 qualche ora. Serve il segreto GitHub `TRILLO_UPDATE_SECRET` (una frase di almeno 20 caratteri, scelta una volta sola):
@@ -126,3 +146,4 @@ vedi [ADR 010](docs/adr/010-aggiornamenti.md).
 
 Font Inter, Space Grotesk e Noto Color Emoji: SIL Open Font License 1.1 (vedi `apps/trillo-desktop/ui/fonts/README.md`).
 Nomi e parole chiave delle emoji in italiano: dati CLDR di Unicode tramite `emojibase-data` (MIT).
+`vendor/openmls_sqlite_storage`: copia di OpenMLS (MIT), vedi il suo `NOTICE.md`.

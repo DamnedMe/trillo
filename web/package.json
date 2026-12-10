@@ -1,0 +1,24 @@
+{
+  "name": "trillo-web-app",
+  "description": "Trillo per telefono: la web app (iPhone e Android).",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "scripts": {
+    "engine": "bash scripts/engine.sh",
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run engine && tsc --noEmit && vite build",
+    "test": "playwright test --project=chromium"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^22.20.8",
+    "binaryen": "^132.0.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  },
+  "dependencies": {
+    "preact": "^11.3.0"
+  }
+}

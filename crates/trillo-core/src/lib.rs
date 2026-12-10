@@ -4,18 +4,24 @@
 //!   local archive, sync with the server).
 //! - [`content`]: what a decrypted message contains.
 //! - [`store`]: the local archive.
-//! - [`api`]: the server's HTTP API; [`live`]: its WebSocket notifications.
+//! - [`api`]: the server's HTTP API; `live`: its WebSocket notifications.
 //! - [`calendar`]: events and meetings, kept in the local archive.
 //! - [`trillo`]: the nudge rules.
+//! - [`time`]: clocks that also work in a browser.
 //!
-//! A future mobile app reuses this crate as it is.
+//! The crate builds for computers and for `wasm32-unknown-unknown`: the
+//! phone web app runs this same engine in a browser worker. There the
+//! `live` module is left out, because the page owns the WebSocket.
 
 pub mod api;
 pub mod calendar;
 pub mod client;
 pub mod content;
+mod http;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod live;
 pub mod store;
+pub mod time;
 pub mod trillo;
 
 pub use trillo_protocol::Presence;

@@ -62,21 +62,29 @@ comparire `ok`.
 
 ## 4. Sui PC del team
 
-Al primo avvio Trillo chiede quattro dati e li salva nel profilo dell'utente:
+Al primo avvio Trillo chiede tre dati e li salva nel profilo dell'utente:
 
 | Campo | Cosa scrivere |
 |---|---|
 | Il tuo nome | come ti vedono gli altri |
 | Indirizzo del server | `trillo.<sottodominio>.workers.dev` (`https://` si aggiunge da solo) |
 | Codice del team | il valore di `TRILLO_TEAM_SECRET` |
-| Frase segreta delle chiamate | una frase uguale per tutti: cifra audio e video e non passa mai dal server (nella fase 3 la sostituisce MLS) |
 
 "Entra" controlla subito server e codice, poi salva. Dai successivi avvii Trillo
-entra direttamente nella chiamata del team. Per cambiare i dati: "Impostazioni"
-sulla schermata di fine chiamata, oppure `trillo --setup`.
+si apre direttamente sulle chat. La chiave che cifra le chiamate non si scrive
+più: i dispositivi del team se la scambiano da soli (MLS). Per cambiare i dati:
+`trillo --setup`.
 
 Le impostazioni stanno in `%APPDATA%\Trillo\impostazioni.toml` (Windows) o
 `~/.config/trillo/impostazioni.toml` (Linux).
+
+## 5. Sul telefono (in costruzione)
+
+Lo stesso indirizzo del server, aperto nel browser del telefono
+(`https://trillo.<sottodominio>.workers.dev`), mostra la web app. Per ora è la
+pagina "Verifica del telefono", che controlla se quel telefono può far girare
+Trillo: vedi [ADR 013](../docs/adr/013-telefono.md). La CI la compila e la
+pubblica insieme al server.
 
 ## Quanto dura il piano gratuito
 

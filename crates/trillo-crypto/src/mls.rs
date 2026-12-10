@@ -187,14 +187,18 @@ impl Mls {
     /// Opens (or creates) the MLS state of `identity` in the SQLite file at
     /// `path`. The file holds secrets: keep it in the user's private folder.
     pub fn open(path: &Path, identity: Identity) -> Result<Self> {
-        let mut meta = Connection::open(path).map_err(storage)?;
-        meta.pragma_update(None, "journal_mode", "WAL")
+        // One connection does everything: the browser's file system (OPFS)
+        // allows a single connection per database.
+        let mut db = Connection::open(path).map_err(storage)?;
+        // In the browser SQLite has no shared memory for a write-ahead log.
+        #[cfg(not(target_arch = "wasm32"))]
+        db.pragma_update(None, "journal_mode", "WAL")
             .map_err(storage)?;
         {
-            let mut setup = SqliteStorageProvider::<JsonCodec, &mut Connection>::new(&mut meta);
+            let mut setup = SqliteStorageProvider::<JsonCodec, &mut Connection>::new(&mut db);
             setup.run_migrations().map_err(storage)?;
         }
-        meta.execute_batch(
+        db.execute_batch(
             "CREATE TABLE IF NOT EXISTS trillo_mls_identity (
                  id INTEGER PRIMARY KEY CHECK (id = 1),
                  identity BLOB NOT NULL,
@@ -203,12 +207,7 @@ impl Mls {
         )
         .map_err(storage)?;
 
-        let provider = Provider {
-            crypto: RustCrypto::default(),
-            storage: SqliteStorageProvider::new(Connection::open(path).map_err(storage)?),
-        };
-
-        let stored: Option<(Vec<u8>, Vec<u8>)> = meta
+        let stored: Option<(Vec<u8>, Vec<u8>)> = db
             .query_row(
                 "SELECT identity, public_key FROM trillo_mls_identity WHERE id = 1",
                 [],
@@ -216,31 +215,35 @@ impl Mls {
             )
             .ok();
 
-        let signer = match stored {
-            Some((stored_identity, public_key)) => {
-                if stored_identity != identity.to_bytes() {
-                    return Err(MlsError::Storage(
-                        "l'archivio appartiene a un altro dispositivo".into(),
-                    ));
+        let signer = {
+            let keys = SqliteStorageProvider::<JsonCodec, &Connection>::new(&db);
+            match stored {
+                Some((stored_identity, public_key)) => {
+                    if stored_identity != identity.to_bytes() {
+                        return Err(MlsError::Storage(
+                            "l'archivio appartiene a un altro dispositivo".into(),
+                        ));
+                    }
+                    SignatureKeyPair::read(&keys, &public_key, CIPHERSUITE.signature_algorithm())
+                        .ok_or_else(|| MlsError::Storage("chiave di firma mancante".into()))?
                 }
-                SignatureKeyPair::read(
-                    provider.storage(),
-                    &public_key,
-                    CIPHERSUITE.signature_algorithm(),
-                )
-                .ok_or_else(|| MlsError::Storage("chiave di firma mancante".into()))?
+                None => {
+                    let signer = SignatureKeyPair::new(CIPHERSUITE.signature_algorithm())
+                        .map_err(protocol)?;
+                    signer.store(&keys).map_err(storage)?;
+                    db.execute(
+                        "INSERT INTO trillo_mls_identity (id, identity, public_key) VALUES (1, ?1, ?2)",
+                        (identity.to_bytes(), signer.to_public_vec()),
+                    )
+                    .map_err(storage)?;
+                    signer
+                }
             }
-            None => {
-                let signer =
-                    SignatureKeyPair::new(CIPHERSUITE.signature_algorithm()).map_err(protocol)?;
-                signer.store(provider.storage()).map_err(storage)?;
-                meta.execute(
-                    "INSERT INTO trillo_mls_identity (id, identity, public_key) VALUES (1, ?1, ?2)",
-                    (identity.to_bytes(), signer.to_public_vec()),
-                )
-                .map_err(storage)?;
-                signer
-            }
+        };
+
+        let provider = Provider {
+            crypto: RustCrypto::default(),
+            storage: SqliteStorageProvider::new(db),
         };
 
         let credential = CredentialWithKey {

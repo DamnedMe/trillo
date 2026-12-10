@@ -4,7 +4,6 @@
 //! [`Client`] on a background thread and shows the [`Update`]s it returns.
 
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use trillo_crypto::{
     CALL_KEY_LEN,
@@ -23,6 +22,7 @@ use crate::api::{Api, ApiError};
 use crate::calendar::{self, CalendarEvent};
 use crate::content::{Body, Content, EventInfo, FileRef, Rsvp};
 use crate::store::{Account, ChatSummary, Message, Store, User};
+use crate::time::now_ms;
 
 /// Key packages kept on the server for others to add this device.
 const KEY_PACKAGE_TARGET: u32 = 30;
@@ -86,6 +86,9 @@ impl Client {
     /// Opens the account saved in `dir`, if this device is registered.
     pub fn open(dir: &Path) -> ClientResult<Option<Self>> {
         let (store_path, mls_path) = paths(dir);
+        // A browser's private storage has no "does it exist": opening an
+        // empty archive there is harmless, and it holds no account.
+        #[cfg(not(target_arch = "wasm32"))]
         if !store_path.exists() {
             return Ok(None);
         }
@@ -113,6 +116,7 @@ impl Client {
         display_name: &str,
         device_name: &str,
     ) -> ClientResult<Self> {
+        #[cfg(not(target_arch = "wasm32"))]
         std::fs::create_dir_all(dir).map_err(|e| ClientError::Other(e.to_string()))?;
         let (store_path, mls_path) = paths(dir);
         let store = Store::open(&store_path)?;
@@ -853,11 +857,4 @@ fn joined_team(names: &[String]) -> String {
 
 fn identity(account: &Account) -> Identity {
     Identity::new(&account.user_id, &account.device_id)
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or_default()
 }
