@@ -5,6 +5,7 @@
 //! (milliseconds since the epoch), so colleagues abroad see their own time.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use chrono::{
     Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Weekday,
@@ -23,6 +24,7 @@ use crate::{
 
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
+const DAY_MS: i64 = 24 * HOUR;
 /// "Entra" works from this long before the start.
 const JOIN_EARLY: i64 = 10 * MINUTE;
 /// The planner's grid: half hours from 08:00 to 19:30.
@@ -118,7 +120,10 @@ pub struct Calendar {
     detail: Option<(String, String)>,
     /// A copy of the event on the card, when it came from a chat bubble.
     detail_copy: Option<CalendarEvent>,
+    /// Reminders already shown ("event:start"), kept in `reminded_file` so a
+    /// restart does not ring them again.
     reminded: HashSet<String>,
+    reminded_file: Option<PathBuf>,
     timer: slint::Timer,
 }
 
@@ -134,7 +139,32 @@ impl Calendar {
             detail: None,
             detail_copy: None,
             reminded: HashSet::new(),
+            reminded_file: None,
             timer: slint::Timer::default(),
+        }
+    }
+
+    /// Remembers the reminders shown in `file`, across restarts.
+    pub fn remember_reminders(mut self, file: PathBuf) -> Self {
+        let old = now_ms() - DAY_MS;
+        self.reminded = std::fs::read_to_string(&file)
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| reminder_start(l).is_some_and(|start| start > old))
+            .map(str::to_string)
+            .collect();
+        self.reminded_file = Some(file);
+        self
+    }
+
+    fn save_reminders(&self) {
+        let Some(file) = &self.reminded_file else {
+            return;
+        };
+        let mut lines: Vec<&str> = self.reminded.iter().map(String::as_str).collect();
+        lines.sort_unstable();
+        if let Err(e) = std::fs::write(file, lines.join("\n")) {
+            tracing::debug!("promemoria non salvati: {e}");
         }
     }
 
@@ -406,6 +436,9 @@ impl Calendar {
             };
             let body = format!("{} · {}", time_span(&e.info), ctx.chat_title(&e.chat_id));
             due.push((title, body, e.chat_id.clone(), e.id.clone()));
+        }
+        if !due.is_empty() {
+            self.save_reminders();
         }
         due
     }
@@ -1154,6 +1187,11 @@ fn conflict_text(ctx: &Ctx, clashes: &[(String, String)]) -> String {
     parts.join(" ")
 }
 
+/// The start time in a saved reminder line ("event:start").
+fn reminder_start(line: &str) -> Option<i64> {
+    line.rsplit_once(':')?.1.trim().parse().ok()
+}
+
 fn hours_of(t: NaiveTime) -> f32 {
     t.hour() as f32 + t.minute() as f32 / 60.0
 }
@@ -1246,5 +1284,19 @@ mod tests {
         assert!(time_span(&e.info).ends_with("10:00 – 11:30"));
         assert!(joinable(&e.info, e.info.start_ms - 5 * MINUTE));
         assert!(!joinable(&e.info, e.info.start_ms - 30 * MINUTE));
+    }
+
+    #[test]
+    fn saved_reminders_skip_old_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("promemoria.txt");
+        let soon = now_ms() + HOUR;
+        let gone = now_ms() - 3 * DAY_MS;
+        std::fs::write(&file, format!("a:{soon}\nb:{gone}\nrotto")).unwrap();
+        let c = Calendar::new().remember_reminders(file.clone());
+        assert!(c.reminded.contains(&format!("a:{soon}")));
+        assert_eq!(c.reminded.len(), 1);
+        c.save_reminders();
+        assert_eq!(std::fs::read_to_string(file).unwrap(), format!("a:{soon}"));
     }
 }

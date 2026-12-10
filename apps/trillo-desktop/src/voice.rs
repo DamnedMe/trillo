@@ -227,7 +227,12 @@ impl Voice {
     pub fn trill(&mut self) {
         #[cfg(feature = "sound")]
         match voice::Player::play(Arc::new(voice::trill()), 0, 0.8) {
-            Ok(p) => self.effect = Some(p),
+            Ok(p) => {
+                self.effect = Some(p);
+                // The timer closes the speakers once the sound is over: an
+                // open output keeps the sound card (and a CPU core) awake.
+                self.run_timer();
+            }
             Err(e) => tracing::warn!("suono del trillo: {e}"),
         }
     }
@@ -321,8 +326,10 @@ impl Voice {
                     state.set_position(mmss(at).into());
                 }
             }
-            if self.effect.as_ref().is_some_and(|e| e.finished()) {
-                self.effect = None;
+            match &self.effect {
+                Some(e) if e.finished() => self.effect = None,
+                Some(_) => busy = true,
+                None => {}
             }
         }
         if self.waiting.is_some() {

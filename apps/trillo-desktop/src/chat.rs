@@ -122,7 +122,8 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             voice,
             selected: HashSet::new(),
             limiters: HashMap::new(),
-            calendar: Calendar::new(),
+            calendar: Calendar::new()
+                .remember_reminders(settings::data_dir().join("promemoria.txt")),
             toast_timer: slint::Timer::default(),
             pending_call: None,
             pending_direct_call: None,
