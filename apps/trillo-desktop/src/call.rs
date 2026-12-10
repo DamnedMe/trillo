@@ -139,8 +139,22 @@ pub fn open(config: Config) -> anyhow::Result<()> {
         });
     });
     window.on_leave(|| send(CallCommand::Leave));
-    window.on_close_window(|| {
-        let _ = slint::quit_event_loop();
+    let from_chat = crate::chat::is_open();
+    window.set_from_chat(from_chat);
+    window.on_close_window(move || {
+        if from_chat {
+            // Back to the chat: only this window goes. It is dropped after
+            // this callback returns, not from inside it.
+            send(CallCommand::Leave);
+            with_call(|call| {
+                let _ = call.strong.hide();
+            });
+            let _ = slint::invoke_from_event_loop(|| {
+                CALL.with(|c| c.borrow_mut().take());
+            });
+        } else {
+            let _ = slint::quit_event_loop();
+        }
     });
     let w = window.as_weak();
     let cfg = config.clone();

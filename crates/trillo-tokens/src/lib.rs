@@ -60,6 +60,16 @@ pub fn issue(
     if !constant_time_eq(team_secret.as_bytes(), config.team_secret.as_bytes()) {
         return Err(Refusal::UNAUTHORIZED);
     }
+    issue_for_member(config, req, now_unix)
+}
+
+/// Mints a token for someone the server already knows is in the room (a
+/// signed-in member of the chat whose id is the room).
+pub fn issue_for_member(
+    config: &Config,
+    req: &CallTokenRequest,
+    now_unix: u64,
+) -> Result<CallTokenResponse, Refusal> {
     if !valid_name(&req.room, 64)
         || !valid_name(&req.identity, 64)
         || !valid_name(&req.display_name, 80)

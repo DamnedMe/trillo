@@ -61,6 +61,9 @@ pub enum Body {
     Reaction { target: MessageId, emoji: String },
     /// The nudge.
     Trillo,
+    /// I started (or joined an empty) call in this chat; the room is the
+    /// chat id. Shown as "Anna ha avviato una chiamata · Partecipa".
+    Call { video: bool },
     /// New text for one of my own messages.
     Edit { target: MessageId, text: String },
     /// Withdraws one of my own messages.
@@ -117,6 +120,8 @@ impl Content {
             }
             Body::Poll { question, .. } => format!("📊 {question}"),
             Body::Trillo => "Trillo!".into(),
+            Body::Call { video: true } => "📹 Videochiamata avviata".into(),
+            Body::Call { video: false } => "📞 Chiamata avviata".into(),
             Body::ChatMeta { title, .. } => format!("Nome del gruppo: {title}"),
             Body::Unsupported => "Messaggio non supportato da questa versione".into(),
             Body::Vote { .. }
@@ -137,6 +142,7 @@ impl Content {
                 | Body::Voice { .. }
                 | Body::Poll { .. }
                 | Body::Trillo
+                | Body::Call { .. }
                 | Body::ChatMeta { .. }
                 | Body::Unsupported
         )

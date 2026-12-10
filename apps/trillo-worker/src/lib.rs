@@ -57,7 +57,7 @@ async fn call_token(mut req: Request, ctx: RouteContext<()>) -> Result<Response>
 
 /// Reads the settings on each request: Workers have no startup hook, and
 /// reading four bindings costs microseconds.
-fn config(env: &Env) -> std::result::Result<trillo_tokens::Config, &'static str> {
+pub(crate) fn config(env: &Env) -> std::result::Result<trillo_tokens::Config, &'static str> {
     let secret = |name: &'static str| env.secret(name).map(|s| s.to_string()).map_err(|_| name);
     Ok(trillo_tokens::Config {
         team_secret: secret("TRILLO_TEAM_SECRET")?,

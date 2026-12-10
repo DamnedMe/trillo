@@ -21,7 +21,6 @@ sound = ["dep:cpal"]
 pkg-config = "0.3"
 
 [dependencies]
-trillo-protocol.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
 nokhwa = { workspace = true, optional = true }

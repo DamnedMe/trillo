@@ -123,6 +123,11 @@ impl Api {
         self.get(CHATS_PATH)
     }
 
+    /// A token to join the call of a chat (members only).
+    pub fn call_token(&self, chat: &str) -> ApiResult<trillo_protocol::CallTokenResponse> {
+        self.post(&chat_call_path(chat), &serde_json::json!({}))
+    }
+
     pub fn send(&self, chat: &str, msg: &SendMessage) -> ApiResult<Sent> {
         self.post(&chat_messages_path(chat), msg)
     }

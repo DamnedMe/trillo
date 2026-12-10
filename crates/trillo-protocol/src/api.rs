@@ -42,6 +42,12 @@ pub fn chat_messages_path(chat: &str) -> String {
     format!("{CHATS_PATH}/{chat}/messages")
 }
 
+/// `POST`: a token to join the call of a chat, for its members only. The
+/// answer is a [`crate::CallTokenResponse`]; the room is the chat id.
+pub fn chat_call_path(chat: &str) -> String {
+    format!("{CHATS_PATH}/{chat}/call")
+}
+
 pub fn blob_path(blob: &str) -> String {
     format!("{BLOBS_PATH}/{blob}")
 }

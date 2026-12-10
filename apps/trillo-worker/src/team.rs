@@ -137,6 +137,7 @@ impl Team {
                 self.create_chat(&caller, body)
             }
             (Method::Get, ["api", "v1", "chats"]) => ok_json(&self.my_chats(&caller)?),
+            (Method::Post, ["api", "v1", "chats", chat, "call"]) => self.call_token(&caller, chat),
             (Method::Post, ["api", "v1", "chats", chat, "messages"]) => {
                 let chat = chat.to_string();
                 let body: SendMessage = json_body(&mut req).await?;
@@ -452,6 +453,37 @@ impl Team {
             members: vec![caller.user.clone()],
             epoch: 0,
         })
+    }
+
+    /// A LiveKit token for the call of a chat: only its members get one, so
+    /// the room of a chat is closed to the rest of the team. The media is
+    /// end-to-end encrypted anyway (the key comes from the chat's MLS group).
+    fn call_token(&self, caller: &Caller, chat: &str) -> ApiResult<Response> {
+        let info = self
+            .chat_info(chat)?
+            .ok_or(ApiError(404, "conversazione inesistente"))?;
+        if !info.members.contains(&caller.user) {
+            return Err(ApiError(403, "non fai parte di questa conversazione"));
+        }
+        let name = self
+            .user_info(&caller.user)?
+            .map(|u| u.display_name)
+            .unwrap_or_else(|| "Collega".into());
+        let config = crate::config(&self.env).map_err(|missing| {
+            worker::console_error!("impostazione mancante: {missing}");
+            ApiError(500, "chiamate non configurate sul server")
+        })?;
+        let request = trillo_protocol::CallTokenRequest {
+            room: chat.to_string(),
+            // One LiveKit participant per device; the user id comes first so
+            // the call can show the person's name and photo.
+            identity: format!("{}:{}", caller.user, caller.device),
+            display_name: name,
+        };
+        let now = (now_ms() / 1000) as u64;
+        let answer = trillo_tokens::issue_for_member(&config, &request, now)
+            .map_err(|r| ApiError(r.status, r.message))?;
+        ok_json(&answer)
     }
 
     fn chat_info(&self, chat: &str) -> ApiResult<Option<ChatInfo>> {

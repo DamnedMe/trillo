@@ -161,6 +161,8 @@ export component CallWindow inherits Window {
     callback close-window();
     callback rejoin();
     callback open-settings();
+    // Started from the chat window: settings live there, not here.
+    in property <bool> from-chat;
 
     // Layout of the stage (area between the top islands and the dock).
     property <length> pad: 10px;
@@ -504,7 +506,7 @@ export component CallWindow inherits Window {
                         TouchArea { mouse-cursor: pointer; clicked => { root.close-window(); } }
                     }
                 }
-                Text {
+                if !root.from-chat: Text {
                     text: "Impostazioni";
                     color: Theme.muted;
                     font-weight: 600;

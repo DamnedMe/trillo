@@ -77,8 +77,13 @@ pub enum Command {
         chat: String,
         muted: bool,
     },
-    /// The end-to-end key of a call in this chat.
-    CallKey(String),
+    /// Join the call of a chat (answered with [`Event::CallReady`]); with
+    /// `announce`, the chat is told that a call started.
+    JoinCall {
+        chat: String,
+        video: bool,
+        announce: bool,
+    },
     Sync,
     Quit,
 }
@@ -108,6 +113,8 @@ pub enum Event {
         chat: String,
         from: String,
         preview: String,
+        /// The message announces a call (video or not).
+        call: Option<bool>,
     },
     /// A colleague sent a trillo.
     Trillo {
@@ -116,9 +123,11 @@ pub enum Event {
     },
     /// A chat to put on screen (just created or opened).
     Open(String),
-    CallKey {
+    /// Everything to join the call of a chat.
+    CallReady {
         chat: String,
-        key: [u8; 32],
+        video: bool,
+        ticket: trillo_core::client::CallTicket,
     },
     /// A voice message, downloaded and decrypted (still encoded).
     Voice {
@@ -261,6 +270,10 @@ impl Engine<'_> {
                                 chat: m.chat_id.clone(),
                                 from: m.sender.clone(),
                                 preview: m.content.preview(),
+                                call: match m.content.body {
+                                    Body::Call { video } => Some(video),
+                                    _ => None,
+                                },
                             })
                         }
                         _ => {}
@@ -386,11 +399,24 @@ impl Engine<'_> {
                 .client
                 .set_muted(&chat, muted)
                 .map_err(|e| e.to_string()),
-            Command::CallKey(chat) => self
-                .client
-                .call_key(&chat)
-                .map(|key| (self.emit)(Event::CallKey { chat, key }))
-                .map_err(|e| format!("chiave della chiamata non disponibile: {e}")),
+            Command::JoinCall {
+                chat,
+                video,
+                announce,
+            } => match self.client.join_call(&chat) {
+                Ok(ticket) => {
+                    if announce && let Err(e) = self.client.send(&chat, Body::Call { video }) {
+                        tracing::warn!("chiamata non annunciata: {e}");
+                    }
+                    (self.emit)(Event::CallReady {
+                        chat,
+                        video,
+                        ticket,
+                    });
+                    Ok(())
+                }
+                Err(e) => Err(format!("chiamata non avviata: {e}")),
+            },
             Command::Sync | Command::Quit => Ok(()),
         };
         if let Err(e) = result {

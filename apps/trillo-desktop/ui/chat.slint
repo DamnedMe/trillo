@@ -32,8 +32,10 @@ export struct PollOption {
 
 export struct MessageItem {
     id: string,
-    // 0 text, 1 file, 2 voice, 3 poll, 4 system line, 5 trillo
+    // 0 text, 1 file, 2 voice, 3 poll, 4 system line, 5 trillo, 6 call
     kind: int,
+    // A call message: video or audio only.
+    video: bool,
     mine: bool,
     sender: string,
     initials: string,
@@ -358,6 +360,8 @@ export component Bubble inherits Rectangle {
     callback seek(float);
     // The message menu, at a point in window coordinates.
     callback menu(Point);
+    // Join the call announced by this message.
+    callback join();
     property <bool> shown: false;
     init => { shown = true; }
 
@@ -393,7 +397,40 @@ export component Bubble inherits Rectangle {
             }
         }
 
-        if root.m.kind != 4 && root.m.kind != 5: HorizontalLayout {
+        // A call started in this chat: who, when, and a button to join.
+        if root.m.kind == 6: HorizontalLayout {
+            alignment: center;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            Rectangle {
+                border-radius: 18px;
+                background: Theme.card2;
+                border-width: 1px;
+                border-color: Theme.line;
+                HorizontalLayout {
+                    padding: 8px;
+                    padding-left: 14px;
+                    spacing: 10px;
+                    Icon { y: (parent.height - self.height) / 2; name: root.m.video ? Icons.video : Icons.phone; width: 17px; height: 17px; stroke: Theme.text; }
+                    VerticalLayout {
+                        alignment: center;
+                        Text { text: root.m.text; color: Theme.text; font-size: 13px; font-weight: 600; }
+                        Text { text: root.m.time; color: Theme.muted; font-size: 11px; }
+                    }
+                    join-btn := Rectangle {
+                        width: join-label.preferred-width + 28px;
+                        height: 34px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 17px;
+                        background: join-touch.has-hover ? Theme.button-on : Theme.text;
+                        join-label := Text { text: "Partecipa"; color: Theme.dark ? #18181B : #FFFFFF; font-size: 13px; font-weight: 600; }
+                        join-touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.join(); } }
+                    }
+                }
+            }
+        }
+
+        if root.m.kind != 4 && root.m.kind != 5 && root.m.kind != 6: HorizontalLayout {
             spacing: 8px;
             alignment: root.m.mine ? end : start;
             if !root.m.mine && root.group-chat: Rectangle {

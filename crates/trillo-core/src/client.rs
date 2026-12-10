@@ -743,6 +743,33 @@ impl Client {
     pub fn call_key(&self, chat: &str) -> ClientResult<[u8; CALL_KEY_LEN]> {
         Ok(self.mls.call_key(chat, chat)?)
     }
+
+    /// Everything needed to join the call of a chat: the media server, a
+    /// token for its room, and the end-to-end key only members know.
+    pub fn join_call(&self, chat: &str) -> ClientResult<CallTicket> {
+        let token = self.api.call_token(chat)?;
+        Ok(CallTicket {
+            url: token.url,
+            token: token.token,
+            key: self.call_key(chat)?,
+        })
+    }
+}
+
+/// See [`Client::join_call`].
+#[derive(Clone, PartialEq, Eq)]
+pub struct CallTicket {
+    pub url: String,
+    pub token: String,
+    pub key: [u8; CALL_KEY_LEN],
+}
+
+impl std::fmt::Debug for CallTicket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CallTicket")
+            .field("url", &self.url)
+            .finish_non_exhaustive()
+    }
 }
 
 /// "Marco è entrato nel team", "Marco e Luca sono entrati nel team".

@@ -60,8 +60,16 @@ struct Ui {
     selected: HashSet<String>,
     limiters: HashMap<String, TrilloLimiter>,
     toast_timer: slint::Timer,
-    /// Chat whose call key was asked for, with video on or off.
-    pending_call: Option<(String, bool)>,
+    /// Chat whose call is being prepared (token and key).
+    pending_call: Option<String>,
+    /// A colleague to call as soon as the direct chat with them is open.
+    pending_direct_call: Option<(String, bool)>,
+}
+
+/// Whether the main window is open (a call then returns to it when it ends).
+pub fn is_open() -> bool {
+    // Borrowed means the main window is busy calling us: it exists.
+    UI.with(|u| u.try_borrow().map_or(true, |ui| ui.is_some()))
 }
 
 fn with_ui<R>(f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
@@ -112,6 +120,7 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             limiters: HashMap::new(),
             toast_timer: slint::Timer::default(),
             pending_call: None,
+            pending_direct_call: None,
         })
     });
     connect();
@@ -235,9 +244,27 @@ fn wire(w: &MainWindow) {
     w.on_call(|pane, video| {
         with_ui(|ui| {
             if let Some(chat) = ui.pane_chat(pane as usize) {
-                ui.pending_call = Some((chat.clone(), video));
-                ui.command(Command::CallKey(chat));
+                ui.join_call(&chat, video, true);
             }
+        });
+    });
+    w.on_join_call(|pane, id| {
+        with_ui(|ui| {
+            let video = ui
+                .message(pane as usize, id.as_str())
+                .is_some_and(|m| matches!(m.content.body, Body::Call { video: true }));
+            if let Some(chat) = ui.pane_chat(pane as usize) {
+                ui.join_call(&chat, video, false);
+            }
+        });
+    });
+    w.on_call_chat(|chat, video| {
+        with_ui(|ui| ui.join_call(chat.as_str(), video, true));
+    });
+    w.on_call_person(|user, video| {
+        with_ui(|ui| {
+            ui.pending_direct_call = Some((user.to_string(), video));
+            ui.command(Command::OpenDirect(user.to_string()));
         });
     });
     w.on_send_trillo(|pane| {
@@ -324,7 +351,7 @@ fn wire(w: &MainWindow) {
                 .find(|c| c.id == chat)
                 .map(|c| c.members.iter().filter(|m| **m != ui.me).cloned().collect())
                 .unwrap_or_default();
-            let wanted: HashSet<String> = ui.selected.drain().collect();
+            let wanted = std::mem::take(&mut ui.selected);
             let add: Vec<String> = wanted.difference(&current).cloned().collect();
             let remove: Vec<String> = current.difference(&wanted).cloned().collect();
             if !add.is_empty() {
@@ -484,24 +511,65 @@ impl Ui {
                 chat,
                 from,
                 preview,
+                call,
             } => {
-                if self.should_notify(&chat, false) {
-                    let name = self.name_of(&from);
-                    let (title, body) = match self.chats.iter().find(|c| c.id == chat) {
-                        Some(c) if c.kind != ChatKind::Direct => {
-                            (c.title.clone(), format!("{name}: {preview}"))
-                        }
-                        _ => (name, preview),
+                let name = self.name_of(&from);
+                let group = self
+                    .chats
+                    .iter()
+                    .find(|c| c.id == chat)
+                    .filter(|c| c.kind != ChatKind::Direct)
+                    .map(|c| c.title.clone());
+                if let Some(video) = call {
+                    // A call rings like a trillo, unless I asked for quiet.
+                    let what = if video {
+                        "una videochiamata"
+                    } else {
+                        "una chiamata"
+                    };
+                    let text = match &group {
+                        Some(g) => format!("{name} ha avviato {what} in {g}"),
+                        None => format!("{name} ti sta chiamando"),
+                    };
+                    let quiet = self
+                        .users
+                        .get(&self.me)
+                        .is_some_and(|u| u.presence == Presence::DoNotDisturb);
+                    if !quiet {
+                        self.voice.trill();
+                        self.toast(&text);
+                    }
+                    if self.should_notify(&chat, true) {
+                        self.notify("Chiamata".into(), text, &chat);
+                    }
+                } else if self.should_notify(&chat, false) {
+                    let (title, body) = match group {
+                        Some(g) => (g, format!("{name}: {preview}")),
+                        None => (name, preview),
                     };
                     self.notify(title, body, &chat);
                 }
             }
-            Event::Open(chat) => self.open_chat(&chat, false),
-            Event::CallKey { chat, key } => {
-                if let Some((wanted, video)) = self.pending_call.take()
-                    && wanted == chat
+            Event::Open(chat) => {
+                self.open_chat(&chat, false);
+                // A call to a colleague from the Calls tab: their direct chat
+                // is ready now.
+                let direct = self.chats.iter().find(|c| c.id == chat).cloned();
+                if let Some((user, video)) = self.pending_direct_call.take()
+                    && direct.is_none_or(|c| c.members.contains(&user))
                 {
-                    self.start_call(&chat, key, video);
+                    self.window.set_section(0);
+                    self.join_call(&chat, video, true);
+                }
+            }
+            Event::CallReady {
+                chat,
+                video,
+                ticket,
+            } => {
+                if self.pending_call.as_deref() == Some(chat.as_str()) {
+                    self.pending_call = None;
+                    self.start_call(&chat, ticket, video);
                 }
             }
             Event::Voice { blob, data } => {
@@ -608,6 +676,13 @@ impl Ui {
         self.window.set_unread_total(unread as i32);
         self.window
             .set_trillo_waiting(self.chats.iter().any(|c| c.trillo));
+        let team = self
+            .chats
+            .iter()
+            .find(|c| c.kind == ChatKind::Team && c.active)
+            .map(|c| c.id.clone())
+            .unwrap_or_default();
+        self.window.set_team_chat(team.into());
     }
 
     fn other_member(&self, c: &ChatSummary) -> Option<&User> {
@@ -1068,7 +1143,16 @@ impl Ui {
         }
     }
 
-    fn start_call(&mut self, chat: &str, key: [u8; 32], video: bool) {
+    fn join_call(&mut self, chat: &str, video: bool, announce: bool) {
+        self.pending_call = Some(chat.to_string());
+        self.command(Command::JoinCall {
+            chat: chat.to_string(),
+            video,
+            announce,
+        });
+    }
+
+    fn start_call(&mut self, chat: &str, ticket: trillo_core::client::CallTicket, video: bool) {
         let title = self
             .chats
             .iter()
@@ -1076,14 +1160,14 @@ impl Ui {
             .map(|c| c.title.clone())
             .unwrap_or_else(|| "Chiamata".into());
         let config = crate::config::Config {
-            mode: crate::config::Mode::Server {
-                url: self.settings.server.clone(),
-                secret: self.settings.team_secret.clone(),
+            mode: crate::config::Mode::Direct {
+                url: ticket.url,
+                token: ticket.token,
             },
             room: chat.to_string(),
             name: self.window.get_me_name().to_string(),
             key: None,
-            call_key: Some(key),
+            call_key: Some(ticket.key),
             title: Some(title),
             camera: video,
             dark: self.settings.dark,
@@ -1262,6 +1346,21 @@ impl Ui {
                     } else {
                         format!("{name} ti ha mandato un trillo").into()
                     };
+                }
+                Body::Call { video } => {
+                    item.kind = 6;
+                    item.video = *video;
+                    let what = if *video {
+                        "una videochiamata"
+                    } else {
+                        "una chiamata"
+                    };
+                    item.text = if mine {
+                        format!("Hai avviato {what}")
+                    } else {
+                        format!("{name} ha avviato {what}")
+                    }
+                    .into();
                 }
                 Body::ChatMeta { title, .. } => {
                     item.kind = 4;

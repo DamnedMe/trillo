@@ -219,6 +219,13 @@ fn three_colleagues_chat_end_to_end() {
     assert_eq!(carla.chat(&group).unwrap().unwrap().members.len(), 2);
     assert_ne!(carla.call_key(&group).unwrap(), key);
 
+    // Call tokens: members only, with the same end-to-end key.
+    let ticket = carla.join_call(&group).unwrap();
+    assert!(ticket.url.starts_with("ws"), "{}", ticket.url);
+    assert!(!ticket.token.is_empty());
+    assert_eq!(ticket.key, anna.call_key(&group).unwrap());
+    assert!(bruno.api().call_token(&group).is_err());
+
     // The team chat: the first one creates it, whoever sees a newcomer
     // first adds them, and everybody ends up with the same call key.
     anna.ensure_team().unwrap();

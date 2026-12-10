@@ -247,6 +247,7 @@ component Pane inherits Card {
     callback voice(string);
     callback seek(string, float);
     callback message-menu(string, Point);
+    callback join-call(string);
     callback attach();
     callback new-poll();
     callback vote(string, int);
@@ -367,6 +368,7 @@ component Pane inherits Card {
                         voice => { root.voice(m.id); }
                         seek(f) => { root.seek(m.id, f); }
                         menu(p) => { root.message-menu(m.id, p); }
+                        join => { root.join-call(m.id); }
                     }
                 }
             }
@@ -614,6 +616,8 @@ export component MainWindow inherits Window {
     in-out property <MessageMenu> msg-menu;
     in-out property <MessageMenu> forwarding;
     in-out property <MessageMenu> deleting;
+    // The chat of the whole team (empty until it exists).
+    in property <string> team-chat;
 
     callback search(string);
     callback open-chat(string, bool);
@@ -647,6 +651,10 @@ export component MainWindow inherits Window {
     // reply, forward, copy, edit, delete (after confirming)
     callback message-action(int, string, string);
     callback forward-to(int, string, string);
+    callback join-call(int, string);
+    // The Calls tab: the whole team, or one colleague.
+    callback call-chat(string, bool);
+    callback call-person(string, bool);
 
     // The trillo shake: a few steps of a horizontal wobble.
     property <int> shake-step: 0;
@@ -900,6 +908,7 @@ export component MainWindow inherits Window {
                     voice(id) => { root.voice(i, id); }
                     seek(id, f) => { root.voice-seek(i, id, f); }
                     message-menu(id, p) => { root.message-menu(i, id, p); }
+                    join-call(id) => { root.join-call(i, id); }
                     // Two columns; with three panes the third spans the bottom row.
                     x: n == 1 || (n == 3 && i == 2) ? 0 : mod(i, 2) == 0 ? 0 : area.col-w + area.gap;
                     y: n <= 2 || i < 2 ? 0 : area.row-h + area.gap;
@@ -1051,22 +1060,93 @@ export component MainWindow inherits Window {
             }
         }
 
-        // Calls and calendar arrive in phase 4.
-        if root.section != 0: Card {
+        // Calls: the whole team, or one colleague.
+        if root.section == 1: HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 1;
+            Card {
+                width: 380px;
+                VerticalLayout {
+                    padding: 26px;
+                    spacing: 14px;
+                    alignment: start;
+                    Image { source: @image-url("assets/cip-clear.png"); height: 130px; image-fit: contain; }
+                    Text { text: "Chiamata di team"; color: Theme.text; font-size: 22px; font-weight: 700; font-family: "Space Grotesk"; }
+                    Text {
+                        text: "Tutti i colleghi nella stessa stanza. Audio e video sono cifrati end-to-end con la chiave del gruppo Team: nessuna frase segreta da ricordare.";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    if root.team-chat != "": HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        PillButton { text: "Solo audio"; clicked => { root.call-chat(root.team-chat, false); } }
+                        PillButton { text: "Videochiamata"; primary: true; clicked => { root.call-chat(root.team-chat, true); } }
+                    }
+                    if root.team-chat == "": Text {
+                        text: "Il gruppo del team si sta preparando: appena un collega già dentro è online, entri anche tu.";
+                        color: Theme.muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            Card {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 10px;
+                    Text { text: "Colleghi"; color: Theme.text; font-size: 20px; font-weight: 700; font-family: "Space Grotesk"; }
+                    Text { text: "Chiama una persona: la chiamata parte nella vostra chat diretta."; color: Theme.muted; font-size: 12px; }
+                    Flickable {
+                        vertical-stretch: 1;
+                        content-height: call-people.preferred-height;
+                        call-people := VerticalLayout {
+                            spacing: 4px;
+                            alignment: start;
+                            for c in root.colleagues: Rectangle {
+                                height: 62px;
+                                border-radius: 16px;
+                                background: person-hover.has-hover ? Theme.card2 : transparent;
+                                person-hover := TouchArea {}
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 12px;
+                                    Avatar { y: 11px; initials: c.initials; hue: c.hue; presence: c.presence; size: 40px; }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        horizontal-stretch: 1;
+                                        Text { text: c.name; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
+                                        if c.status != "": Text { text: c.status; color: Theme.muted; font-size: 12px; overflow: elide; }
+                                    }
+                                    IconButton { y: 11px; icon: Icons.phone; label: "Chiama " + c.name; size: 40px; clicked => { root.call-person(c.id, false); } }
+                                    IconButton { y: 11px; icon: Icons.video; label: "Videochiama " + c.name; size: 40px; clicked => { root.call-person(c.id, true); } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // The calendar arrives in phase 4.
+        if root.section == 2: Card {
             vertical-stretch: 1;
             VerticalLayout {
                 alignment: center;
                 spacing: 10px;
                 Image { source: @image-url("assets/cip-clear.png"); height: 160px; image-fit: contain; }
                 Text {
-                    text: root.section == 1 ? "Le chiamate partono dalle chat" : "Il calendario è in arrivo";
+                    text: "Il calendario è in arrivo";
                     color: Theme.text;
                     font-size: 18px;
                     font-weight: 600;
                     horizontal-alignment: center;
                 }
                 Text {
-                    text: root.section == 1 ? "Apri una chat e premi il telefono o la videocamera." : "Riunioni programmate e inviti arrivano con la prossima fase.";
+                    text: "Riunioni programmate e inviti arrivano con la prossima fase.";
                     color: Theme.muted;
                     font-size: 13px;
                     horizontal-alignment: center;
