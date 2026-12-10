@@ -1,11 +1,12 @@
-//! Trillo desktop app. In phase 2 it is the video-call prototype.
+//! Trillo desktop app: encrypted team chat, calls started from a chat.
 //!
 //! Started with no options, it shows the first-start window once, saves the
-//! settings (see `settings.rs`) and from then on opens straight into the call.
+//! settings (see `settings.rs`) and from then on opens the main window
+//! (`chat.rs`), whose data comes from the engine thread (`engine.rs`).
 //!
 //! Options, mostly for development:
 //! - `--setup` shows the settings window again;
-//! - `--demo` starts the offline demo (your camera plus four simulated colleagues);
+//! - `--demo` starts the offline call demo (your camera plus four simulated colleagues);
 //! - `--server URL --secret CODE --room team --name "Luca Moretti" [--key PASSPHRASE]`
 //!   joins a real call without touching the saved settings;
 //! - `--livekit ws://HOST:7880 --token TOKEN` joins with a ready token;
@@ -13,7 +14,9 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod call;
+mod chat;
 mod config;
+mod engine;
 mod settings;
 mod setup;
 
@@ -45,12 +48,13 @@ fn main() -> anyhow::Result<()> {
         };
         call::open(config)?;
     } else if let Some(saved) = saved {
-        call::open(saved.to_config())?;
+        chat::open(saved)?;
     } else {
         setup::open(settings::Settings::first_start(dark), false)?;
     }
 
     slint::run_event_loop()?;
     call::shutdown();
+    chat::shutdown();
     Ok(())
 }

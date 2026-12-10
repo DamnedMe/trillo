@@ -85,12 +85,41 @@ impl Settings {
             room: self.room.clone(),
             name: self.name.clone(),
             key: (!self.call_key.is_empty()).then(|| self.call_key.clone()),
+            call_key: None,
+            title: None,
+            camera: true,
             dark: self.dark,
         }
     }
 }
 
+/// Where the chat archive and the MLS keys live (private to the user):
+/// `%LOCALAPPDATA%\Trillo` on Windows, `~/.local/share/trillo` on Linux.
+/// `TRILLO_DATA_DIR` overrides it, to run two copies on one computer.
+pub fn data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("TRILLO_DATA_DIR") {
+        return PathBuf::from(dir);
+    }
+    let name = if cfg!(windows) { "Trillo" } else { "trillo" };
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(name)
+}
+
+/// This computer's name, shown to the team next to the device.
+pub fn device_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .ok()
+        .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "Computer".into())
+}
+
 fn path() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("TRILLO_CONFIG_DIR") {
+        return Some(PathBuf::from(dir).join("impostazioni.toml"));
+    }
     let dir = if cfg!(windows) { "Trillo" } else { "trillo" };
     Some(dirs::config_dir()?.join(dir).join("impostazioni.toml"))
 }

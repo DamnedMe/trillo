@@ -24,9 +24,28 @@ pub struct Config {
     pub mode: Mode,
     pub room: String,
     pub name: String,
-    /// Passphrase for end-to-end encryption of the call.
+    /// Passphrase for end-to-end encryption of the call (prototype mode).
     pub key: Option<String>,
+    /// Ready frame key, from the chat's MLS group (calls started from a chat).
+    pub call_key: Option<[u8; 32]>,
+    /// Shown at the top of the call; the room name when absent.
+    pub title: Option<String>,
+    /// Start with the camera on.
+    pub camera: bool,
     pub dark: bool,
+}
+
+impl Config {
+    /// The key that encrypts the call's frames, if any.
+    pub fn frame_key(&self) -> Option<Vec<u8>> {
+        match (&self.call_key, &self.key) {
+            (Some(k), _) => Some(k.to_vec()),
+            (None, Some(passphrase)) => {
+                Some(trillo_crypto::derive_call_key(passphrase.as_bytes(), &self.room).to_vec())
+            }
+            (None, None) => None,
+        }
+    }
 }
 
 impl Config {
@@ -78,6 +97,9 @@ impl Config {
             room,
             name,
             key,
+            call_key: None,
+            title: None,
+            camera: true,
             dark,
         })
     }

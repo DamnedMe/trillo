@@ -29,7 +29,6 @@ pub fn open(initial: Settings, editing: bool) -> anyhow::Result<()> {
     window.set_name(initial.name.clone().into());
     window.set_server(initial.server.clone().into());
     window.set_team_secret(initial.team_secret.clone().into());
-    window.set_call_key(initial.call_key.clone().into());
     window.set_editing(editing);
 
     let room = initial.room.clone();
@@ -40,7 +39,7 @@ pub fn open(initial: Settings, editing: bool) -> anyhow::Result<()> {
             name: w.get_name().into(),
             server: w.get_server().into(),
             team_secret: w.get_team_secret().into(),
-            call_key: w.get_call_key().into(),
+            call_key: String::new(),
             room: room.clone(),
             dark: w.get_dark(),
         }
@@ -57,7 +56,7 @@ pub fn open(initial: Settings, editing: bool) -> anyhow::Result<()> {
                     settings::save(&settings).map_err(|e| format!("impostazioni non salvate: {e}"))
                 });
                 match saved {
-                    Ok(()) => start(settings.to_config()),
+                    Ok(()) => start_chat(settings),
                     Err(e) => w.set_error(e.into()),
                 }
             });
@@ -67,11 +66,14 @@ pub fn open(initial: Settings, editing: bool) -> anyhow::Result<()> {
     let w = window.as_weak();
     window.on_demo(move || {
         let dark = w.upgrade().is_some_and(|w| w.get_dark());
-        start(Config {
+        start_call(Config {
             mode: Mode::Demo,
             room: "team".into(),
             name: crate::config::default_name(),
             key: None,
+            call_key: None,
+            title: None,
+            camera: true,
             dark,
         });
     });
@@ -82,9 +84,22 @@ pub fn open(initial: Settings, editing: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Opens the call window, then closes this one (in this order, so the event
-/// loop never sees zero windows and quits).
-fn start(config: Config) {
+/// Opens the main window with the saved settings, then closes this one (in
+/// this order, so the event loop never sees zero windows and quits).
+fn start_chat(settings: Settings) {
+    crate::chat::close();
+    match crate::chat::open(settings) {
+        Ok(()) => close(),
+        Err(e) => {
+            if let Some(w) = SETUP.with(|s| s.borrow().as_ref().map(|w| w.clone_strong())) {
+                w.set_error(format!("finestra principale non aperta: {e}").into());
+            }
+        }
+    }
+}
+
+/// Opens the demo call, then closes this window.
+fn start_call(config: Config) {
     match crate::call::open(config) {
         Ok(()) => close(),
         Err(e) => {

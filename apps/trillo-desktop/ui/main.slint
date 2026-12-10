@@ -1,0 +1,1194 @@
+// The main window: floating islands on top (board "C2 · Isole flottanti"),
+// then the bento: chat list, up to four conversations side by side, widgets.
+
+import { Theme } from "theme.slint";
+import { Icons, Icon, Logo, Island } from "widgets.slint";
+import { ChatItem, MessageItem, PaneData, Colleague, PollOption, Palette, Avatar, IconButton, Card, ChatRow, Bubble } from "chat.slint";
+
+export { ChatItem, MessageItem, PaneData, Colleague, PollOption }
+
+import "fonts/Inter-400.ttf";
+import "fonts/Inter-500.ttf";
+import "fonts/Inter-600.ttf";
+import "fonts/Inter-700.ttf";
+import "fonts/SpaceGrotesk-700.ttf";
+
+export struct WidgetFile {
+    message-id: string,
+    name: string,
+    info: string,
+    ext: string,
+}
+
+// ---- top bar ----------------------------------------------------------------
+
+component Tab inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> on;
+    in property <string> badge;
+    in property <bool> bell;
+    callback clicked();
+    width: 132px;
+    height: 40px;
+    accessible-role: tab;
+    accessible-label: label;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        Icon { y: 10px; name: root.icon; stroke: root.on ? Theme.button-on-text : Theme.muted; animate stroke { duration: 200ms; } }
+        Text {
+            text: root.label;
+            color: root.on ? Theme.button-on-text : Theme.muted;
+            font-size: 14px;
+            font-weight: 600;
+            vertical-alignment: center;
+            animate color { duration: 200ms; }
+        }
+        if root.badge != "": Rectangle {
+            y: 11px;
+            height: 18px;
+            width: max(18px, b.preferred-width + 10px);
+            border-radius: 9px;
+            background: root.on ? Theme.button-on-text : Theme.button-on;
+            b := Text { text: root.badge; color: root.on ? Theme.button-on : Theme.button-on-text; font-size: 10px; font-weight: 700; }
+        }
+        if root.bell: Icon { y: 12px; name: Icons.bell; width: 15px; height: 15px; stroke: Theme.trillo; }
+    }
+    TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+// ---- one conversation -----------------------------------------------------
+
+component Composer inherits Rectangle {
+    in property <string> placeholder;
+    in property <bool> enabled: true;
+    in-out property <string> text <=> input.text;
+    callback send();
+    callback attach();
+    callback poll();
+    public function focus-input() { input.focus(); }
+    height: max(48px, min(140px, input.preferred-height + 26px));
+    border-radius: 24px;
+    background: Theme.dark ? #FFFFFF0F : #FFFFFFCC;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.text : Theme.line;
+    animate border-color { duration: Theme.quick; }
+    HorizontalLayout {
+        padding: 4px;
+        padding-left: 6px;
+        spacing: 2px;
+        alignment: stretch;
+        VerticalLayout {
+            alignment: end;
+            HorizontalLayout {
+                spacing: 2px;
+                IconButton { icon: Icons.paperclip; label: "Allega un file"; size: 38px; tint: Theme.muted; clicked => { root.attach(); } }
+                IconButton { icon: Icons.poll; label: "Nuovo sondaggio"; size: 38px; tint: Theme.muted; clicked => { root.poll(); } }
+            }
+        }
+        keys := FocusScope {
+            horizontal-stretch: 1;
+            capture-key-pressed(e) => {
+                if (e.text == Key.Return && !e.modifiers.shift) {
+                    root.send();
+                    return accept;
+                }
+                reject
+            }
+            Rectangle {
+                input := TextInput {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    height: parent.height;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    single-line: false;
+                    color: Theme.text;
+                    font-size: 14px;
+                    enabled: root.enabled;
+                    selection-background-color: Theme.dark ? #FFFFFF40 : #18181B30;
+                    accessible-label: root.placeholder;
+                }
+                if input.text == "": Text {
+                    x: 8px;
+                    text: root.placeholder;
+                    color: Theme.muted;
+                    font-size: 14px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    width: parent.width - 16px;
+                }
+                TouchArea {
+                    mouse-cursor: MouseCursor.text;
+                    clicked => { input.focus(); }
+                    z: -1;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: end;
+            IconButton {
+                icon: Icons.send;
+                label: "Invia";
+                size: 38px;
+                on: input.text != "";
+                tint: Theme.muted;
+                clicked => { root.send(); }
+            }
+        }
+    }
+}
+
+component Pane inherits Card {
+    in property <PaneData> data;
+    in property <bool> can-close;
+    in property <bool> focused;
+    in property <string> reply-text;
+    callback send(string);
+    callback attach();
+    callback new-poll();
+    callback vote(string, int);
+    callback file(string);
+    callback react(string, string);
+    callback reply(string);
+    callback cancel-reply();
+    callback call(bool);
+    callback trillo();
+    callback close();
+    callback focus-me();
+    callback members();
+
+    property <string> cid: data.chat-id;
+    // Narrow when four chats share the screen: icons only in the header.
+    property <bool> compact: self.width < 600px;
+    changed cid => { composer.text = ""; list.stick = true; }
+
+    border-color: focused && can-close ? (Theme.dark ? #FFFFFF40 : #18181B33) : Theme.glass-border;
+
+    TouchArea {
+        clicked => { root.focus-me(); }
+    }
+
+    VerticalLayout {
+        // Header
+        Rectangle {
+            height: 72px;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 12px;
+                spacing: 12px;
+                Avatar {
+                    y: (parent.height - self.height) / 2;
+                    initials: root.data.initials;
+                    hue: root.data.hue;
+                    group: root.data.group;
+                    presence: root.data.group ? -1 : root.data.presence;
+                    size: 42px;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    horizontal-stretch: 1;
+                    Text { text: root.data.title; color: Theme.text; font-size: 17px; font-weight: 600; overflow: elide; }
+                    HorizontalLayout {
+                        spacing: 4px;
+                        Icon { y: 1px; name: Icons.lock; width: 11px; height: 11px; stroke: Theme.muted; }
+                        Text { text: root.data.subtitle; color: Theme.muted; font-size: 12px; overflow: elide; }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: root.compact ? 4px : 8px;
+                    padding-top: 16px;
+                    padding-bottom: 16px;
+                    if root.data.group && root.data.active: IconButton { icon: Icons.users; label: "Persone del gruppo"; size: root.compact ? 36px : 40px; clicked => { root.members(); } }
+                    IconButton { icon: Icons.phone; label: "Chiamata"; size: root.compact ? 36px : 40px; clicked => { root.call(false); } }
+                    IconButton { icon: Icons.video; label: "Videochiamata"; size: root.compact ? 36px : 40px; clicked => { root.call(true); } }
+                    trillo-btn := Rectangle {
+                        width: root.compact ? 40px : 92px;
+                        height: 40px;
+                        border-radius: 20px;
+                        background: t.has-hover ? Theme.trillo : Theme.trillo-soft;
+                        animate background { duration: Theme.quick; }
+                        accessible-role: button;
+                        accessible-label: "Manda un trillo";
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            Icon { y: 11px; name: Icons.bell; width: 17px; height: 17px; stroke: t.has-hover ? #FFFFFF : Theme.trillo-text; }
+                            if !root.compact: Text { text: "Trillo"; color: t.has-hover ? #FFFFFF : Theme.trillo-text; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                        }
+                        t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.trillo(); } }
+                    }
+                    if root.can-close: IconButton { icon: Icons.close; label: "Chiudi questa chat"; size: 32px; tint: Theme.muted; clicked => { root.close(); } }
+                }
+            }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+        }
+
+        // Messages
+        Rectangle {
+            vertical-stretch: 1;
+            list := Flickable {
+                in-out property <bool> stick: true;
+                content-height: col.height;
+                interactive: true;
+                flicked => { self.stick = self.content-y <= self.height - self.content-height + 32px; }
+                changed content-height => {
+                    if (self.stick) { self.content-y = min(0px, self.height - self.content-height); }
+                }
+                changed height => {
+                    if (self.stick) { self.content-y = min(0px, self.height - self.content-height); }
+                }
+                col := VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 8px;
+                    padding-bottom: 12px;
+                    alignment: end;
+                    height: max(self.preferred-height, list.height);
+                    if root.data.messages.length == 0: VerticalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        padding-top: 60px;
+                        Image { source: @image-url("assets/cip-clear.png"); height: 120px; image-fit: contain; }
+                        Text { text: "Nessun messaggio, rompi il ghiaccio!"; color: Theme.muted; font-size: 13px; horizontal-alignment: center; }
+                        Text { text: "I messaggi sono cifrati: solo chi è in questa chat può leggerli."; color: Theme.muted; font-size: 11px; horizontal-alignment: center; }
+                    }
+                    for m in root.data.messages: Bubble {
+                        m: m;
+                        group-chat: root.data.group;
+                        vote(i) => { root.vote(m.id, i); }
+                        file-clicked => { root.file(m.id); }
+                        react(e) => { root.react(m.id, e); }
+                        reply => { root.reply(m.id); }
+                    }
+                }
+            }
+            // Edge fades instead of scrollbars.
+            Rectangle {
+                y: 0;
+                height: 18px;
+                background: @linear-gradient(180deg, Theme.dark ? #0D0D10 : #F5F5F7 0%, transparent 100%);
+                opacity: list.content-y < 0 ? 0.9 : 0;
+                animate opacity { duration: Theme.quick; }
+            }
+            if !list.stick: Rectangle {
+                x: parent.width - 52px;
+                y: parent.height - 52px;
+                width: 36px;
+                height: 36px;
+                border-radius: 18px;
+                background: Theme.menu;
+                drop-shadow-blur: 12px;
+                drop-shadow-color: Theme.glass-shadow;
+                accessible-role: button;
+                accessible-label: "Vai in fondo";
+                Icon { name: "M6 9l6 6 6-6"; width: 18px; height: 18px; stroke: Theme.text; }
+                TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        list.stick = true;
+                        list.content-y = min(0px, list.height - list.content-height);
+                    }
+                }
+            }
+        }
+
+        // Composer
+        VerticalLayout {
+            padding: 12px;
+            padding-top: 4px;
+            spacing: 6px;
+            if root.reply-text != "": Rectangle {
+                height: 34px;
+                border-radius: 12px;
+                background: Theme.card2;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 4px;
+                    spacing: 8px;
+                    Icon { y: 9px; name: Icons.reply; width: 15px; height: 15px; stroke: Theme.muted; }
+                    Text { text: root.reply-text; color: Theme.muted; font-size: 12px; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+                    IconButton { y: 3px; icon: Icons.close; label: "Annulla la risposta"; size: 28px; tint: Theme.muted; clicked => { root.cancel-reply(); } }
+                }
+            }
+            if !root.data.active: Text {
+                text: "Non fai più parte di questa conversazione.";
+                color: Theme.muted;
+                font-size: 12px;
+                horizontal-alignment: center;
+            }
+            composer := Composer {
+                placeholder: "Scrivi a " + root.data.title + "…";
+                enabled: root.data.active;
+                send => {
+                    if (self.text != "") {
+                        root.send(self.text);
+                        self.text = "";
+                        list.stick = true;
+                    }
+                }
+                attach => { root.attach(); }
+                poll => { root.new-poll(); }
+            }
+        }
+    }
+}
+
+// ---- widgets ---------------------------------------------------------------
+
+component WidgetTitle inherits Text {
+    color: Theme.muted;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+}
+
+// ---- dialogs ----------------------------------------------------------------
+
+component Dialog inherits Rectangle {
+    in property <string> title;
+    in property <length> card-width: 440px;
+    callback dismiss();
+    background: Theme.overlay;
+    TouchArea { clicked => { root.dismiss(); } }
+    card := Rectangle {
+        width: root.card-width;
+        height: min(root.height - 80px, inner.preferred-height);
+        border-radius: 26px;
+        background: Theme.menu;
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 16px;
+        drop-shadow-color: #0000004D;
+        TouchArea {}
+        inner := VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+            Text { text: root.title; color: Theme.text; font-size: 20px; font-weight: 700; font-family: "Space Grotesk"; }
+            @children
+        }
+    }
+}
+
+component PillButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 42px;
+    min-width: label.preferred-width + 36px;
+    border-radius: 21px;
+    background: !enabled ? Theme.button : primary ? (t.has-hover ? Theme.button-on.mix(Theme.muted, 0.85) : Theme.button-on) : t.has-hover ? Theme.button-hover : Theme.button;
+    opacity: enabled ? 1 : 0.5;
+    accessible-role: button;
+    accessible-label: text;
+    label := Text { text: root.text; color: root.primary && root.enabled ? Theme.button-on-text : Theme.text; font-size: 14px; font-weight: 600; }
+    t := TouchArea { mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default; clicked => { if (root.enabled) { root.clicked(); } } }
+}
+
+component LineInput inherits Rectangle {
+    in property <string> placeholder;
+    in-out property <string> text <=> input.text;
+    callback accepted();
+    callback edited();
+    public function focus-input() { input.focus(); }
+    height: 42px;
+    border-radius: 14px;
+    background: Theme.card2;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.text : Theme.line;
+    TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
+    input := TextInput {
+        x: 14px;
+        width: parent.width - 28px;
+        vertical-alignment: center;
+        single-line: true;
+        color: Theme.text;
+        font-size: 14px;
+        accessible-label: root.placeholder;
+        accepted => { root.accepted(); }
+        edited => { root.edited(); }
+    }
+    if input.text == "": Text { x: 14px; text: root.placeholder; color: Theme.muted; font-size: 14px; vertical-alignment: center; }
+}
+
+// ---- the window ---------------------------------------------------------------
+
+export component MainWindow inherits Window {
+    title: "Trillo";
+    icon: @image-url("../assets/trillo.png");
+    preferred-width: 1360px;
+    preferred-height: 860px;
+    min-width: 900px;
+    min-height: 600px;
+    default-font-family: "Inter";
+    background: Theme.dark ? #030304 : #EEF0F5;
+
+    in-out property <bool> dark <=> Theme.dark;
+    // 0 connecting, 1 ready, 2 failed
+    in property <int> state: 0;
+    in property <string> failure;
+    in property <bool> online: true;
+
+    in property <string> me-name;
+    in property <string> me-initials;
+    in property <int> me-hue;
+    in property <int> me-presence: 1;
+    in property <string> me-status;
+
+    in property <[ChatItem]> chats;
+    in property <[PaneData]> panes;
+    in-out property <int> focused-pane: 0;
+    in property <[string]> reply-texts;
+    in property <int> unread-total;
+    in property <bool> trillo-waiting;
+
+    in property <[Colleague]> colleagues;
+    in property <string> poll-chat-title;
+    in property <MessageItem> widget-poll;
+    in property <bool> has-widget-poll;
+    in property <[WidgetFile]> widget-files;
+
+    in-out property <int> section: 0;
+    in-out property <bool> list-open: true;
+    in-out property <bool> widgets-open: true;
+    in-out property <float> col-ratio: 0.5;
+    in-out property <float> row-ratio: 0.5;
+
+    in property <string> toast;
+
+    callback search(string);
+    callback open-chat(string, bool);
+    callback chat-menu(string, string);
+    callback send(int, string);
+    callback attach(int);
+    callback vote(int, string, int);
+    callback file(int, string);
+    callback react(int, string, string);
+    callback reply(int, string);
+    callback cancel-reply(int);
+    callback call(int, bool);
+    callback send-trillo(int);
+    callback close-pane(int);
+    callback start-chat(string);
+    callback create-poll(int, string, [string], bool);
+    callback set-presence(int, string);
+    callback open-settings();
+    callback retry();
+    callback toggle-colleague(string);
+    callback dark-changed(bool);
+    callback widget-file(string);
+    callback edit-members(int);
+    callback save-members(int);
+    callback cancel-members();
+
+    // The trillo shake: a few steps of a horizontal wobble.
+    property <int> shake-step: 0;
+    property <length> shake-x: shake-step == 0 ? 0px : (mod(shake-step, 2) == 0 ? 1 : -1) * min(7, shake-step) * 1px;
+    public function shake() { shake-step = 10; }
+    Timer {
+        interval: 45ms;
+        running: root.shake-step > 0;
+        triggered => { root.shake-step -= 1; }
+    }
+
+    property <bool> new-chat-open: false;
+    property <int> members-pane: -1;
+    property <bool> presence-open: false;
+    property <int> poll-pane: -1;
+    property <bool> poll-multiple: false;
+    property <string> menu-chat;
+    property <Point> menu-at;
+    property <int> selected-count: 0;
+
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: Theme.background;
+        image-fit: cover;
+    }
+
+    content := VerticalLayout {
+        x: root.shake-x;
+        padding-top: 16px;
+        padding-bottom: 16px;
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 12px;
+
+        // Floating islands
+        HorizontalLayout {
+            height: 52px;
+            Island {
+                width: brand.preferred-width + 34px;
+                brand := HorizontalLayout {
+                    alignment: center;
+                    spacing: 10px;
+                    Logo { y: 10px; }
+                    Text { text: "Trillo"; color: Theme.text; font-family: "Space Grotesk"; font-size: 18px; font-weight: 700; vertical-alignment: center; }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Island {
+                width: 3 * 132px + 12px;
+                Rectangle {
+                    x: 6px + root.section * 132px;
+                    y: 6px;
+                    width: 132px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: Theme.button-on;
+                    animate x { duration: 320ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                }
+                HorizontalLayout {
+                    padding: 6px;
+                    Tab {
+                        icon: Icons.chat;
+                        label: "Chat";
+                        on: root.section == 0;
+                        badge: root.unread-total > 0 ? root.unread-total : "";
+                        bell: root.trillo-waiting;
+                        clicked => { root.section = 0; }
+                    }
+                    Tab { icon: Icons.phone; label: "Chiamate"; on: root.section == 1; clicked => { root.section = 1; } }
+                    Tab { icon: Icons.calendar; label: "Calendario"; on: root.section == 2; clicked => { root.section = 2; } }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Island {
+                width: tools.preferred-width + 12px;
+                tools := HorizontalLayout {
+                    padding: 6px;
+                    spacing: 4px;
+                    IconButton { icon: Icons.widgets; label: "Mostra o nascondi i widget"; on: false; tint: Theme.text; clicked => { root.widgets-open = !root.widgets-open; } }
+                    IconButton { icon: Icons.sidebar; label: "Espandi o comprimi l'elenco chat"; clicked => { root.list-open = !root.list-open; } }
+                    IconButton {
+                        icon: Theme.dark ? Icons.sun : Icons.moon;
+                        label: Theme.dark ? "Tema chiaro" : "Tema scuro";
+                        clicked => { Theme.dark = !Theme.dark; root.dark-changed(Theme.dark); }
+                    }
+                    Rectangle {
+                        width: 40px;
+                        accessible-role: button;
+                        accessible-label: "Il tuo stato: " + root.me-status;
+                        Avatar { initials: root.me-initials; hue: root.me-hue; presence: root.me-presence; size: 40px; }
+                        TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.presence-open = !root.presence-open; } }
+                    }
+                }
+            }
+        }
+
+        // Bento
+        if root.section == 0: HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 1;
+
+            // Chat list
+            Card {
+                width: root.list-open ? 300px : 72px;
+                animate width { duration: 320ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                VerticalLayout {
+                    padding-top: 16px;
+                    padding-bottom: 10px;
+                    spacing: 10px;
+                    HorizontalLayout {
+                        padding-left: root.list-open ? 20px : 16px;
+                        padding-right: 12px;
+                        spacing: 8px;
+                        if root.list-open: Text { text: "Chat"; color: Theme.text; font-size: 22px; font-weight: 700; vertical-alignment: center; }
+                        if root.list-open: Text {
+                            text: root.panes.length > 1 ? "\{root.panes.length} di 4 aperte" : "";
+                            color: Theme.muted;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                            horizontal-alignment: right;
+                            horizontal-stretch: 1;
+                        }
+                        if root.list-open: IconButton { icon: Icons.plus; label: "Nuova chat"; size: 34px; clicked => { root.new-chat-open = true; } }
+                        IconButton {
+                            icon: root.list-open ? Icons.chevron-left : Icons.chevron-right;
+                            label: root.list-open ? "Comprimi l'elenco" : "Espandi l'elenco";
+                            size: 34px;
+                            tint: Theme.muted;
+                            clicked => { root.list-open = !root.list-open; }
+                        }
+                    }
+                    if root.list-open: HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        Rectangle {
+                            height: 40px;
+                            border-radius: 20px;
+                            background: Theme.card2;
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                spacing: 8px;
+                                Icon { y: 11px; name: Icons.search; width: 18px; height: 18px; stroke: Theme.muted; }
+                                Rectangle {
+                                    search := TextInput {
+                                        width: 100%;
+                                        vertical-alignment: center;
+                                        single-line: true;
+                                        color: Theme.text;
+                                        font-size: 13px;
+                                        accessible-label: "Cerca chat e colleghi";
+                                        edited => { root.search(self.text); }
+                                    }
+                                    if search.text == "": Text { x: 0; text: "Cerca persone e gruppi"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                                }
+                            }
+                        }
+                    }
+                    if !root.list-open: HorizontalLayout {
+                        alignment: center;
+                        IconButton { icon: Icons.plus; label: "Nuova chat"; size: 40px; clicked => { root.new-chat-open = true; } }
+                    }
+                    Flickable {
+                        vertical-stretch: 1;
+                        content-height: rows.preferred-height;
+                        rows := VerticalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 2px;
+                            alignment: start;
+                            for c in root.chats: ChatRow {
+                                item: c;
+                                selected: c.open;
+                                collapsed: !root.list-open;
+                                open => { root.open-chat(c.id, false); }
+                                open-side => { root.open-chat(c.id, true); }
+                                context(p) => {
+                                    root.menu-chat = c.id;
+                                    root.menu-at = { x: self.absolute-position.x + p.x, y: self.absolute-position.y + p.y };
+                                }
+                            }
+                            if root.list-open && root.chats.length == 0 && root.state == 1: VerticalLayout {
+                                padding: 16px;
+                                spacing: 10px;
+                                Text { text: "Ancora nessuna chat."; color: Theme.text; font-size: 13px; font-weight: 600; }
+                                Text { text: "Premi + per scrivere a un collega o creare un gruppo."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                            }
+                            if root.list-open && root.chats.length > 0 && root.chats.length < 8: Text {
+                                text: "Clic su una chat per aprirla qui; sull'icona a destra per affiancarla (fino a 4). Trascina i divisori per dividere lo spazio, doppio clic per tornare a metà.";
+                                color: Theme.muted;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Conversations, up to four
+            area := Rectangle {
+                horizontal-stretch: 1;
+                property <int> n: root.panes.length;
+                property <length> gap: 12px;
+                property <length> col-w: n >= 2 ? (self.width - gap) * root.col-ratio : self.width;
+                property <length> row-h: n >= 3 ? (self.height - gap) * root.row-ratio : self.height;
+
+                if n == 0: Card {
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 10px;
+                        Image { source: @image-url("assets/cip-clear.png"); height: 160px; image-fit: contain; }
+                        Text {
+                            text: root.state == 0 ? "Collego Trillo…" : root.state == 2 ? "Trillo non riesce a collegarsi" : "Scegli una chat o iniziane una nuova";
+                            color: Theme.text;
+                            font-size: 18px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+                        if root.state == 2: Text {
+                            text: root.failure;
+                            color: Theme.muted;
+                            font-size: 13px;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                        if root.state == 2: HorizontalLayout {
+                            alignment: center;
+                            spacing: 10px;
+                            PillButton { text: "Riprova"; primary: true; clicked => { root.retry(); } }
+                            PillButton { text: "Impostazioni"; clicked => { root.open-settings(); } }
+                        }
+                        if root.state == 1: HorizontalLayout {
+                            alignment: center;
+                            PillButton { text: "Nuova chat"; primary: true; clicked => { root.new-chat-open = true; } }
+                        }
+                    }
+                }
+
+                for p[i] in root.panes: Pane {
+                    data: p;
+                    can-close: n > 1;
+                    focused: root.focused-pane == i;
+                    reply-text: root.reply-texts[i];
+                    // Two columns; with three panes the third spans the bottom row.
+                    x: n == 1 || (n == 3 && i == 2) ? 0 : mod(i, 2) == 0 ? 0 : area.col-w + area.gap;
+                    y: n <= 2 || i < 2 ? 0 : area.row-h + area.gap;
+                    width: n == 1 || (n == 3 && i == 2) ? area.width : mod(i, 2) == 0 ? area.col-w : area.width - area.col-w - area.gap;
+                    height: n <= 2 ? area.height : i < 2 ? area.row-h : area.height - area.row-h - area.gap;
+                    send(t) => { root.send(i, t); }
+                    attach => { root.attach(i); }
+                    new-poll => { root.poll-pane = i; }
+                    vote(id, o) => { root.vote(i, id, o); }
+                    file(id) => { root.file(i, id); }
+                    react(id, e) => { root.react(i, id, e); }
+                    reply(id) => { root.reply(i, id); }
+                    cancel-reply => { root.cancel-reply(i); }
+                    call(v) => { root.call(i, v); }
+                    trillo => { root.send-trillo(i); }
+                    close => { root.close-pane(i); }
+                    focus-me => { root.focused-pane = i; }
+                    members => { root.edit-members(i); root.members-pane = i; }
+                }
+
+                // Dividers: drag to resize, double click to go back to half.
+                if n >= 2: Rectangle {
+                    x: area.col-w;
+                    y: 0;
+                    width: area.gap;
+                    height: n == 3 ? area.row-h : area.height;
+                    col-drag := TouchArea {
+                        mouse-cursor: MouseCursor.col-resize;
+                        moved => {
+                            if (self.pressed) {
+                                root.col-ratio = max(0.25, min(0.75, (area.col-w + self.mouse-x - self.pressed-x) / (area.width - area.gap)));
+                            }
+                        }
+                        double-clicked => { root.col-ratio = 0.5; }
+                    }
+                    Rectangle {
+                        width: 4px;
+                        height: 40px;
+                        border-radius: 2px;
+                        background: Theme.muted;
+                        opacity: col-drag.has-hover || col-drag.pressed ? 0.8 : 0;
+                        animate opacity { duration: Theme.quick; }
+                    }
+                }
+                if n >= 3: Rectangle {
+                    x: 0;
+                    y: area.row-h;
+                    width: area.width;
+                    height: area.gap;
+                    row-drag := TouchArea {
+                        mouse-cursor: MouseCursor.row-resize;
+                        moved => {
+                            if (self.pressed) {
+                                root.row-ratio = max(0.25, min(0.75, (area.row-h + self.mouse-y - self.pressed-y) / (area.height - area.gap)));
+                            }
+                        }
+                        double-clicked => { root.row-ratio = 0.5; }
+                    }
+                    Rectangle {
+                        width: 40px;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: Theme.muted;
+                        opacity: row-drag.has-hover || row-drag.pressed ? 0.8 : 0;
+                        animate opacity { duration: Theme.quick; }
+                    }
+                }
+            }
+
+            // Widgets
+            Rectangle {
+                width: root.widgets-open ? 320px : 0px;
+                animate width { duration: 320ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                clip: true;
+                VerticalLayout {
+                    width: 320px;
+                    x: 0;
+                    spacing: 12px;
+                    alignment: start;
+                    Card {
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 8px;
+                            HorizontalLayout {
+                                WidgetTitle { text: "PROSSIMA RIUNIONE"; horizontal-stretch: 1; }
+                            }
+                            Text { text: "Nessuna riunione in programma"; color: Theme.text; font-size: 17px; font-weight: 600; wrap: word-wrap; }
+                            Text { text: "Il calendario arriva con la prossima fase."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                        }
+                    }
+                    if root.has-widget-poll: Card {
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 10px;
+                            WidgetTitle { text: "SONDAGGIO · " + root.widget-poll.sender; }
+                            Text { text: root.widget-poll.text; color: Theme.text; font-size: 16px; font-weight: 600; wrap: word-wrap; }
+                            for opt[i] in root.widget-poll.poll-options: Rectangle {
+                                height: 40px;
+                                border-radius: 14px;
+                                background: Theme.card2;
+                                border-width: opt.mine ? 1.5px : 0;
+                                border-color: Theme.text;
+                                clip: true;
+                                Rectangle {
+                                    x: 0;
+                                    width: parent.width * opt.fraction;
+                                    background: Theme.card2-hover;
+                                    animate width { duration: Theme.smooth; }
+                                }
+                                HorizontalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    Text { text: opt.label; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                    Text { text: opt.votes == 1 ? "1 voto" : "\{opt.votes} voti"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                }
+                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.vote(root.focused-pane, root.widget-poll.id, i); } }
+                            }
+                        }
+                    }
+                    if root.widget-files.length > 0: Card {
+                        VerticalLayout {
+                            padding: 20px;
+                            spacing: 8px;
+                            WidgetTitle { text: "FILE CONDIVISI"; }
+                            for f in root.widget-files: Rectangle {
+                                height: 48px;
+                                border-radius: 14px;
+                                background: ft.has-hover ? Theme.card2-hover : Theme.card2;
+                                HorizontalLayout {
+                                    padding: 8px;
+                                    spacing: 10px;
+                                    Rectangle {
+                                        width: 32px;
+                                        border-radius: 8px;
+                                        background: Theme.dark ? #FFFFFF14 : #FFFFFF;
+                                        Text { text: f.ext; color: Theme.muted; font-size: 9px; font-weight: 700; }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Text { text: f.name; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
+                                        Text { text: f.info; color: Theme.muted; font-size: 11px; overflow: elide; }
+                                    }
+                                }
+                                ft := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.widget-file(f.message-id); } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Calls and calendar arrive in phase 4.
+        if root.section != 0: Card {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: center;
+                spacing: 10px;
+                Image { source: @image-url("assets/cip-clear.png"); height: 160px; image-fit: contain; }
+                Text {
+                    text: root.section == 1 ? "Le chiamate partono dalle chat" : "Il calendario è in arrivo";
+                    color: Theme.text;
+                    font-size: 18px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: root.section == 1 ? "Apri una chat e premi il telefono o la videocamera." : "Riunioni programmate e inviti arrivano con la prossima fase.";
+                    color: Theme.muted;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+
+    if !root.online && root.state == 1: Rectangle {
+        x: (root.width - self.width) / 2;
+        y: 76px;
+        width: off.preferred-width + 28px;
+        height: 30px;
+        border-radius: 15px;
+        background: Theme.menu;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: Theme.glass-shadow;
+        off := Text { text: "Senza connessione: i messaggi partiranno appena torna la rete"; color: Theme.muted; font-size: 12px; }
+    }
+
+    // Chat context menu
+    if root.menu-chat != "": Rectangle {
+        TouchArea { clicked => { root.menu-chat = ""; } }
+        menu := Rectangle {
+            x: min(root.menu-at.x, root.width - self.width - 8px);
+            y: min(root.menu-at.y, root.height - self.height - 8px);
+            width: 230px;
+            height: items.preferred-height;
+            border-radius: 16px;
+            background: Theme.menu;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000040;
+            items := VerticalLayout {
+                padding: 6px;
+                for entry in [
+                    { id: "here", label: "Apri qui" },
+                    { id: "side", label: "Apri affiancata" },
+                    { id: "trillo", label: "Manda un trillo" },
+                    { id: "read", label: "Segna come letta" },
+                    { id: "pin", label: "Fissa o sblocca in alto" },
+                    { id: "mute", label: "Silenzia o riattiva" },
+                ]: Rectangle {
+                    height: 36px;
+                    border-radius: 10px;
+                    background: it.has-hover ? Theme.card2-hover : transparent;
+                    Text { x: 12px; text: entry.label; color: entry.id == "trillo" ? Theme.trillo-text : Theme.text; font-size: 13px; vertical-alignment: center; }
+                    it := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            root.chat-menu(root.menu-chat, entry.id);
+                            root.menu-chat = "";
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Presence menu
+    if root.presence-open: Rectangle {
+        TouchArea { clicked => { root.presence-open = false; } }
+        Rectangle {
+            x: root.width - self.width - 10px;
+            y: 76px;
+            width: 280px;
+            height: plist.preferred-height;
+            border-radius: 20px;
+            background: Theme.menu;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000040;
+            TouchArea {}
+            plist := VerticalLayout {
+                padding: 8px;
+                spacing: 2px;
+                HorizontalLayout {
+                    padding: 8px;
+                    spacing: 10px;
+                    Avatar { initials: root.me-initials; hue: root.me-hue; presence: root.me-presence; size: 40px; }
+                    VerticalLayout {
+                        alignment: center;
+                        Text { text: root.me-name; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
+                        Text { text: root.me-status == "" ? "Nessun messaggio di stato" : root.me-status; color: Theme.muted; font-size: 12px; overflow: elide; }
+                    }
+                }
+                status-input := LineInput {
+                    placeholder: "Messaggio di stato (es. in riunione fino alle 15)";
+                    text: root.me-status;
+                    accepted => { root.set-presence(root.me-presence, self.text); root.presence-open = false; }
+                }
+                for opt in [
+                    { p: 0, label: "Automatico", hint: "segue la tua attività" },
+                    { p: 1, label: "Disponibile", hint: "" },
+                    { p: 2, label: "Occupato", hint: "" },
+                    { p: 3, label: "Non disturbare", hint: "niente suoni né trilli" },
+                    { p: 4, label: "Assente", hint: "" },
+                    { p: 5, label: "Invisibile", hint: "appari offline" },
+                ]: Rectangle {
+                    height: 38px;
+                    border-radius: 12px;
+                    background: pt.has-hover ? Theme.card2-hover : transparent;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 10px;
+                        Rectangle {
+                            y: 14px;
+                            width: 10px;
+                            height: 10px;
+                            border-radius: 5px;
+                            background: opt.p == 0 ? Theme.muted : opt.p == 5 ? transparent : Palette.presence(opt.p);
+                            border-width: opt.p == 5 ? 2px : 0;
+                            border-color: Theme.presence-offline;
+                        }
+                        Text { text: opt.label; color: Theme.text; font-size: 13px; font-weight: 500; vertical-alignment: center; }
+                        Text { text: opt.hint; color: Theme.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                    }
+                    pt := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.set-presence(opt.p, status-input.text); root.presence-open = false; }
+                    }
+                }
+                Rectangle { height: 1px; background: Theme.line; }
+                Rectangle {
+                    height: 38px;
+                    border-radius: 12px;
+                    background: st.has-hover ? Theme.card2-hover : transparent;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        spacing: 10px;
+                        Icon { y: 10px; name: Icons.settings; width: 18px; height: 18px; stroke: Theme.text; }
+                        Text { text: "Impostazioni"; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                    }
+                    st := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.presence-open = false; root.open-settings(); } }
+                }
+            }
+        }
+    }
+
+    // New chat or group
+    if root.new-chat-open: Dialog {
+        title: "Nuova chat";
+        dismiss => { root.new-chat-open = false; }
+        Text { text: "Scegli un collega per una chat a due, o più colleghi per un gruppo."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        Flickable {
+            height: min(360px, people.preferred-height);
+            content-height: people.preferred-height;
+            people := VerticalLayout {
+                spacing: 2px;
+                for c in root.colleagues: Rectangle {
+                    height: 52px;
+                    border-radius: 14px;
+                    background: c.selected ? Theme.card2-hover : ct.has-hover ? Theme.card2 : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 12px;
+                        spacing: 12px;
+                        Avatar { y: 8px; initials: c.initials; hue: c.hue; presence: c.presence; size: 36px; }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal-stretch: 1;
+                            Text { text: c.name; color: Theme.text; font-size: 14px; font-weight: 600; }
+                            if c.status != "": Text { text: c.status; color: Theme.muted; font-size: 11px; overflow: elide; }
+                        }
+                        Rectangle {
+                            y: 15px;
+                            width: 22px;
+                            height: 22px;
+                            border-radius: 11px;
+                            background: c.selected ? Theme.button-on : transparent;
+                            border-width: c.selected ? 0 : 1.5px;
+                            border-color: Theme.muted;
+                            if c.selected: Icon { name: Icons.check; width: 14px; height: 14px; stroke: Theme.button-on-text; }
+                        }
+                    }
+                    ct := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.toggle-colleague(c.id); } }
+                }
+                if root.colleagues.length == 0: Text {
+                    text: "Nessun collega ancora: quando gli altri aprono Trillo compaiono qui.";
+                    color: Theme.muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        group-title := LineInput {
+            placeholder: "Nome del gruppo (facoltativo)";
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 10px;
+            PillButton { text: "Annulla"; clicked => { root.new-chat-open = false; } }
+            PillButton {
+                text: "Inizia";
+                primary: true;
+                clicked => {
+                    root.start-chat(group-title.text);
+                    group-title.text = "";
+                    root.new-chat-open = false;
+                }
+            }
+        }
+    }
+
+    // People in a group
+    if root.members-pane >= 0: Dialog {
+        title: "Persone del gruppo";
+        dismiss => { root.cancel-members(); root.members-pane = -1; }
+        Text { text: "Spunta chi deve far parte del gruppo. Chi entra vede i messaggi da quel momento in poi."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        Flickable {
+            height: min(360px, mlist.preferred-height);
+            content-height: mlist.preferred-height;
+            mlist := VerticalLayout {
+                spacing: 2px;
+                for c in root.colleagues: Rectangle {
+                    height: 52px;
+                    border-radius: 14px;
+                    background: c.selected ? Theme.card2-hover : mt.has-hover ? Theme.card2 : transparent;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 12px;
+                        spacing: 12px;
+                        Avatar { y: 8px; initials: c.initials; hue: c.hue; presence: c.presence; size: 36px; }
+                        Text { text: c.name; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                        Rectangle {
+                            y: 15px;
+                            width: 22px;
+                            height: 22px;
+                            border-radius: 11px;
+                            background: c.selected ? Theme.button-on : transparent;
+                            border-width: c.selected ? 0 : 1.5px;
+                            border-color: Theme.muted;
+                            if c.selected: Icon { name: Icons.check; width: 14px; height: 14px; stroke: Theme.button-on-text; }
+                        }
+                    }
+                    mt := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.toggle-colleague(c.id); } }
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 10px;
+            PillButton { text: "Annulla"; clicked => { root.cancel-members(); root.members-pane = -1; } }
+            PillButton { text: "Salva"; primary: true; clicked => { root.save-members(root.members-pane); root.members-pane = -1; } }
+        }
+    }
+
+    // New poll
+    if root.poll-pane >= 0: Dialog {
+        title: "Nuovo sondaggio";
+        dismiss => { root.poll-pane = -1; }
+        q := LineInput { placeholder: "Domanda"; }
+        o1 := LineInput { placeholder: "Opzione 1"; }
+        o2 := LineInput { placeholder: "Opzione 2"; }
+        o3 := LineInput { placeholder: "Opzione 3 (facoltativa)"; }
+        o4 := LineInput { placeholder: "Opzione 4 (facoltativa)"; }
+        HorizontalLayout {
+            spacing: 10px;
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 7px;
+                background: root.poll-multiple ? Theme.button-on : transparent;
+                border-width: root.poll-multiple ? 0 : 1.5px;
+                border-color: Theme.muted;
+                if root.poll-multiple: Icon { name: Icons.check; width: 14px; height: 14px; stroke: Theme.button-on-text; }
+            }
+            Text { text: "Si possono scegliere più risposte"; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+            TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.poll-multiple = !root.poll-multiple; } }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 10px;
+            PillButton { text: "Annulla"; clicked => { root.poll-pane = -1; } }
+            PillButton {
+                text: "Pubblica";
+                primary: true;
+                enabled: q.text != "" && o1.text != "" && o2.text != "";
+                clicked => {
+                    root.create-poll(root.poll-pane, q.text, [o1.text, o2.text, o3.text, o4.text], root.poll-multiple);
+                    root.poll-pane = -1;
+                }
+            }
+        }
+    }
+
+    // Short messages at the bottom
+    if root.toast != "": Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - 76px;
+        width: min(root.width - 40px, tt.preferred-width + 36px);
+        height: 40px;
+        border-radius: 20px;
+        background: Theme.dark ? #F4F4F5 : #18181B;
+        tt := Text { text: root.toast; color: Theme.dark ? #18181B : #FFFFFF; font-size: 13px; font-weight: 500; overflow: elide; }
+    }
+}

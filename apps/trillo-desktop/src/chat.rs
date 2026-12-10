@@ -1,0 +1,1220 @@
+//! The main window: chat list, conversations side by side, widgets.
+//!
+//! This file only translates. The engine thread (`engine.rs`) owns the data
+//! and sends whole lists; here they become Slint models, and the window's
+//! callbacks become engine commands.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
+
+use chrono::{Datelike, Local, TimeZone};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use trillo_core::content::{Body, FileRef};
+use trillo_core::store::{ChatSummary, Message, User};
+use trillo_core::trillo::TrilloLimiter;
+use trillo_protocol::{Presence, api::ChatKind};
+
+use crate::engine::{self, Command, Event};
+use crate::settings::{self, Settings};
+use crate::{ChatItem, Colleague, MainWindow, MessageItem, PaneData, PollOption, WidgetFile};
+
+/// Most chats on screen at once.
+const MAX_PANES: usize = 4;
+
+thread_local! {
+    static UI: RefCell<Option<Ui>> = const { RefCell::new(None) };
+}
+
+struct Pane {
+    chat: String,
+    raw: Vec<Message>,
+    model: Rc<VecModel<MessageItem>>,
+    reply: Option<(String, String)>,
+}
+
+struct Ui {
+    window: MainWindow,
+    settings: Settings,
+    engine: Option<Sender<Command>>,
+    me: String,
+    users: HashMap<String, User>,
+    chats: Vec<ChatSummary>,
+    search: String,
+    panes: Vec<Pane>,
+    pane_model: Rc<VecModel<PaneData>>,
+    chat_model: Rc<VecModel<ChatItem>>,
+    reply_model: Rc<VecModel<SharedString>>,
+    colleague_model: Rc<VecModel<Colleague>>,
+    selected: HashSet<String>,
+    limiters: HashMap<String, TrilloLimiter>,
+    toast_timer: slint::Timer,
+    /// Chat whose call key was asked for, with video on or off.
+    pending_call: Option<(String, bool)>,
+}
+
+fn with_ui<R>(f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
+    UI.with(|u| u.borrow_mut().as_mut().map(f))
+}
+
+/// Opens the main window with these settings and connects.
+pub fn open(settings: Settings) -> anyhow::Result<()> {
+    if let Some(w) = with_ui(|ui| ui.window.clone_strong()) {
+        w.show()?;
+        return Ok(());
+    }
+    let window = MainWindow::new()?;
+    window.set_dark(settings.dark);
+    let pane_model = Rc::new(VecModel::<PaneData>::default());
+    let chat_model = Rc::new(VecModel::<ChatItem>::default());
+    let reply_model = Rc::new(VecModel::<SharedString>::default());
+    let colleague_model = Rc::new(VecModel::<Colleague>::default());
+    window.set_panes(ModelRc::from(pane_model.clone()));
+    window.set_chats(ModelRc::from(chat_model.clone()));
+    window.set_reply_texts(ModelRc::from(reply_model.clone()));
+    window.set_colleagues(ModelRc::from(colleague_model.clone()));
+    window.set_me_name(settings.name.clone().into());
+    window.set_me_initials(initials(&settings.name).into());
+    wire(&window);
+    window.show()?;
+
+    UI.with(|u| {
+        *u.borrow_mut() = Some(Ui {
+            window: window.clone_strong(),
+            settings,
+            engine: None,
+            me: String::new(),
+            users: HashMap::new(),
+            chats: vec![],
+            search: String::new(),
+            panes: vec![],
+            pane_model,
+            chat_model,
+            reply_model,
+            colleague_model,
+            selected: HashSet::new(),
+            limiters: HashMap::new(),
+            toast_timer: slint::Timer::default(),
+            pending_call: None,
+        })
+    });
+    connect();
+    Ok(())
+}
+
+/// Closes the main window (the settings window replaces it).
+pub fn close() {
+    if let Some(ui) = UI.with(|u| u.borrow_mut().take()) {
+        if let Some(engine) = &ui.engine {
+            let _ = engine.send(Command::Quit);
+        }
+        let _ = ui.window.hide();
+    }
+}
+
+pub fn shutdown() {
+    with_ui(|ui| {
+        if let Some(engine) = ui.engine.take() {
+            let _ = engine.send(Command::Quit);
+        }
+    });
+}
+
+fn connect() {
+    let Some(start) = with_ui(|ui| {
+        ui.window.set_state(0);
+        engine::Start {
+            data_dir: settings::data_dir(),
+            server: ui.settings.server.clone(),
+            team_secret: ui.settings.team_secret.clone(),
+            name: ui.settings.name.clone(),
+            device_name: settings::device_name(),
+        }
+    }) else {
+        return;
+    };
+    let tx = engine::spawn(start, |event| {
+        let _ = slint::invoke_from_event_loop(move || {
+            with_ui(|ui| ui.on_event(event));
+        });
+    });
+    with_ui(|ui| ui.engine = Some(tx));
+}
+
+fn command(cmd: Command) {
+    with_ui(|ui| ui.command(cmd));
+}
+
+fn wire(w: &MainWindow) {
+    w.on_search(|text| {
+        with_ui(|ui| {
+            ui.search = text.to_string();
+            ui.refresh_chats();
+        });
+    });
+    w.on_open_chat(|id, side| {
+        with_ui(|ui| ui.open_chat(id.as_str(), side));
+    });
+    w.on_chat_menu(|id, action| {
+        with_ui(|ui| ui.chat_menu(id.as_str(), action.as_str()));
+    });
+    w.on_send(|pane, text| {
+        with_ui(|ui| ui.send_text(pane as usize, text.as_str()));
+    });
+    w.on_attach(|pane| {
+        let Some(chat) = with_ui(|ui| ui.pane_chat(pane as usize)).flatten() else {
+            return;
+        };
+        std::thread::spawn(move || {
+            if let Some(path) = rfd::FileDialog::new()
+                .set_title("Scegli il file da inviare")
+                .pick_file()
+            {
+                let _ = slint::invoke_from_event_loop(move || {
+                    command(Command::SendFile {
+                        chat,
+                        path,
+                        caption: String::new(),
+                    })
+                });
+            }
+        });
+    });
+    w.on_vote(|pane, id, option| {
+        with_ui(|ui| ui.vote(pane as usize, id.as_str(), option as u16));
+    });
+    w.on_file(|pane, id| {
+        with_ui(|ui| ui.save_file(pane as usize, id.as_str()));
+    });
+    w.on_widget_file(|id| {
+        with_ui(|ui| {
+            let pane = ui.window.get_focused_pane().max(0) as usize;
+            ui.save_file(pane, id.as_str());
+        });
+    });
+    w.on_react(|pane, id, emoji| {
+        with_ui(|ui| {
+            if let Some(chat) = ui.pane_chat(pane as usize) {
+                ui.command(Command::Send {
+                    chat,
+                    body: Body::Reaction {
+                        target: id.to_string(),
+                        emoji: emoji.to_string(),
+                    },
+                });
+            }
+        });
+    });
+    w.on_reply(|pane, id| {
+        with_ui(|ui| ui.set_reply(pane as usize, Some(id.as_str())));
+    });
+    w.on_cancel_reply(|pane| {
+        with_ui(|ui| ui.set_reply(pane as usize, None));
+    });
+    w.on_call(|pane, video| {
+        with_ui(|ui| {
+            if let Some(chat) = ui.pane_chat(pane as usize) {
+                ui.pending_call = Some((chat.clone(), video));
+                ui.command(Command::CallKey(chat));
+            }
+        });
+    });
+    w.on_send_trillo(|pane| {
+        with_ui(|ui| {
+            if let Some(chat) = ui.pane_chat(pane as usize) {
+                ui.send_trillo(&chat);
+            }
+        });
+    });
+    w.on_close_pane(|pane| {
+        with_ui(|ui| ui.close_pane(pane as usize));
+    });
+    w.on_toggle_colleague(|id| {
+        with_ui(|ui| {
+            if !ui.selected.remove(id.as_str()) {
+                ui.selected.insert(id.to_string());
+            }
+            ui.refresh_colleagues();
+        });
+    });
+    w.on_start_chat(|title| {
+        with_ui(|ui| ui.start_chat(title.trim()));
+    });
+    w.on_create_poll(|pane, question, options, multiple| {
+        with_ui(|ui| {
+            let options: Vec<String> = options
+                .iter()
+                .map(|o| o.trim().to_string())
+                .filter(|o| !o.is_empty())
+                .collect();
+            if let Some(chat) = ui.pane_chat(pane as usize)
+                && options.len() >= 2
+            {
+                ui.command(Command::Send {
+                    chat,
+                    body: Body::Poll {
+                        question: question.trim().to_string(),
+                        options,
+                        multiple,
+                    },
+                });
+            }
+        });
+    });
+    w.on_set_presence(|p, status| {
+        let presence = match p {
+            1 => Presence::Available,
+            2 => Presence::Busy,
+            3 => Presence::DoNotDisturb,
+            4 => Presence::Away,
+            5 => Presence::Invisible,
+            _ => Presence::Automatic,
+        };
+        command(Command::SetPresence {
+            presence,
+            status: Some(status.trim().to_string()),
+        });
+    });
+    w.on_edit_members(|pane| {
+        with_ui(|ui| {
+            let members = ui
+                .pane_chat(pane as usize)
+                .and_then(|chat| ui.chats.iter().find(|c| c.id == chat))
+                .map(|c| c.members.clone())
+                .unwrap_or_default();
+            ui.selected = members.into_iter().filter(|m| *m != ui.me).collect();
+            ui.refresh_colleagues();
+        });
+    });
+    w.on_cancel_members(|| {
+        with_ui(|ui| {
+            ui.selected.clear();
+            ui.refresh_colleagues();
+        });
+    });
+    w.on_save_members(|pane| {
+        with_ui(|ui| {
+            let Some(chat) = ui.pane_chat(pane as usize) else {
+                return;
+            };
+            let current: HashSet<String> = ui
+                .chats
+                .iter()
+                .find(|c| c.id == chat)
+                .map(|c| c.members.iter().filter(|m| **m != ui.me).cloned().collect())
+                .unwrap_or_default();
+            let wanted: HashSet<String> = ui.selected.drain().collect();
+            let add: Vec<String> = wanted.difference(&current).cloned().collect();
+            let remove: Vec<String> = current.difference(&wanted).cloned().collect();
+            if !add.is_empty() {
+                ui.command(Command::AddMembers {
+                    chat: chat.clone(),
+                    members: add,
+                });
+            }
+            if !remove.is_empty() {
+                ui.command(Command::RemoveMembers {
+                    chat,
+                    members: remove,
+                });
+            }
+            ui.refresh_colleagues();
+        });
+    });
+    w.on_open_settings(|| {
+        let Some(settings) = with_ui(|ui| ui.settings.clone()) else {
+            return;
+        };
+        if let Err(e) = crate::setup::open(settings, true) {
+            tracing::warn!("impostazioni non aperte: {e}");
+        }
+    });
+    w.on_retry(|| {
+        with_ui(|ui| {
+            if let Some(engine) = ui.engine.take() {
+                let _ = engine.send(Command::Quit);
+            }
+        });
+        connect();
+    });
+    w.on_dark_changed(|dark| {
+        with_ui(|ui| {
+            ui.settings.dark = dark;
+            if let Err(e) = settings::save(&ui.settings) {
+                tracing::warn!("tema non salvato: {e}");
+            }
+        });
+    });
+}
+
+impl Ui {
+    fn command(&self, cmd: Command) {
+        if let Some(engine) = &self.engine {
+            let _ = engine.send(cmd);
+        }
+    }
+
+    fn on_event(&mut self, event: Event) {
+        match event {
+            Event::Ready { me } => {
+                self.me = me;
+                self.window.set_state(1);
+                self.refresh_me();
+            }
+            Event::Failed(e) => {
+                self.window.set_state(2);
+                self.window.set_failure(e.into());
+                self.engine = None;
+            }
+            Event::Online(on) => self.window.set_online(on),
+            Event::Users(users) => {
+                self.users = users.into_iter().map(|u| (u.id.clone(), u)).collect();
+                self.refresh_me();
+                self.refresh_colleagues();
+                self.refresh_chats();
+                self.refresh_pane_headers();
+            }
+            Event::Chats(chats) => {
+                self.chats = chats;
+                self.refresh_chats();
+                self.refresh_pane_headers();
+                // Chats on screen are read as soon as something arrives.
+                for c in &self.chats {
+                    if (c.unread > 0 || c.trillo) && self.panes.iter().any(|p| p.chat == c.id) {
+                        self.command(Command::MarkRead(c.id.clone()));
+                    }
+                }
+            }
+            Event::Messages {
+                chat,
+                messages,
+                read_by_last,
+            } => self.set_messages(&chat, messages, read_by_last),
+            Event::Trillo { chat, from } => {
+                let my_presence = self.users.get(&self.me).map(|u| u.presence);
+                if my_presence.is_none_or(|p| p.accepts_trillo()) {
+                    self.window.invoke_shake();
+                }
+                let name = self.name_of(&from);
+                let title = self
+                    .chats
+                    .iter()
+                    .find(|c| c.id == chat)
+                    .filter(|c| c.kind == ChatKind::Group)
+                    .map(|c| format!(" in {}", c.title))
+                    .unwrap_or_default();
+                self.toast(&format!("{name} ti ha mandato un trillo{title}"));
+            }
+            Event::Open(chat) => self.open_chat(&chat, false),
+            Event::CallKey { chat, key } => {
+                if let Some((wanted, video)) = self.pending_call.take()
+                    && wanted == chat
+                {
+                    self.start_call(&chat, key, video);
+                }
+            }
+            Event::Error(e) => self.toast(&e),
+            Event::Notice(n) => self.toast(&n),
+        }
+    }
+
+    fn toast(&mut self, text: &str) {
+        self.window.set_toast(text.into());
+        let w = self.window.as_weak();
+        self.toast_timer.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_secs(4),
+            move || {
+                if let Some(w) = w.upgrade() {
+                    w.set_toast(SharedString::new());
+                }
+            },
+        );
+    }
+
+    fn name_of(&self, id: &str) -> String {
+        self.users
+            .get(id)
+            .map(|u| u.name.clone())
+            .unwrap_or_else(|| "Un collega".into())
+    }
+
+    fn refresh_me(&self) {
+        if let Some(me) = self.users.get(&self.me) {
+            self.window.set_me_name(me.name.clone().into());
+            self.window.set_me_initials(initials(&me.name).into());
+            self.window.set_me_hue(hue(&me.id));
+            self.window.set_me_presence(presence_dot(me.presence));
+            self.window.set_me_status(me.status.clone().into());
+        }
+    }
+
+    fn refresh_colleagues(&self) {
+        let mut list: Vec<&User> = self.users.values().filter(|u| u.id != self.me).collect();
+        list.sort_by_key(|u| u.name.to_lowercase());
+        let rows: Vec<Colleague> = list
+            .into_iter()
+            .map(|u| Colleague {
+                id: u.id.clone().into(),
+                name: u.name.clone().into(),
+                initials: initials(&u.name).into(),
+                hue: hue(&u.id),
+                presence: presence_dot(u.presence),
+                status: u.status.clone().into(),
+                selected: self.selected.contains(&u.id),
+            })
+            .collect();
+        self.colleague_model.set_vec(rows);
+    }
+
+    fn refresh_chats(&self) {
+        let needle = self.search.trim().to_lowercase();
+        let open: HashSet<&str> = self.panes.iter().map(|p| p.chat.as_str()).collect();
+        let rows: Vec<ChatItem> = self
+            .chats
+            .iter()
+            .filter(|c| needle.is_empty() || c.title.to_lowercase().contains(&needle))
+            .map(|c| self.chat_item(c, open.contains(c.id.as_str())))
+            .collect();
+        sync_model(&self.chat_model, rows);
+        let unread: u32 = self
+            .chats
+            .iter()
+            .filter(|c| !c.muted)
+            .map(|c| c.unread)
+            .sum();
+        self.window.set_unread_total(unread as i32);
+        self.window
+            .set_trillo_waiting(self.chats.iter().any(|c| c.trillo));
+    }
+
+    fn other_member(&self, c: &ChatSummary) -> Option<&User> {
+        c.members
+            .iter()
+            .find(|m| **m != self.me)
+            .and_then(|m| self.users.get(m))
+    }
+
+    fn chat_item(&self, c: &ChatSummary, open: bool) -> ChatItem {
+        let group = c.kind == ChatKind::Group;
+        let (hue_id, presence) = match (group, self.other_member(c)) {
+            (false, Some(u)) => (u.id.clone(), presence_dot(u.presence)),
+            _ => (c.id.clone(), -1),
+        };
+        ChatItem {
+            id: c.id.clone().into(),
+            title: c.title.clone().into(),
+            initials: initials(&c.title).into(),
+            hue: hue(&hue_id),
+            preview: c.last_preview.clone().into(),
+            time: short_time(c.last_at).into(),
+            unread: c.unread as i32,
+            trillo: c.trillo,
+            presence,
+            group,
+            pinned: c.pinned,
+            muted: c.muted,
+            active: c.active,
+            open,
+        }
+    }
+
+    fn pane_header(&self, chat: &str, messages: ModelRc<MessageItem>) -> PaneData {
+        let Some(c) = self.chats.iter().find(|c| c.id == chat) else {
+            return PaneData {
+                chat_id: chat.into(),
+                title: "Chat".into(),
+                messages,
+                active: true,
+                ..Default::default()
+            };
+        };
+        let group = c.kind == ChatKind::Group;
+        let other = self.other_member(c);
+        let subtitle = if group {
+            let online = c
+                .members
+                .iter()
+                .filter_map(|m| self.users.get(m))
+                .filter(|u| u.id != self.me && presence_dot(u.presence) == 1)
+                .count();
+            format!(
+                "{} membri · {} online · cifrato end-to-end",
+                c.members.len(),
+                online
+            )
+        } else {
+            match other {
+                Some(u) if !u.status.is_empty() => format!("{} · cifrato end-to-end", u.status),
+                Some(u) => format!("{} · cifrato end-to-end", presence_label(u.presence)),
+                None => "cifrato end-to-end".into(),
+            }
+        };
+        PaneData {
+            chat_id: c.id.clone().into(),
+            title: c.title.clone().into(),
+            subtitle: subtitle.into(),
+            initials: initials(&c.title).into(),
+            hue: hue(other
+                .filter(|_| !group)
+                .map(|u| u.id.as_str())
+                .unwrap_or(&c.id)),
+            presence: other.map(|u| presence_dot(u.presence)).unwrap_or(-1),
+            group,
+            active: c.active,
+            messages,
+        }
+    }
+
+    fn refresh_pane_headers(&self) {
+        for (i, p) in self.panes.iter().enumerate() {
+            let data = self.pane_header(&p.chat, ModelRc::from(p.model.clone()));
+            if self.pane_model.row_data(i).as_ref() != Some(&data) {
+                self.pane_model.set_row_data(i, data);
+            }
+        }
+    }
+
+    fn refresh_replies(&self) {
+        let texts: Vec<SharedString> = self
+            .panes
+            .iter()
+            .map(|p| {
+                p.reply
+                    .as_ref()
+                    .map(|r| r.1.clone())
+                    .unwrap_or_default()
+                    .into()
+            })
+            .collect();
+        self.reply_model.set_vec(texts);
+    }
+
+    fn pane_chat(&self, pane: usize) -> Option<String> {
+        self.panes.get(pane).map(|p| p.chat.clone())
+    }
+
+    fn shown_changed(&self) {
+        self.command(Command::Show(
+            self.panes.iter().map(|p| p.chat.clone()).collect(),
+        ));
+        self.refresh_chats();
+        self.refresh_replies();
+        self.refresh_widgets();
+    }
+
+    fn open_chat(&mut self, chat: &str, side: bool) {
+        if let Some(i) = self.panes.iter().position(|p| p.chat == chat) {
+            self.window.set_focused_pane(i as i32);
+            self.refresh_widgets();
+            return;
+        }
+        let model = Rc::new(VecModel::<MessageItem>::default());
+        let data = self.pane_header(chat, ModelRc::from(model.clone()));
+        let pane = Pane {
+            chat: chat.to_string(),
+            raw: vec![],
+            model,
+            reply: None,
+        };
+        let focused = (self.window.get_focused_pane().max(0) as usize).min(self.panes.len());
+        if self.panes.is_empty() || (side && self.panes.len() < MAX_PANES) {
+            self.panes.push(pane);
+            self.pane_model.push(data);
+            self.window.set_focused_pane(self.panes.len() as i32 - 1);
+        } else {
+            if side {
+                self.toast("Al massimo quattro chat affiancate: sostituisco quella selezionata");
+            }
+            let i = focused.min(self.panes.len() - 1);
+            self.panes[i] = pane;
+            self.pane_model.set_row_data(i, data);
+            self.window.set_focused_pane(i as i32);
+        }
+        self.shown_changed();
+        self.command(Command::MarkRead(chat.to_string()));
+    }
+
+    fn close_pane(&mut self, pane: usize) {
+        if pane < self.panes.len() && self.panes.len() > 1 {
+            self.panes.remove(pane);
+            self.pane_model.remove(pane);
+            let focused = self.window.get_focused_pane().max(0) as usize;
+            self.window
+                .set_focused_pane(focused.min(self.panes.len() - 1) as i32);
+            self.shown_changed();
+        }
+    }
+
+    fn chat_menu(&mut self, chat: &str, action: &str) {
+        let summary = self.chats.iter().find(|c| c.id == chat).cloned();
+        match action {
+            "here" => self.open_chat(chat, false),
+            "side" => self.open_chat(chat, true),
+            "trillo" => self.send_trillo(chat),
+            "read" => self.command(Command::MarkRead(chat.into())),
+            "pin" => self.command(Command::SetPinned {
+                chat: chat.into(),
+                pinned: !summary.is_some_and(|c| c.pinned),
+            }),
+            "mute" => self.command(Command::SetMuted {
+                chat: chat.into(),
+                muted: !summary.is_some_and(|c| c.muted),
+            }),
+            _ => {}
+        }
+    }
+
+    fn send_text(&mut self, pane: usize, text: &str) {
+        let text = text.trim_end();
+        if text.trim().is_empty() {
+            return;
+        }
+        let Some(p) = self.panes.get_mut(pane) else {
+            return;
+        };
+        let reply_to = p.reply.take().map(|r| r.0);
+        let chat = p.chat.clone();
+        self.refresh_replies();
+        self.command(Command::Send {
+            chat,
+            body: Body::Text {
+                text: text.to_string(),
+                reply_to,
+                forwarded_from: None,
+            },
+        });
+    }
+
+    fn send_trillo(&mut self, chat: &str) {
+        let limiter = self.limiters.entry(chat.to_string()).or_default();
+        let now = Instant::now();
+        if limiter.try_send(now) {
+            self.command(Command::Send {
+                chat: chat.to_string(),
+                body: Body::Trillo,
+            });
+            self.toast("Trillo inviato");
+        } else {
+            let wait = limiter.wait_left(now).as_secs().max(1);
+            self.toast(&format!("Aspetta {wait} secondi prima del prossimo trillo"));
+        }
+    }
+
+    fn set_reply(&mut self, pane: usize, id: Option<&str>) {
+        let Some(p) = self.panes.get_mut(pane) else {
+            return;
+        };
+        p.reply = id.and_then(|id| {
+            let m = p.raw.iter().find(|m| m.content.id == id)?;
+            let who = if m.sender == self.me {
+                "te".to_string()
+            } else {
+                self.users
+                    .get(&m.sender)
+                    .map(|u| u.name.clone())
+                    .unwrap_or_default()
+            };
+            Some((
+                id.to_string(),
+                format!("Rispondi a {who}: {}", m.content.preview()),
+            ))
+        });
+        self.refresh_replies();
+    }
+
+    fn vote(&mut self, pane: usize, id: &str, option: u16) {
+        let Some(p) = self.panes.get(pane) else {
+            return;
+        };
+        let Some(m) = p.raw.iter().find(|m| m.content.id == id) else {
+            return;
+        };
+        let Body::Poll { multiple, .. } = &m.content.body else {
+            return;
+        };
+        let mine = m.tally.as_ref().map(|t| t.mine.clone()).unwrap_or_default();
+        let choices = if *multiple {
+            let mut c = mine.clone();
+            if let Some(pos) = c.iter().position(|o| *o == option) {
+                c.remove(pos);
+            } else {
+                c.push(option);
+                c.sort();
+            }
+            c
+        } else if mine == [option] {
+            vec![]
+        } else {
+            vec![option]
+        };
+        self.command(Command::Send {
+            chat: p.chat.clone(),
+            body: Body::Vote {
+                poll: id.to_string(),
+                choices,
+            },
+        });
+    }
+
+    fn save_file(&mut self, pane: usize, id: &str) {
+        let file = self.panes.get(pane).and_then(|p| {
+            p.raw
+                .iter()
+                .find(|m| m.content.id == id)
+                .and_then(|m| match &m.content.body {
+                    Body::File { file, .. } | Body::Voice { file, .. } => Some(file.clone()),
+                    _ => None,
+                })
+        });
+        let Some(file) = file else { return };
+        save_dialog(file);
+    }
+
+    fn start_chat(&mut self, title: &str) {
+        let members: Vec<String> = self.selected.drain().collect();
+        self.refresh_colleagues();
+        match members.len() {
+            0 => self.toast("Scegli almeno un collega"),
+            1 if title.is_empty() => self.command(Command::OpenDirect(members[0].clone())),
+            _ => {
+                let title = if title.is_empty() {
+                    let mut names: Vec<String> = members.iter().map(|m| self.name_of(m)).collect();
+                    names.sort();
+                    names.join(", ")
+                } else {
+                    title.to_string()
+                };
+                self.command(Command::CreateGroup { title, members });
+            }
+        }
+    }
+
+    fn start_call(&mut self, chat: &str, key: [u8; 32], video: bool) {
+        let title = self
+            .chats
+            .iter()
+            .find(|c| c.id == chat)
+            .map(|c| c.title.clone())
+            .unwrap_or_else(|| "Chiamata".into());
+        let config = crate::config::Config {
+            mode: crate::config::Mode::Server {
+                url: self.settings.server.clone(),
+                secret: self.settings.team_secret.clone(),
+            },
+            room: chat.to_string(),
+            name: self.window.get_me_name().to_string(),
+            key: None,
+            call_key: Some(key),
+            title: Some(title),
+            camera: video,
+            dark: self.settings.dark,
+        };
+        if let Err(e) = crate::call::open(config) {
+            self.toast(&format!("chiamata non avviata: {e}"));
+        }
+    }
+
+    fn set_messages(&mut self, chat: &str, messages: Vec<Message>, read_by_last: u32) {
+        let rows = self.message_items(chat, &messages, read_by_last);
+        for p in self.panes.iter_mut().filter(|p| p.chat == chat) {
+            p.raw = messages.clone();
+            sync_model(&p.model, rows.clone());
+        }
+        self.refresh_widgets();
+    }
+
+    fn message_items(
+        &self,
+        chat: &str,
+        messages: &[Message],
+        read_by_last: u32,
+    ) -> Vec<MessageItem> {
+        let group = self
+            .chats
+            .iter()
+            .find(|c| c.id == chat)
+            .is_some_and(|c| c.kind == ChatKind::Group);
+        let members = self
+            .chats
+            .iter()
+            .find(|c| c.id == chat)
+            .map(|c| c.members.len().saturating_sub(1))
+            .unwrap_or(1);
+        let last_mine = messages.iter().rposition(|m| m.sender == self.me);
+        let by_id: HashMap<&str, &Message> = messages
+            .iter()
+            .map(|m| (m.content.id.as_str(), m))
+            .collect();
+        // Bubbles by the same person within five minutes form a run.
+        let bubble = |m: &Message| {
+            !m.sender.is_empty()
+                && matches!(
+                    m.content.body,
+                    Body::Text { .. }
+                        | Body::File { .. }
+                        | Body::Voice { .. }
+                        | Body::Poll { .. }
+                        | Body::Unsupported
+                )
+        };
+        let same_run = |a: &Message, b: &Message| {
+            bubble(a) && bubble(b) && a.sender == b.sender && (b.at - a.at).abs() <= 5 * 60 * 1000
+        };
+        let mut out = Vec::with_capacity(messages.len());
+        for (i, m) in messages.iter().enumerate() {
+            let mine = m.sender == self.me;
+            let system = m.sender.is_empty();
+            let first = i == 0 || !same_run(&messages[i - 1], m);
+            let last = messages.get(i + 1).is_none_or(|next| !same_run(m, next));
+            let name = if mine {
+                "Tu".to_string()
+            } else {
+                self.name_of(&m.sender)
+            };
+            let mut item = MessageItem {
+                id: m.content.id.clone().into(),
+                mine,
+                sender: name.clone().into(),
+                initials: initials(&name).into(),
+                hue: hue(&m.sender),
+                first,
+                last,
+                time: clock(m.at).into(),
+                edited: m.edited,
+                deleted: m.deleted,
+                reactions: m
+                    .reactions
+                    .iter()
+                    .map(|(e, who)| {
+                        if who.len() > 1 {
+                            format!("{e} {}", who.len())
+                        } else {
+                            e.clone()
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("  ")
+                    .into(),
+                ..Default::default()
+            };
+            match &m.content.body {
+                Body::Text {
+                    text,
+                    reply_to,
+                    forwarded_from,
+                } => {
+                    item.kind = if system { 4 } else { 0 };
+                    item.text = text.clone().into();
+                    item.forwarded = forwarded_from.clone().unwrap_or_default().into();
+                    if let Some(r) = reply_to.as_deref().and_then(|id| by_id.get(id)) {
+                        let who = if r.sender == self.me {
+                            "Tu".into()
+                        } else {
+                            self.name_of(&r.sender)
+                        };
+                        item.reply = format!("{who}: {}", r.content.preview()).into();
+                    }
+                }
+                Body::File {
+                    file,
+                    caption,
+                    forwarded_from,
+                } => {
+                    item.kind = 1;
+                    item.text = caption.clone().into();
+                    item.forwarded = forwarded_from.clone().unwrap_or_default().into();
+                    fill_file(&mut item, file);
+                }
+                Body::Voice { file, duration_ms } => {
+                    item.kind = 2;
+                    fill_file(&mut item, file);
+                    let s = duration_ms / 1000;
+                    item.file_info = format!("Messaggio vocale · {}:{:02}", s / 60, s % 60).into();
+                }
+                Body::Poll {
+                    question,
+                    options,
+                    multiple,
+                } => {
+                    item.kind = 3;
+                    item.text = question.clone().into();
+                    let tally = m.tally.clone().unwrap_or_default();
+                    let opts: Vec<PollOption> = options
+                        .iter()
+                        .enumerate()
+                        .map(|(i, label)| {
+                            let votes = tally.counts.get(i).copied().unwrap_or(0);
+                            PollOption {
+                                label: label.clone().into(),
+                                votes: votes as i32,
+                                fraction: if tally.voters == 0 {
+                                    0.0
+                                } else {
+                                    votes as f32 / tally.voters as f32
+                                },
+                                mine: tally.mine.contains(&(i as u16)),
+                            }
+                        })
+                        .collect();
+                    item.poll_options = ModelRc::new(VecModel::from(opts));
+                    let voters = match tally.voters {
+                        0 => "Nessun voto ancora".to_string(),
+                        1 => "1 persona ha votato".to_string(),
+                        n => format!("{n} persone hanno votato"),
+                    };
+                    item.poll_info = if *multiple {
+                        format!("{voters} · più risposte possibili")
+                    } else {
+                        voters
+                    }
+                    .into();
+                }
+                Body::Trillo => {
+                    item.kind = 5;
+                    item.text = if mine {
+                        "Hai mandato un trillo".into()
+                    } else {
+                        format!("{name} ti ha mandato un trillo").into()
+                    };
+                }
+                Body::ChatMeta { title, .. } => {
+                    item.kind = 4;
+                    item.text = if mine {
+                        format!("Hai chiamato il gruppo «{title}»")
+                    } else {
+                        format!("{name} ha chiamato il gruppo «{title}»")
+                    }
+                    .into();
+                }
+                _ => {
+                    item.kind = 0;
+                    item.text = "Messaggio non supportato da questa versione di Trillo".into();
+                }
+            }
+            if Some(i) == last_mine && item.kind < 4 && read_by_last > 0 {
+                item.status = if !group || members <= 1 {
+                    "Letto".into()
+                } else if read_by_last as usize >= members {
+                    "Letto da tutti".into()
+                } else {
+                    format!("Letto da {read_by_last}").into()
+                };
+            }
+            out.push(item);
+        }
+        out
+    }
+
+    /// Latest poll and files of the focused chat, for the widgets column.
+    fn refresh_widgets(&self) {
+        let focused = self.window.get_focused_pane().max(0) as usize;
+        let Some(p) = self.panes.get(focused) else {
+            self.window.set_has_widget_poll(false);
+            self.window.set_widget_files(ModelRc::default());
+            return;
+        };
+        let poll = (0..p.model.row_count())
+            .rev()
+            .filter_map(|i| p.model.row_data(i))
+            .find(|m| m.kind == 3);
+        self.window.set_has_widget_poll(poll.is_some());
+        if let Some(poll) = poll {
+            self.window.set_widget_poll(poll);
+        }
+        let files: Vec<WidgetFile> = p
+            .raw
+            .iter()
+            .rev()
+            .filter_map(|m| match &m.content.body {
+                Body::File { file, .. } => Some(WidgetFile {
+                    message_id: m.content.id.clone().into(),
+                    name: file.name.clone().into(),
+                    info: format!(
+                        "{} · {}",
+                        if m.sender == self.me {
+                            "Tu".into()
+                        } else {
+                            self.name_of(&m.sender)
+                        },
+                        short_time(m.at)
+                    )
+                    .into(),
+                    ext: extension(&file.name).into(),
+                }),
+                _ => None,
+            })
+            .take(4)
+            .collect();
+        self.window
+            .set_widget_files(ModelRc::new(VecModel::from(files)));
+    }
+}
+
+/// Asks where to save a shared file, then downloads it.
+fn save_dialog(file: FileRef) {
+    std::thread::spawn(move || {
+        let dir = dirs::download_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+        if let Some(to) = rfd::FileDialog::new()
+            .set_title("Salva il file")
+            .set_directory(dir)
+            .set_file_name(&file.name)
+            .save_file()
+        {
+            let _ = slint::invoke_from_event_loop(move || command(Command::SaveFile { file, to }));
+        }
+    });
+}
+
+fn fill_file(item: &mut MessageItem, file: &FileRef) {
+    item.file_name = file.name.clone().into();
+    item.file_info = format!("{} · cifrato", human_size(file.size)).into();
+    item.file_ext = extension(&file.name).into();
+}
+
+/// Replaces the rows that changed and appends new ones, so that existing
+/// bubbles keep their state and only new ones play the entry animation.
+fn sync_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
+    let old = model.row_count();
+    let keep = old.min(rows.len());
+    for (i, row) in rows.iter().enumerate().take(keep) {
+        if model.row_data(i).as_ref() != Some(row) {
+            model.set_row_data(i, row.clone());
+        }
+    }
+    if rows.len() > old {
+        for row in rows.into_iter().skip(old) {
+            model.push(row);
+        }
+    } else {
+        for i in (rows.len()..old).rev() {
+            model.remove(i);
+        }
+    }
+}
+
+pub fn initials(name: &str) -> String {
+    let words: Vec<&str> = name
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|w| !w.is_empty())
+        .collect();
+    let take = |w: &str| {
+        w.chars()
+            .next()
+            .map(|c| c.to_uppercase().collect::<String>())
+            .unwrap_or_default()
+    };
+    match words.as_slice() {
+        [] => "?".into(),
+        [one] => one.chars().take(2).collect::<String>().to_uppercase(),
+        [first, .., last] => format!("{}{}", take(first), take(last)),
+    }
+}
+
+/// A stable colour index (0-5) for a person or chat.
+pub fn hue(id: &str) -> i32 {
+    let h = id
+        .bytes()
+        .fold(5381u32, |h, b| h.wrapping_mul(33) ^ b as u32);
+    (h % 6) as i32
+}
+
+/// The dot under an avatar: 0 offline, 1 available, 2 busy, 3 do not
+/// disturb, 4 away.
+fn presence_dot(p: Presence) -> i32 {
+    match p {
+        Presence::Automatic | Presence::Available => 1,
+        Presence::Busy => 2,
+        Presence::DoNotDisturb => 3,
+        Presence::Away => 4,
+        Presence::Invisible => 0,
+    }
+}
+
+fn presence_label(p: Presence) -> &'static str {
+    match p {
+        Presence::Automatic | Presence::Available => "disponibile",
+        Presence::Busy => "occupato",
+        Presence::DoNotDisturb => "non disturbare",
+        Presence::Away => "assente",
+        Presence::Invisible => "offline",
+    }
+}
+
+fn local(ms: i64) -> chrono::DateTime<Local> {
+    Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .unwrap_or_else(Local::now)
+}
+
+/// "09:41" for today, "Ieri", the weekday within a week, otherwise the date.
+pub fn short_time(ms: i64) -> String {
+    let t = local(ms);
+    let today = Local::now().date_naive();
+    let days = (today - t.date_naive()).num_days();
+    match days {
+        0 => t.format("%H:%M").to_string(),
+        1 => "Ieri".into(),
+        2..=6 => ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"]
+            [t.weekday().num_days_from_monday() as usize]
+            .into(),
+        _ => t.format("%d/%m/%y").to_string(),
+    }
+}
+
+fn clock(ms: i64) -> String {
+    let t = local(ms);
+    if t.date_naive() == Local::now().date_naive() {
+        t.format("%H:%M").to_string()
+    } else {
+        format!("{} {}", short_time(ms), t.format("%H:%M"))
+    }
+}
+
+pub fn human_size(bytes: u64) -> String {
+    match bytes {
+        b if b < 1024 => format!("{b} B"),
+        b if b < 1024 * 1024 => format!("{} KB", b / 1024),
+        b => format!("{:.1} MB", b as f64 / (1024.0 * 1024.0)).replace('.', ","),
+    }
+}
+
+fn extension(name: &str) -> String {
+    name.rsplit_once('.')
+        .map(|(_, e)| e.chars().take(4).collect::<String>().to_uppercase())
+        .unwrap_or_else(|| "FILE".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initials_and_sizes() {
+        assert_eq!(initials("Luca Moretti"), "LM");
+        assert_eq!(initials("Team Prodotto Due"), "TD");
+        assert_eq!(initials("anna"), "AN");
+        assert_eq!(initials(""), "?");
+        assert_eq!(human_size(1_250_000), "1,2 MB");
+        assert_eq!(human_size(2048), "2 KB");
+        assert_eq!(extension("Roadmap_Q1.xlsx"), "XLSX");
+    }
+
+    #[test]
+    fn hue_is_stable_and_bounded() {
+        assert_eq!(hue("u_1"), hue("u_1"));
+        assert!((0..6).contains(&hue("whatever")));
+    }
+
+    #[test]
+    fn model_sync_appends_and_updates() {
+        let m = VecModel::from(vec![1, 2, 3]);
+        sync_model(&m, vec![1, 5, 3, 4]);
+        assert_eq!(m.iter().collect::<Vec<_>>(), vec![1, 5, 3, 4]);
+        sync_model(&m, vec![1]);
+        assert_eq!(m.iter().collect::<Vec<_>>(), vec![1]);
+    }
+}

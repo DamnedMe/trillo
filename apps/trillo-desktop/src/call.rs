@@ -66,11 +66,12 @@ thread_local! {
 pub fn open(config: Config) -> anyhow::Result<()> {
     let window = CallWindow::new()?;
     window.set_dark(config.dark);
-    window.set_call_title(SharedString::from(match config.mode {
-        Mode::Demo => "Team Prodotto · demo".to_string(),
+    window.set_call_title(SharedString::from(match (&config.mode, &config.title) {
+        (Mode::Demo, _) => "Team Prodotto · demo".to_string(),
+        (_, Some(title)) => title.clone(),
         _ => room_title(&config.room),
     }));
-    window.set_encrypted(config.key.is_some());
+    window.set_encrypted(config.frame_key().is_some());
 
     let tiles = Rc::new(VecModel::<Tile>::default());
     let people = Rc::new(VecModel::<Person>::default());
@@ -229,7 +230,7 @@ fn send(command: CallCommand) {
 
 fn start_call(window: &CallWindow, config: &Config) {
     window.set_mic_on(true);
-    window.set_camera_on(true);
+    window.set_camera_on(config.camera);
     window.set_sharing(false);
     window.set_hand_up(false);
     window.set_focus_mode(false);
@@ -320,10 +321,7 @@ fn connect_livekit(
     config: &Config,
     sink: EventSink,
 ) -> Option<CallHandle> {
-    let e2ee_key = config
-        .key
-        .as_ref()
-        .map(|k| trillo_crypto::derive_call_key(k.as_bytes(), &config.room).to_vec());
+    let e2ee_key = config.frame_key();
     Some(trillo_media::livekit_call::connect(
         trillo_media::livekit_call::ConnectOptions {
             url,
@@ -407,6 +405,12 @@ impl UiCall {
         match event {
             CallEvent::Connected => {
                 window.set_status("".into());
+                // Voice calls start with the camera off.
+                if !window.get_camera_on()
+                    && let Some(handle) = &self.handle
+                {
+                    handle.send(CallCommand::SetCamera(false));
+                }
                 self.started = Some(Instant::now());
                 let weak = self.window.clone();
                 self.clock.start(

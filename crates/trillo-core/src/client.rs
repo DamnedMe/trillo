@@ -624,7 +624,14 @@ impl Client {
 
     /// Marks a chat as read here and tells the others how far I read.
     pub fn mark_read(&mut self, chat: &str) -> ClientResult<()> {
+        let had_unread = self
+            .store
+            .chat(self.me(), chat)?
+            .is_some_and(|c| c.unread > 0 || c.trillo);
         self.store.mark_read(chat)?;
+        if !had_unread {
+            return Ok(());
+        }
         let last_from_others = self
             .store
             .messages(chat, None, 50, self.me())?

@@ -126,7 +126,6 @@ export component SetupWindow inherits Window {
     in-out property <string> name <=> name-field.text;
     in-out property <string> server <=> server-field.text;
     in-out property <string> team-secret <=> secret-field.text;
-    in-out property <string> call-key <=> key-field.text;
     // True when editing saved settings rather than starting for the first time.
     in property <bool> editing: false;
     in property <bool> busy: false;
@@ -213,14 +212,17 @@ export component SetupWindow inherits Window {
                 label: "Codice del team";
                 hint: "Te lo dà chi gestisce il team.";
                 secret: true;
-                accepted => { key-field.focus-input(); }
-            }
-            key-field := Field {
-                edited => { root.error = ""; }
-                label: "Frase segreta delle chiamate";
-                hint: "Uguale per tutti: cifra audio e video, il server non la vede mai.";
-                secret: true;
                 accepted => { if root.complete && !root.busy { root.save(); } }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Icon { y: 2px; name: Icons.lock; width: 15px; height: 15px; stroke: Theme.muted; }
+                Text {
+                    text: "Messaggi, file e chiamate sono cifrati end-to-end. Le chiavi si creano e si scambiano da sole tra i colleghi: non c'è niente da inserire.";
+                    color: Theme.muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
             }
 
             if root.error != "": Text {
