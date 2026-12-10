@@ -17,12 +17,14 @@ use trillo_core::store::{ChatSummary, Message, User};
 use trillo_core::trillo::TrilloLimiter;
 use trillo_protocol::{Presence, api::ChatKind};
 
+use crate::calendar::{self, Calendar, Ctx};
 use crate::engine::{self, Command, Event};
 use crate::notify;
 use crate::settings::{self, Settings};
 use crate::voice::{self, Voice};
 use crate::{
-    ChatItem, Colleague, MainWindow, MessageItem, MessageMenu, PaneData, PollOption, WidgetFile,
+    Cal, ChatItem, Colleague, MainWindow, MessageItem, MessageMenu, PaneData, PollOption,
+    WidgetFile,
 };
 
 /// Most chats on screen at once.
@@ -64,6 +66,7 @@ struct Ui {
     pending_call: Option<String>,
     /// A colleague to call as soon as the direct chat with them is open.
     pending_direct_call: Option<(String, bool)>,
+    calendar: Calendar,
 }
 
 /// Whether the main window is open (a call then returns to it when it ends).
@@ -118,10 +121,16 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             voice,
             selected: HashSet::new(),
             limiters: HashMap::new(),
+            calendar: Calendar::new(),
             toast_timer: slint::Timer::default(),
             pending_call: None,
             pending_direct_call: None,
         })
+    });
+    with_ui(|ui| {
+        ui.calendar.start(|| {
+            with_ui(Ui::calendar_tick);
+        });
     });
     connect();
     Ok(())
@@ -176,6 +185,7 @@ pub fn voice_tick() {
 }
 
 fn wire(w: &MainWindow) {
+    wire_calendar(w);
     w.on_search(|text| {
         with_ui(|ui| {
             ui.search = text.to_string();
@@ -255,6 +265,28 @@ fn wire(w: &MainWindow) {
                 .is_some_and(|m| matches!(m.content.body, Body::Call { video: true }));
             if let Some(chat) = ui.pane_chat(pane as usize) {
                 ui.join_call(&chat, video, false);
+            }
+        });
+    });
+    w.on_event_action(|pane, id, action| {
+        with_ui(|ui| {
+            let Some(chat) = ui.pane_chat(pane as usize) else {
+                return;
+            };
+            let answer = match action.as_str() {
+                "yes" => Some(trillo_core::content::Rsvp::Yes),
+                "maybe" => Some(trillo_core::content::Rsvp::Maybe),
+                "no" => Some(trillo_core::content::Rsvp::No),
+                _ => None,
+            };
+            match (action.as_str(), answer) {
+                (_, Some(answer)) => ui.command(Command::AnswerEvent {
+                    chat,
+                    event: id.to_string(),
+                    answer,
+                }),
+                ("join", _) => ui.join_call(&chat, true, false),
+                _ => ui.open_event(&chat, id.as_str()),
             }
         });
     });
@@ -444,7 +476,150 @@ fn wire(w: &MainWindow) {
     });
 }
 
+fn wire_calendar(w: &MainWindow) {
+    let g = w.global::<Cal>();
+    g.on_move(|dir| {
+        with_ui(|ui| ui.with_cal(|c, w, ctx| c.step(w, ctx, dir)));
+    });
+    g.on_set_view(|view| {
+        with_ui(|ui| ui.with_cal(|c, w, ctx| c.set_view(w, ctx, view)));
+    });
+    g.on_show_day(|cell| {
+        with_ui(|ui| ui.with_cal(|c, w, ctx| c.show_day(w, ctx, cell.max(0) as usize)));
+    });
+    g.on_open_event(|chat, id| {
+        with_ui(|ui| ui.open_event(chat.as_str(), id.as_str()));
+    });
+    g.on_new_at(|column, hour| {
+        with_ui(|ui| {
+            ui.with_cal(|c, w, ctx| {
+                let day = c.day_of(column.max(0) as usize);
+                let minutes = (hour.max(0.0) * 60.0) as u32;
+                c.open_plan(w, ctx, Some(day), Some(minutes), None);
+            })
+        });
+    });
+    g.on_new_on(|cell| {
+        with_ui(|ui| {
+            ui.with_cal(|c, w, ctx| {
+                let day = c.day_of(cell.max(0) as usize);
+                c.open_plan(w, ctx, Some(day), None, None);
+            })
+        });
+    });
+    g.on_plan(|| {
+        with_ui(|ui| ui.with_cal(|c, w, ctx| c.open_plan(w, ctx, None, None, None)));
+    });
+    g.on_answer(|chat, id, answer| {
+        with_ui(|ui| {
+            if let Some(answer) = calendar::answer_of_code(answer) {
+                ui.command(Command::AnswerEvent {
+                    chat: chat.to_string(),
+                    event: id.to_string(),
+                    answer,
+                });
+            }
+        });
+    });
+    g.on_join(|chat| {
+        with_ui(|ui| {
+            ui.calendar.close_detail(&ui.window);
+            ui.join_call(chat.as_str(), true, false);
+        });
+    });
+    g.on_edit_event(|| {
+        with_ui(|ui| ui.with_cal(|c, w, ctx| c.edit_detail(w, ctx)));
+    });
+    g.on_cancel_event(|| {
+        with_ui(|ui| {
+            if let Some((chat, event)) = ui.calendar.detail() {
+                ui.command(Command::CancelEvent { chat, event });
+            }
+            ui.calendar.close_detail(&ui.window);
+        });
+    });
+    g.on_open_chat(|chat| {
+        with_ui(|ui| {
+            ui.calendar.close_detail(&ui.window);
+            ui.window.set_section(0);
+            ui.open_chat(chat.as_str(), false);
+        });
+    });
+    g.on_plan_pick_day(|day| {
+        with_ui(|ui| ui.with_cal(|c, w, ctx| c.pick_day(w, ctx, day.max(0) as usize)));
+    });
+    g.on_plan_pick_slot(|slot| {
+        with_ui(|ui| ui.with_cal(|c, w, ctx| c.pick_slot(w, ctx, slot.max(0) as usize)));
+    });
+    g.on_plan_changed(|| {
+        with_ui(|ui| ui.with_cal(|c, w, ctx| c.refresh_plan(w, ctx)));
+    });
+    g.on_plan_save(|| {
+        with_ui(|ui| {
+            let Some((chat, editing, info)) = ui.calendar.planned(&ui.window) else {
+                ui.toast("Scegli un titolo e un orario");
+                return;
+            };
+            ui.command(match editing {
+                Some(event) => Command::MoveEvent { chat, event, info },
+                None => Command::PlanEvent { chat, info },
+            });
+            ui.calendar.close_plan(&ui.window);
+        });
+    });
+}
+
 impl Ui {
+    /// Runs `f` on the calendar with what it needs, then asks the engine
+    /// for more days if the calendar now shows days it does not have.
+    fn with_cal<R>(&mut self, f: impl FnOnce(&mut Calendar, &MainWindow, &Ctx) -> R) -> R {
+        let ctx = Ctx {
+            me: &self.me,
+            users: &self.users,
+            chats: &self.chats,
+        };
+        let out = f(&mut self.calendar, &self.window, &ctx);
+        if let Some((from_ms, to_ms)) = self.calendar.wanted_range() {
+            self.command(Command::Calendar { from_ms, to_ms });
+        }
+        out
+    }
+
+    /// Opens the card of an event (from the calendar or a chat bubble).
+    fn open_event(&mut self, chat: &str, id: &str) {
+        let copy = self
+            .panes
+            .iter()
+            .filter(|p| p.chat == chat)
+            .flat_map(|p| p.raw.iter())
+            .find(|m| m.content.id == id)
+            .and_then(|m| m.event.clone());
+        self.with_cal(|c, w, ctx| c.open_detail(w, ctx, chat, id, copy));
+    }
+
+    /// Every 20 seconds: reminders with a notification and the trillo sound.
+    fn calendar_tick(&mut self) {
+        let due = self.with_cal(|c, w, ctx| c.tick(w, ctx));
+        let quiet = self
+            .users
+            .get(&self.me)
+            .is_some_and(|u| u.presence == Presence::DoNotDisturb);
+        for (title, body, chat, id) in due {
+            if !quiet {
+                self.voice.trill();
+                self.window.invoke_shake();
+            }
+            self.toast(&title);
+            notify::show(title, body, move || {
+                with_ui(|ui| {
+                    notify::raise(&ui.window);
+                    ui.window.set_section(2);
+                    ui.open_event(&chat, &id);
+                });
+            });
+        }
+    }
+
     fn command(&self, cmd: Command) {
         if let Some(engine) = &self.engine {
             let _ = engine.send(cmd);
@@ -457,6 +632,7 @@ impl Ui {
                 self.me = me;
                 self.window.set_state(1);
                 self.refresh_me();
+                self.with_cal(|c, w, ctx| c.refresh(w, ctx));
             }
             Event::Failed(e) => {
                 self.window.set_state(2);
@@ -576,6 +752,9 @@ impl Ui {
                 if let Err(e) = self.voice.loaded(&self.window, &blob, &data) {
                     self.toast(&format!("Messaggio vocale non riproducibile: {e}"));
                 }
+            }
+            Event::Calendar { events, upcoming } => {
+                self.with_cal(|c, w, ctx| c.set_events(w, ctx, events, upcoming));
             }
             Event::Error(e) => self.toast(&e),
             Event::Notice(n) => self.toast(&n),
@@ -1361,6 +1540,36 @@ impl Ui {
                         format!("{name} ha avviato {what}")
                     }
                     .into();
+                }
+                Body::Event(info) => {
+                    item.kind = 7;
+                    item.hue = hue(chat);
+                    item.text = info.title.clone().into();
+                    item.file_info = info.notes.clone().into();
+                    item.event_online = info.online;
+                    match &m.event {
+                        Some(e) => {
+                            item.event_when = calendar::bubble_when(&e.info).into();
+                            item.text = e.info.title.clone().into();
+                            item.file_info = e.info.notes.clone().into();
+                            item.event_online = e.info.online;
+                            item.event_answer = calendar::answer_code(e.answer_of(&self.me));
+                            if !e.cancelled {
+                                item.event_counts = calendar::counts(e).into();
+                            }
+                            item.event_cancelled = e.cancelled;
+                            item.event_joinable = calendar::joinable(
+                                &e.info,
+                                chrono::Local::now().timestamp_millis(),
+                            ) && !e.cancelled;
+                        }
+                        None => item.event_when = calendar::bubble_when(info).into(),
+                    }
+                    item.sender = if mine {
+                        "Organizzata da te".into()
+                    } else {
+                        format!("Organizzata da {name}").into()
+                    };
                 }
                 Body::ChatMeta { title, .. } => {
                     item.kind = 4;

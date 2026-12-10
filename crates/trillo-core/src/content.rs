@@ -61,6 +61,18 @@ pub enum Body {
     Reaction { target: MessageId, emoji: String },
     /// The nudge.
     Trillo,
+    /// A meeting or event for the members of this chat.
+    Event(EventInfo),
+    /// New details for an event I created (the whole new version).
+    EventUpdate {
+        event: MessageId,
+        #[serde(flatten)]
+        info: EventInfo,
+    },
+    /// Calls off an event I created.
+    EventCancel { event: MessageId },
+    /// My answer to an event.
+    Rsvp { event: MessageId, answer: Rsvp },
     /// I started (or joined an empty) call in this chat; the room is the
     /// chat id. Shown as "Anna ha avviato una chiamata · Partecipa".
     Call { video: bool },
@@ -79,6 +91,31 @@ pub enum Body {
     /// A kind this version does not know.
     #[serde(other)]
     Unsupported,
+}
+
+/// What an event is about and when (times in milliseconds since 1970, UTC).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventInfo {
+    pub title: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
+    /// Held as a call in this chat: "Entra" joins it.
+    #[serde(default)]
+    pub online: bool,
+    /// Minutes before the start for the reminder (0: none).
+    #[serde(default)]
+    pub reminder_min: u32,
+}
+
+/// An answer to an event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Rsvp {
+    Yes,
+    Maybe,
+    No,
 }
 
 /// Where to download a file and how to open it.
@@ -120,6 +157,10 @@ impl Content {
             }
             Body::Poll { question, .. } => format!("📊 {question}"),
             Body::Trillo => "Trillo!".into(),
+            Body::Event(info) => format!("📅 {}", info.title),
+            Body::EventUpdate { info, .. } => format!("📅 Spostato: {}", info.title),
+            Body::EventCancel { .. } => "📅 Evento annullato".into(),
+            Body::Rsvp { .. } => String::new(),
             Body::Call { video: true } => "📹 Videochiamata avviata".into(),
             Body::Call { video: false } => "📞 Chiamata avviata".into(),
             Body::ChatMeta { title, .. } => format!("Nome del gruppo: {title}"),
@@ -130,6 +171,17 @@ impl Content {
             | Body::Delete { .. }
             | Body::Read { .. } => String::new(),
         }
+    }
+
+    /// Plans, moves, calls off or answers an event.
+    pub fn is_calendar(&self) -> bool {
+        matches!(
+            self.body,
+            Body::Event(_)
+                | Body::EventUpdate { .. }
+                | Body::EventCancel { .. }
+                | Body::Rsvp { .. }
+        )
     }
 
     /// Whether this message shows as its own bubble (votes, reactions and
@@ -143,6 +195,7 @@ impl Content {
                 | Body::Poll { .. }
                 | Body::Trillo
                 | Body::Call { .. }
+                | Body::Event(_)
                 | Body::ChatMeta { .. }
                 | Body::Unsupported
         )

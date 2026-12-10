@@ -4,6 +4,8 @@
 import { Theme } from "theme.slint";
 import { Icons, Icon, Logo, Island } from "widgets.slint";
 import { ChatItem, MessageItem, PaneData, Colleague, PollOption, Palette, Avatar, IconButton, Card, ChatRow, Bubble, VoiceState } from "chat.slint";
+import { WidgetTitle, Dialog, MenuRow, PillButton, LineInput } from "kit.slint";
+import { Cal, CalendarTab, EventDialog, PlanDialog, NextMeeting } from "calendar.slint";
 
 export { VoiceState }
 
@@ -248,6 +250,8 @@ component Pane inherits Card {
     callback seek(string, float);
     callback message-menu(string, Point);
     callback join-call(string);
+    // An event bubble: yes, maybe, no, join, open.
+    callback event-action(string, string);
     callback attach();
     callback new-poll();
     callback vote(string, int);
@@ -369,6 +373,7 @@ component Pane inherits Card {
                         seek(f) => { root.seek(m.id, f); }
                         menu(p) => { root.message-menu(m.id, p); }
                         join => { root.join-call(m.id); }
+                        event(action) => { root.event-action(m.id, action); }
                     }
                 }
             }
@@ -467,100 +472,6 @@ component Pane inherits Card {
     }
 }
 
-// ---- widgets ---------------------------------------------------------------
-
-component WidgetTitle inherits Text {
-    color: Theme.muted;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.6px;
-}
-
-// ---- dialogs ----------------------------------------------------------------
-
-component Dialog inherits Rectangle {
-    in property <string> title;
-    in property <length> card-width: 440px;
-    callback dismiss();
-    background: Theme.overlay;
-    TouchArea { clicked => { root.dismiss(); } }
-    card := Rectangle {
-        width: root.card-width;
-        height: min(root.height - 80px, inner.preferred-height);
-        border-radius: 26px;
-        background: Theme.menu;
-        drop-shadow-blur: 40px;
-        drop-shadow-offset-y: 16px;
-        drop-shadow-color: #0000004D;
-        TouchArea {}
-        inner := VerticalLayout {
-            padding: 22px;
-            spacing: 14px;
-            Text { text: root.title; color: Theme.text; font-size: 20px; font-weight: 700; font-family: "Space Grotesk"; }
-            @children
-        }
-    }
-}
-
-component MenuRow inherits Rectangle {
-    in property <string> icon;
-    in property <string> label;
-    in property <bool> danger;
-    callback clicked();
-    height: 36px;
-    border-radius: 10px;
-    background: rt.has-hover ? Theme.card2-hover : transparent;
-    HorizontalLayout {
-        padding-left: 12px;
-        spacing: 10px;
-        Icon { y: 10px; name: root.icon; width: 16px; height: 16px; stroke: root.danger ? #EF4444 : Theme.muted; }
-        Text { text: root.label; color: root.danger ? #EF4444 : Theme.text; font-size: 13px; vertical-alignment: center; }
-    }
-    rt := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
-}
-
-component PillButton inherits Rectangle {
-    in property <string> text;
-    in property <bool> primary;
-    in property <bool> enabled: true;
-    callback clicked();
-    height: 42px;
-    min-width: label.preferred-width + 36px;
-    border-radius: 21px;
-    background: !enabled ? Theme.button : primary ? (t.has-hover ? Theme.button-on.mix(Theme.muted, 0.85) : Theme.button-on) : t.has-hover ? Theme.button-hover : Theme.button;
-    opacity: enabled ? 1 : 0.5;
-    accessible-role: button;
-    accessible-label: text;
-    label := Text { text: root.text; color: root.primary && root.enabled ? Theme.button-on-text : Theme.text; font-size: 14px; font-weight: 600; }
-    t := TouchArea { mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default; clicked => { if (root.enabled) { root.clicked(); } } }
-}
-
-component LineInput inherits Rectangle {
-    in property <string> placeholder;
-    in-out property <string> text <=> input.text;
-    callback accepted();
-    callback edited();
-    public function focus-input() { input.focus(); }
-    height: 42px;
-    border-radius: 14px;
-    background: Theme.card2;
-    border-width: 1px;
-    border-color: input.has-focus ? Theme.text : Theme.line;
-    TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
-    input := TextInput {
-        x: 14px;
-        width: parent.width - 28px;
-        vertical-alignment: center;
-        single-line: true;
-        color: Theme.text;
-        font-size: 14px;
-        accessible-label: root.placeholder;
-        accepted => { root.accepted(); }
-        edited => { root.edited(); }
-    }
-    if input.text == "": Text { x: 14px; text: root.placeholder; color: Theme.muted; font-size: 14px; vertical-alignment: center; }
-}
-
 // ---- the window ---------------------------------------------------------------
 
 export component MainWindow inherits Window {
@@ -652,6 +563,7 @@ export component MainWindow inherits Window {
     callback message-action(int, string, string);
     callback forward-to(int, string, string);
     callback join-call(int, string);
+    callback event-action(int, string, string);
     // The Calls tab: the whole team, or one colleague.
     callback call-chat(string, bool);
     callback call-person(string, bool);
@@ -909,6 +821,7 @@ export component MainWindow inherits Window {
                     seek(id, f) => { root.voice-seek(i, id, f); }
                     message-menu(id, p) => { root.message-menu(i, id, p); }
                     join-call(id) => { root.join-call(i, id); }
+                    event-action(id, action) => { root.event-action(i, id, action); }
                     // Two columns; with three panes the third spans the bottom row.
                     x: n == 1 || (n == 3 && i == 2) ? 0 : mod(i, 2) == 0 ? 0 : area.col-w + area.gap;
                     y: n <= 2 || i < 2 ? 0 : area.row-h + area.gap;
@@ -988,17 +901,7 @@ export component MainWindow inherits Window {
                     x: 0;
                     spacing: 12px;
                     alignment: start;
-                    Card {
-                        VerticalLayout {
-                            padding: 20px;
-                            spacing: 8px;
-                            HorizontalLayout {
-                                WidgetTitle { text: "PROSSIMA RIUNIONE"; horizontal-stretch: 1; }
-                            }
-                            Text { text: "Nessuna riunione in programma"; color: Theme.text; font-size: 17px; font-weight: 600; wrap: word-wrap; }
-                            Text { text: "Il calendario arriva con la prossima fase."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
-                        }
-                    }
+                    NextMeeting {}
                     if root.has-widget-poll: Card {
                         VerticalLayout {
                             padding: 20px;
@@ -1131,28 +1034,7 @@ export component MainWindow inherits Window {
             }
         }
 
-        // The calendar arrives in phase 4.
-        if root.section == 2: Card {
-            vertical-stretch: 1;
-            VerticalLayout {
-                alignment: center;
-                spacing: 10px;
-                Image { source: @image-url("assets/cip-clear.png"); height: 160px; image-fit: contain; }
-                Text {
-                    text: "Il calendario è in arrivo";
-                    color: Theme.text;
-                    font-size: 18px;
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                }
-                Text {
-                    text: "Riunioni programmate e inviti arrivano con la prossima fase.";
-                    color: Theme.muted;
-                    font-size: 13px;
-                    horizontal-alignment: center;
-                }
-            }
-        }
+        if root.section == 2: CalendarTab { vertical-stretch: 1; }
     }
 
     if !root.online && root.state == 1: Rectangle {
@@ -1515,6 +1397,9 @@ export component MainWindow inherits Window {
             }
         }
     }
+
+    if Cal.detail-open: EventDialog {}
+    if Cal.plan-open: PlanDialog {}
 
     // Short messages at the bottom
     if root.toast != "": Rectangle {

@@ -20,7 +20,8 @@ use trillo_protocol::{
 };
 
 use crate::api::{Api, ApiError};
-use crate::content::{Body, Content, FileRef};
+use crate::calendar::{self, CalendarEvent};
+use crate::content::{Body, Content, EventInfo, FileRef, Rsvp};
 use crate::store::{Account, ChatSummary, Message, Store, User};
 
 /// Key packages kept on the server for others to add this device.
@@ -62,6 +63,8 @@ pub enum Update {
     Changed(ChatId),
     /// A colleague sent a trillo.
     Trillo { chat_id: ChatId, from: UserId },
+    /// Events were planned, moved, called off or answered.
+    Calendar,
 }
 
 /// Where a device keeps its files.
@@ -284,6 +287,9 @@ impl Client {
                             event.at,
                             false,
                         )?;
+                        if content.is_calendar() {
+                            updates.push(Update::Calendar);
+                        }
                         if matches!(content.body, Body::Trillo) {
                             updates.push(Update::Trillo {
                                 chat_id: chat_id.clone(),
@@ -657,6 +663,70 @@ impl Client {
         self.store
             .apply(chat, &content, sent.seq, &me, now_ms(), true)?;
         Ok(content)
+    }
+
+    // ---- calendar ----------------------------------------------------------
+
+    /// Events overlapping `from..to` (milliseconds since the epoch).
+    pub fn events_between(&self, from_ms: i64, to_ms: i64) -> ClientResult<Vec<CalendarEvent>> {
+        Ok(self.store.events_between(from_ms, to_ms)?)
+    }
+
+    pub fn event(&self, chat: &str, id: &str) -> ClientResult<Option<CalendarEvent>> {
+        Ok(self.store.event(chat, id)?)
+    }
+
+    /// My next meeting that has not ended yet.
+    pub fn next_event(&self) -> ClientResult<Option<CalendarEvent>> {
+        Ok(self.store.next_event(now_ms(), self.me())?)
+    }
+
+    /// Plans an event for the members of `chat`.
+    pub fn plan_event(&mut self, chat: &str, info: EventInfo) -> ClientResult<Content> {
+        if !calendar::valid(&info) {
+            return Err(ClientError::Other(
+                "controlla titolo, giorno e orari".into(),
+            ));
+        }
+        self.send(chat, Body::Event(info))
+    }
+
+    /// New details for an event I planned.
+    pub fn move_event(&mut self, chat: &str, event: &str, info: EventInfo) -> ClientResult<()> {
+        if !calendar::valid(&info) {
+            return Err(ClientError::Other(
+                "controlla titolo, giorno e orari".into(),
+            ));
+        }
+        self.send(
+            chat,
+            Body::EventUpdate {
+                event: event.to_string(),
+                info,
+            },
+        )?;
+        Ok(())
+    }
+
+    pub fn cancel_event(&mut self, chat: &str, event: &str) -> ClientResult<()> {
+        self.send(
+            chat,
+            Body::EventCancel {
+                event: event.to_string(),
+            },
+        )?;
+        Ok(())
+    }
+
+    pub fn answer_event(&mut self, chat: &str, event: &str, answer: Rsvp) -> ClientResult<()> {
+        self.send(
+            chat,
+            Body::Rsvp {
+                event: event.to_string(),
+                answer,
+            },
+        )?;
+        Ok(())
     }
 
     pub fn send_text(&mut self, chat: &str, text: &str) -> ClientResult<Content> {

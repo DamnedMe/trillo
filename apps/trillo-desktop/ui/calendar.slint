@@ -1,0 +1,936 @@
+// The calendar (board "Calendario" of the design canvas): week, day and
+// month views, the event card with answers, and "Programma riunione" with
+// free slots, clashes and suggestions.
+//
+// Everything lives in the `Cal` global, filled from `src/calendar.rs`, so
+// the calendar tab, the "next meeting" widget and the dialogs share it.
+
+import { Theme } from "theme.slint";
+import { Icons, Icon } from "widgets.slint";
+import { Palette, Avatar, IconButton, Card } from "chat.slint";
+import { WidgetTitle, Dialog, PillButton, LineInput } from "kit.slint";
+
+export struct CalEvent {
+    chat: string,
+    id: string,
+    title: string,
+    // "10:00 – 11:00"
+    time: string,
+    // Position in a day column: hours from midnight, and length in hours.
+    top: float,
+    hours: float,
+    // Side by side when events overlap.
+    lane: int,
+    lanes: int,
+    // Lanes it stretches over (to the right, where nothing else is).
+    span: int,
+    hue: int,
+    cancelled: bool,
+    // 0 no answer yet, 1 yes, 2 maybe, 3 no
+    answer: int,
+    online: bool,
+    past: bool,
+}
+
+export struct CalDay {
+    // "lun", "7"
+    label: string,
+    number: string,
+    today: bool,
+    events: [CalEvent],
+}
+
+export struct MonthCell {
+    number: string,
+    in-month: bool,
+    today: bool,
+    events: [CalEvent],
+    // Events that did not fit.
+    more: int,
+}
+
+export struct AgendaItem {
+    // "Oggi", "Domani", "gio 17 dic" on the first event of a day.
+    day: string,
+    event: CalEvent,
+}
+
+export struct Attendee {
+    name: string,
+    initials: string,
+    hue: int,
+    answer: int,
+    organizer: bool,
+}
+
+export struct EventDetail {
+    chat: string,
+    id: string,
+    title: string,
+    // "giovedì 17 dicembre · 10:00 – 11:00"
+    when: string,
+    chat-title: string,
+    notes: string,
+    reminder: string,
+    online: bool,
+    joinable: bool,
+    mine: bool,
+    cancelled: bool,
+    answer: int,
+    // "3 sì · 1 forse · 1 no"
+    counts: string,
+    hue: int,
+    people: [Attendee],
+}
+
+export struct PlanChat {
+    id: string,
+    title: string,
+    initials: string,
+    hue: int,
+    group: bool,
+    // "5 persone"
+    people: string,
+}
+
+export struct DayChip {
+    label: string,
+    number: string,
+    selected: bool,
+    // Meetings I already have that day.
+    busy: int,
+}
+
+export struct Slot {
+    // "09:30"
+    label: string,
+    // 0 free for everybody, 1 someone is busy, 2 I am busy
+    state: int,
+    // Covered by the meeting being planned.
+    chosen: bool,
+    // The start of the meeting being planned.
+    start: bool,
+    // Past slots of today cannot be picked.
+    past: bool,
+}
+
+export struct Suggestion {
+    label: string,
+    day: int,
+    slot: int,
+}
+
+export global Cal {
+    // 0 day, 1 week, 2 month
+    in-out property <int> view: 1;
+    // "7 – 13 dicembre 2026"
+    in property <string> title;
+    in property <[CalDay]> days;
+    in property <[MonthCell]> month;
+    // The red line of the current time: day column and hours (-1: not shown).
+    in property <int> now-day: -1;
+    in property <float> now-hours: -1;
+
+    in property <bool> has-next;
+    in property <CalEvent> next;
+    // "Oggi · 15:00 – 16:00", "tra 12 min"
+    in property <string> next-when;
+    in property <string> next-chat;
+    in property <bool> next-joinable;
+    in property <[AgendaItem]> agenda;
+
+    in-out property <bool> detail-open;
+    in property <EventDetail> detail;
+    in-out property <bool> cancel-asked;
+
+    in-out property <bool> plan-open;
+    in property <bool> plan-editing;
+    in-out property <string> plan-title;
+    in-out property <string> plan-notes;
+    in property <[PlanChat]> plan-chats;
+    in-out property <int> plan-chat;
+    in property <[DayChip]> plan-days;
+    in property <[Slot]> plan-slots;
+    in property <[Suggestion]> plan-suggestions;
+    // "Bruno ha già «Demo» a quell'ora"
+    in property <string> plan-conflict;
+    // "giovedì 17 dicembre · 10:00 – 11:00"
+    in property <string> plan-when;
+    // Index into 15, 30, 45, 60, 90 minutes.
+    in-out property <int> plan-duration: 1;
+    in-out property <bool> plan-online: true;
+    // Index into none, 5, 10, 15, 30 minutes before.
+    in-out property <int> plan-reminder: 2;
+    in property <bool> plan-ready;
+
+    // -1 back, 0 today, 1 forward
+    callback move(int);
+    callback set-view(int);
+    callback open-event(string, string);
+    // A click on an empty spot of the grid: day column, hour.
+    callback new-at(int, float);
+    // A double click on a day of the month view.
+    callback new-on(int);
+    // A click on a day of the month view: show that week.
+    callback show-day(int);
+    callback plan();
+    // chat, event, 1 yes, 2 maybe, 3 no
+    callback answer(string, string, int);
+    callback join(string);
+    callback edit-event();
+    callback cancel-event();
+    callback open-chat(string);
+    callback plan-pick-day(int);
+    callback plan-pick-slot(int);
+    callback plan-changed();
+    callback plan-save();
+}
+
+// ---- small pieces ----------------------------------------------------------
+
+component Segment inherits Rectangle {
+    in property <[string]> labels;
+    in property <int> current;
+    in property <length> item-width: 92px;
+    callback picked(int);
+    width: self.item-width * labels.length + 8px;
+    height: 40px;
+    border-radius: 20px;
+    background: Theme.card2;
+    Rectangle {
+        x: 4px + root.current * root.item-width;
+        y: 4px;
+        width: root.item-width;
+        height: 32px;
+        border-radius: 16px;
+        background: Theme.button-on;
+        animate x { duration: 280ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+    }
+    for l[i] in root.labels: Rectangle {
+        x: 4px + i * root.item-width;
+        y: 4px;
+        width: root.item-width;
+        height: 32px;
+        accessible-role: tab;
+        accessible-label: l;
+        Text {
+            text: l;
+            color: root.current == i ? Theme.button-on-text : Theme.muted;
+            font-size: 13px;
+            font-weight: 600;
+            animate color { duration: 200ms; }
+        }
+        TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.picked(i); } }
+    }
+}
+
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 34px;
+    min-width: t.preferred-width + 26px;
+    border-radius: 17px;
+    background: on ? Theme.button-on : touch.has-hover && enabled ? Theme.button-hover : Theme.button;
+    opacity: enabled ? 1 : 0.45;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: text;
+    t := Text { text: root.text; color: root.on ? Theme.button-on-text : Theme.text; font-size: 13px; font-weight: 600; }
+    touch := TouchArea { mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default; clicked => { if (root.enabled) { root.clicked(); } } }
+}
+
+// The three answers to an invitation.
+export component Answers inherits HorizontalLayout {
+    in property <int> answer;
+    in property <bool> compact;
+    callback picked(int);
+    spacing: 6px;
+    for a[i] in [
+        { label: "Partecipo", short: "Sì", value: 1 },
+        { label: "Forse", short: "Forse", value: 2 },
+        { label: "Non vengo", short: "No", value: 3 },
+    ]: Chip {
+        text: root.compact ? a.short : a.label;
+        on: root.answer == a.value;
+        clicked => { root.picked(a.value); }
+    }
+}
+
+component EventBlock inherits Rectangle {
+    in property <CalEvent> e;
+    in property <length> hour;
+    in property <length> column;
+    callback clicked();
+    x: e.lane * (column - 6px) / e.lanes + 3px;
+    y: e.top * hour + 1px;
+    width: (column - 6px) * max(1, e.span) / e.lanes - 2px;
+    height: max(24px, e.hours * hour - 2px);
+    border-radius: 10px;
+    background: e.answer == 3 || e.cancelled ? transparent : Palette.bg(e.hue);
+    border-width: e.answer == 3 || e.cancelled || e.answer == 2 || e.answer == 0 ? 1.5px : 0;
+    border-color: Palette.fg(e.hue).with-alpha(0.55);
+    opacity: e.past || e.cancelled ? 0.55 : 1;
+    clip: true;
+    accessible-role: button;
+    accessible-label: e.title + ", " + e.time;
+    drop-shadow-blur: touch.has-hover ? 12px : 0;
+    drop-shadow-color: Theme.glass-shadow;
+    Rectangle {
+        x: 0;
+        width: 3px;
+        background: Palette.fg(e.hue);
+        visible: !e.cancelled;
+    }
+    VerticalLayout {
+        padding: 6px;
+        padding-left: 9px;
+        spacing: 1px;
+        alignment: start;
+        Text {
+            text: (e.cancelled ? "Annullata · " : "") + e.title;
+            color: Palette.fg(e.hue);
+            font-size: 12px;
+            font-weight: 700;
+            overflow: elide;
+            wrap: root.height > 48px && e.lanes == 1 ? word-wrap : no-wrap;
+        }
+        if root.height > 38px && root.width > 64px: HorizontalLayout {
+            spacing: 4px;
+            if e.online: Icon { y: 1px; name: Icons.video; width: 11px; height: 11px; stroke: Palette.fg(e.hue); }
+            Text { text: e.time; color: Palette.fg(e.hue); font-size: 11px; opacity: 0.8; overflow: elide; }
+        }
+    }
+    touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+// ---- week and day ------------------------------------------------------------
+
+component TimeGrid inherits Rectangle {
+    property <length> hour: 52px;
+    property <length> gutter: 56px;
+    property <length> column: (self.width - gutter - 12px) / max(1, Cal.days.length);
+
+    VerticalLayout {
+        // Day headers
+        HorizontalLayout {
+            height: 58px;
+            padding-left: root.gutter;
+            padding-right: 12px;
+            for d in Cal.days: Rectangle {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    Text { text: d.label; color: d.today ? Theme.text : Theme.muted; font-size: 12px; font-weight: 600; horizontal-alignment: center; }
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 16px;
+                            background: d.today ? Theme.button-on : transparent;
+                            Text { text: d.number; color: d.today ? Theme.button-on-text : Theme.text; font-size: 16px; font-weight: 700; }
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.line; }
+        scroller := Flickable {
+            vertical-stretch: 1;
+            content-height: 24 * root.hour + 12px;
+            init => { self.content-y = -7.5 * root.hour; }
+            Rectangle {
+                y: 6px;
+                height: 24 * root.hour;
+                // Hours
+                for h in 24: Rectangle {
+                    y: h * root.hour;
+                    height: root.hour;
+                    Rectangle { x: root.gutter; y: 0; width: parent.width - root.gutter - 12px; height: 1px; background: Theme.line; }
+                    if h > 0: Text {
+                        x: 0;
+                        y: -7px;
+                        width: root.gutter - 10px;
+                        height: 14px;
+                        text: (h < 10 ? "0" : "") + h + ":00";
+                        color: Theme.muted;
+                        font-size: 11px;
+                        horizontal-alignment: right;
+                    }
+                }
+                // Columns
+                for d[i] in Cal.days: Rectangle {
+                    x: root.gutter + i * root.column;
+                    width: root.column;
+                    Rectangle { x: 0; width: 1px; background: Theme.line; }
+                    if d.today: Rectangle { background: Theme.dark ? #FFFFFF06 : #18181B05; }
+                    TouchArea {
+                        mouse-cursor: MouseCursor.copy;
+                        clicked => { Cal.new-at(i, floor(self.mouse-y / root.hour * 2) / 2); }
+                    }
+                    for e in d.events: EventBlock {
+                        e: e;
+                        hour: root.hour;
+                        column: root.column;
+                        clicked => { Cal.open-event(e.chat, e.id); }
+                    }
+                }
+                // Now
+                if Cal.now-day >= 0 && Cal.now-hours >= 0: Rectangle {
+                    x: root.gutter + Cal.now-day * root.column - 4px;
+                    y: Cal.now-hours * root.hour - 4px;
+                    width: root.column + 4px;
+                    height: 8px;
+                    Rectangle { x: 0; width: 8px; height: 8px; border-radius: 4px; background: Theme.trillo; }
+                    Rectangle { x: 4px; y: 3px; height: 2px; background: Theme.trillo; }
+                }
+            }
+        }
+    }
+}
+
+// ---- month -------------------------------------------------------------------
+
+component MonthGrid inherits Rectangle {
+    property <length> cell-w: (self.width - 24px) / 7;
+    property <length> cell-h: (self.height - 34px - 12px) / 6;
+    for l[i] in ["lun", "mar", "mer", "gio", "ven", "sab", "dom"]: Text {
+        x: 12px + i * root.cell-w;
+        y: 6px;
+        width: root.cell-w;
+        height: 24px;
+        text: l;
+        color: Theme.muted;
+        font-size: 12px;
+        font-weight: 600;
+        horizontal-alignment: center;
+    }
+    for c[i] in Cal.month: Rectangle {
+        x: 12px + mod(i, 7) * root.cell-w;
+        y: 34px + floor(i / 7) * root.cell-h;
+        width: root.cell-w;
+        height: root.cell-h;
+        Rectangle { y: 0; height: 1px; background: Theme.line; }
+        Rectangle { x: 0; width: mod(i, 7) == 0 ? 0 : 1px; background: Theme.line; }
+        cell-touch := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { Cal.show-day(i); }
+            double-clicked => { Cal.new-on(i); }
+        }
+        Rectangle { background: cell-touch.has-hover ? Theme.card2 : transparent; }
+        VerticalLayout {
+            padding: 6px;
+            spacing: 3px;
+            alignment: start;
+            HorizontalLayout {
+                alignment: start;
+                Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: 13px;
+                    background: c.today ? Theme.button-on : transparent;
+                    Text {
+                        text: c.number;
+                        color: c.today ? Theme.button-on-text : c.in-month ? Theme.text : Theme.muted;
+                        opacity: c.in-month || c.today ? 1 : 0.6;
+                        font-size: 13px;
+                        font-weight: 600;
+                    }
+                }
+            }
+            for e in c.events: Rectangle {
+                height: 22px;
+                border-radius: 7px;
+                background: e.cancelled || e.answer == 3 ? transparent : Palette.bg(e.hue);
+                border-width: e.cancelled || e.answer == 3 ? 1px : 0;
+                border-color: Palette.fg(e.hue).with-alpha(0.5);
+                opacity: e.past || e.cancelled ? 0.55 : 1;
+                Text {
+                    x: 7px;
+                    width: parent.width - 12px;
+                    text: e.time + "  " + e.title;
+                    color: Palette.fg(e.hue);
+                    font-size: 11px;
+                    font-weight: 600;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Cal.open-event(e.chat, e.id); } }
+            }
+            if c.more > 0: Text { text: "+ altri " + c.more; color: Theme.muted; font-size: 11px; font-weight: 600; }
+        }
+    }
+}
+
+// ---- the calendar tab --------------------------------------------------------
+
+export component NextMeeting inherits Card {
+    in property <bool> show-empty-hint: true;
+    VerticalLayout {
+        padding: 20px;
+        spacing: 8px;
+        WidgetTitle { text: "PROSSIMA RIUNIONE"; }
+        if !Cal.has-next: Text { text: "Nessuna riunione in programma"; color: Theme.text; font-size: 17px; font-weight: 600; wrap: word-wrap; }
+        if !Cal.has-next && root.show-empty-hint: Text {
+            text: "Programmala dal Calendario: gli invitati la ricevono cifrata nella chat.";
+            color: Theme.muted;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        if Cal.has-next: VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 10px;
+                Rectangle {
+                    width: 6px;
+                    border-radius: 3px;
+                    background: Palette.fg(Cal.next.hue);
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    Text { text: Cal.next.title; color: Theme.text; font-size: 17px; font-weight: 700; wrap: word-wrap; }
+                    Text { text: Cal.next-when; color: Theme.muted; font-size: 13px; }
+                    Text { text: Cal.next-chat; color: Theme.muted; font-size: 12px; overflow: elide; }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                padding-top: 6px;
+                alignment: start;
+                if Cal.next.online: PillButton {
+                    text: "Entra";
+                    primary: true;
+                    enabled: Cal.next-joinable;
+                    clicked => { Cal.join(Cal.next.chat); }
+                }
+                PillButton { text: "Dettagli"; clicked => { Cal.open-event(Cal.next.chat, Cal.next.id); } }
+            }
+        }
+    }
+}
+
+export component CalendarTab inherits HorizontalLayout {
+    spacing: 12px;
+
+    // Side: plan, next meeting, what is coming.
+    VerticalLayout {
+        width: 300px;
+        spacing: 12px;
+        Card {
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                Text { text: "Calendario"; color: Theme.text; font-size: 22px; font-weight: 700; font-family: "Space Grotesk"; }
+                Text {
+                    text: "Le riunioni viaggiano cifrate nella chat degli invitati: il server non vede né titoli né orari.";
+                    color: Theme.muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+                PillButton { text: "Programma riunione"; primary: true; clicked => { Cal.plan(); } }
+            }
+        }
+        NextMeeting { show-empty-hint: false; }
+        Card {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 20px;
+                padding-bottom: 8px;
+                spacing: 8px;
+                WidgetTitle { text: "IN PROGRAMMA"; }
+                if Cal.agenda.length == 0: Text { text: "Niente nei prossimi giorni."; color: Theme.muted; font-size: 13px; }
+                Flickable {
+                    vertical-stretch: 1;
+                    content-height: agenda-list.preferred-height;
+                    agenda-list := VerticalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        for a in Cal.agenda: VerticalLayout {
+                            spacing: 4px;
+                            if a.day != "": Text { text: a.day; color: Theme.muted; font-size: 11px; font-weight: 700; letter-spacing: 0.4px; }
+                            Rectangle {
+                                height: 50px;
+                                border-radius: 14px;
+                                background: agenda-touch.has-hover ? Theme.card2-hover : Theme.card2;
+                                HorizontalLayout {
+                                    padding: 8px;
+                                    padding-left: 10px;
+                                    spacing: 10px;
+                                    Rectangle { width: 4px; border-radius: 2px; background: Palette.fg(a.event.hue); }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Text { text: a.event.title; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
+                                        Text { text: a.event.time + (a.event.answer == 2 ? " · forse" : a.event.answer == 0 ? " · da confermare" : ""); color: Theme.muted; font-size: 11px; overflow: elide; }
+                                    }
+                                }
+                                agenda-touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Cal.open-event(a.event.chat, a.event.id); } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // The calendar itself
+    Card {
+        horizontal-stretch: 1;
+        VerticalLayout {
+            HorizontalLayout {
+                padding: 14px;
+                padding-left: 20px;
+                spacing: 8px;
+                height: 68px;
+                IconButton { icon: Icons.chevron-left; label: "Indietro"; clicked => { Cal.move(-1); } }
+                IconButton { icon: Icons.chevron-right; label: "Avanti"; clicked => { Cal.move(1); } }
+                Rectangle {
+                    width: today-label.preferred-width + 28px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: today-touch.has-hover ? Theme.button-hover : Theme.button;
+                    today-label := Text { text: "Oggi"; color: Theme.text; font-size: 13px; font-weight: 600; }
+                    today-touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Cal.move(0); } }
+                }
+                Text {
+                    text: Cal.title;
+                    color: Theme.text;
+                    font-size: 20px;
+                    font-weight: 700;
+                    font-family: "Space Grotesk";
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Segment {
+                    labels: ["Giorno", "Settimana", "Mese"];
+                    current: Cal.view;
+                    picked(v) => { Cal.set-view(v); }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.line; }
+            if Cal.view != 2: TimeGrid { vertical-stretch: 1; }
+            if Cal.view == 2: MonthGrid { vertical-stretch: 1; }
+        }
+    }
+}
+
+// ---- event card --------------------------------------------------------------
+
+export component EventDialog inherits Dialog {
+    title: "";
+    card-width: 460px;
+    dismiss => { Cal.detail-open = false; Cal.cancel-asked = false; }
+    HorizontalLayout {
+        spacing: 14px;
+        Rectangle {
+            width: 52px;
+            height: 52px;
+            border-radius: 16px;
+            background: Palette.bg(Cal.detail.hue);
+            Icon { name: Icons.calendar; width: 24px; height: 24px; stroke: Palette.fg(Cal.detail.hue); }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: (Cal.detail.cancelled ? "Annullata · " : "") + Cal.detail.title;
+                color: Theme.text;
+                font-size: 20px;
+                font-weight: 700;
+                font-family: "Space Grotesk";
+                wrap: word-wrap;
+            }
+            Text { text: Cal.detail.when; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        }
+    }
+    VerticalLayout {
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 8px;
+            Icon { name: Icons.chat; width: 16px; height: 16px; stroke: Theme.muted; }
+            Text { text: Cal.detail.chat-title; color: Theme.text; font-size: 13px; horizontal-stretch: 1; overflow: elide; }
+            Text {
+                text: "Apri la chat";
+                color: Theme.text;
+                font-size: 12px;
+                font-weight: 600;
+                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Cal.open-chat(Cal.detail.chat); } }
+            }
+        }
+        if Cal.detail.online: HorizontalLayout {
+            spacing: 8px;
+            Icon { name: Icons.video; width: 16px; height: 16px; stroke: Theme.muted; }
+            Text { text: "Riunione online su Trillo, cifrata end-to-end"; color: Theme.text; font-size: 13px; }
+        }
+        if Cal.detail.reminder != "": HorizontalLayout {
+            spacing: 8px;
+            Icon { name: Icons.bell; width: 16px; height: 16px; stroke: Theme.muted; }
+            Text { text: Cal.detail.reminder; color: Theme.text; font-size: 13px; }
+        }
+    }
+    if Cal.detail.notes != "": Rectangle {
+        border-radius: 14px;
+        background: Theme.card2;
+        height: notes.preferred-height + 20px;
+        notes := Text { x: 12px; width: parent.width - 24px; text: Cal.detail.notes; color: Theme.text; font-size: 13px; wrap: word-wrap; }
+    }
+    VerticalLayout {
+        spacing: 8px;
+        HorizontalLayout {
+            WidgetTitle { text: "INVITATI"; horizontal-stretch: 1; }
+            Text { text: Cal.detail.counts; color: Theme.muted; font-size: 12px; }
+        }
+        for p in Cal.detail.people: HorizontalLayout {
+            spacing: 10px;
+            height: 34px;
+            Avatar { y: 3px; initials: p.initials; hue: p.hue; size: 28px; }
+            Text { text: p.name + (p.organizer ? " · organizza" : ""); color: Theme.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+            Text {
+                text: p.answer == 1 ? "Partecipa" : p.answer == 2 ? "Forse" : p.answer == 3 ? "Non viene" : "Non ha risposto";
+                color: p.answer == 1 ? Theme.text : Theme.muted;
+                font-size: 12px;
+                font-weight: p.answer == 1 ? 600 : 400;
+                vertical-alignment: center;
+            }
+        }
+    }
+    if !Cal.detail.cancelled && !Cal.detail.mine: VerticalLayout {
+        spacing: 8px;
+        WidgetTitle { text: "LA TUA RISPOSTA"; }
+        Answers {
+            answer: Cal.detail.answer;
+            picked(a) => { Cal.answer(Cal.detail.chat, Cal.detail.id, a); }
+        }
+    }
+    if Cal.cancel-asked: Rectangle {
+        border-radius: 14px;
+        background: #E5484D1F;
+        height: warn.preferred-height + 20px;
+        warn := Text {
+            x: 12px;
+            width: parent.width - 24px;
+            text: "Annullare la riunione? Gli invitati vedono che è stata annullata.";
+            color: Theme.text;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: end;
+        if Cal.detail.mine && !Cal.detail.cancelled && !Cal.cancel-asked: PillButton { text: "Annulla riunione"; clicked => { Cal.cancel-asked = true; } }
+        if Cal.cancel-asked: PillButton { text: "No, tienila"; clicked => { Cal.cancel-asked = false; } }
+        if Cal.cancel-asked: Rectangle {
+            width: yes-cancel.preferred-width + 36px;
+            height: 42px;
+            border-radius: 21px;
+            background: Theme.danger;
+            yes-cancel := Text { text: "Sì, annulla"; color: #FFFFFF; font-size: 14px; font-weight: 600; }
+            TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Cal.cancel-asked = false; Cal.cancel-event(); } }
+        }
+        if Cal.detail.mine && !Cal.detail.cancelled && !Cal.cancel-asked: PillButton { text: "Sposta"; clicked => { Cal.edit-event(); } }
+        if Cal.detail.online && !Cal.detail.cancelled && !Cal.cancel-asked: PillButton {
+            text: "Entra";
+            primary: true;
+            enabled: Cal.detail.joinable;
+            clicked => { Cal.join(Cal.detail.chat); }
+        }
+    }
+}
+
+// ---- programma riunione ------------------------------------------------------
+
+export component PlanDialog inherits Dialog {
+    title: Cal.plan-editing ? "Sposta la riunione" : "Programma riunione";
+    card-width: 640px;
+    dismiss => { Cal.plan-open = false; }
+
+    title-input := LineInput {
+        placeholder: "Titolo, per esempio Revisione settimanale";
+        text <=> Cal.plan-title;
+        edited => { Cal.plan-changed(); }
+        init => { if (!Cal.plan-editing) { self.focus-input(); } }
+    }
+
+    if !Cal.plan-editing: VerticalLayout {
+        spacing: 6px;
+        WidgetTitle { text: "CON CHI"; }
+        Flickable {
+            height: 46px;
+            content-width: chat-row.preferred-width;
+            chat-row := HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for c[i] in Cal.plan-chats: Rectangle {
+                    height: 44px;
+                    width: chat-text.preferred-width + 58px;
+                    border-radius: 22px;
+                    background: Cal.plan-chat == i ? Theme.button-on : chat-touch.has-hover ? Theme.button-hover : Theme.button;
+                    animate background { duration: Theme.quick; }
+                    HorizontalLayout {
+                        padding: 6px;
+                        padding-right: 14px;
+                        spacing: 8px;
+                        Avatar { initials: c.initials; hue: c.hue; group: c.group; size: 32px; }
+                        chat-text := VerticalLayout {
+                            alignment: center;
+                            Text { text: c.title; color: Cal.plan-chat == i ? Theme.button-on-text : Theme.text; font-size: 13px; font-weight: 600; }
+                            Text { text: c.people; color: Cal.plan-chat == i ? Theme.button-on-text : Theme.muted; font-size: 10px; opacity: 0.8; }
+                        }
+                    }
+                    chat-touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Cal.plan-chat = i; Cal.plan-changed(); } }
+                }
+            }
+        }
+    }
+
+    VerticalLayout {
+        spacing: 6px;
+        WidgetTitle { text: "GIORNO"; }
+        HorizontalLayout {
+            spacing: 6px;
+            for d[i] in Cal.plan-days: Rectangle {
+                height: 54px;
+                border-radius: 16px;
+                background: d.selected ? Theme.button-on : day-touch.has-hover ? Theme.button-hover : Theme.button;
+                animate background { duration: Theme.quick; }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 1px;
+                    Text { text: d.label; color: d.selected ? Theme.button-on-text : Theme.muted; font-size: 11px; font-weight: 600; horizontal-alignment: center; }
+                    Text { text: d.number; color: d.selected ? Theme.button-on-text : Theme.text; font-size: 17px; font-weight: 700; horizontal-alignment: center; }
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 3px;
+                        height: 5px;
+                        for b in min(d.busy, 3): Rectangle { width: 5px; height: 5px; border-radius: 2.5px; background: d.selected ? Theme.button-on-text : Theme.muted; }
+                    }
+                }
+                day-touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Cal.plan-pick-day(i); } }
+            }
+        }
+    }
+
+    VerticalLayout {
+        spacing: 6px;
+        HorizontalLayout {
+            WidgetTitle { text: "ORA"; horizontal-stretch: 1; }
+            HorizontalLayout {
+                spacing: 12px;
+                HorizontalLayout { spacing: 5px; Rectangle { y: 4px; width: 10px; height: 10px; border-radius: 3px; background: Theme.card2; border-width: 1px; border-color: Theme.line; } Text { text: "libero"; color: Theme.muted; font-size: 11px; } }
+                HorizontalLayout { spacing: 5px; Rectangle { y: 4px; width: 10px; height: 10px; border-radius: 3px; background: #F59E0B66; } Text { text: "qualcuno è occupato"; color: Theme.muted; font-size: 11px; } }
+                HorizontalLayout { spacing: 5px; Rectangle { y: 4px; width: 10px; height: 10px; border-radius: 3px; background: #E5484D66; } Text { text: "sei occupato"; color: Theme.muted; font-size: 11px; } }
+            }
+        }
+        // 08:00 – 19:30 in half hours: 4 rows of 6
+        Rectangle {
+            height: 4 * 36px - 4px;
+            for s[i] in Cal.plan-slots: Rectangle {
+                x: mod(i, 6) * (parent.width / 6);
+                y: floor(i / 6) * 36px;
+                width: parent.width / 6 - 6px;
+                height: 32px;
+                border-radius: 10px;
+                background: s.chosen ? Theme.button-on
+                    : s.state == 2 ? #E5484D40
+                    : s.state == 1 ? #F59E0B40
+                    : slot-touch.has-hover && !s.past ? Theme.button-hover : Theme.card2;
+                opacity: s.past ? 0.35 : 1;
+                animate background { duration: Theme.quick; }
+                Text {
+                    text: s.label;
+                    color: s.chosen ? Theme.button-on-text : Theme.text;
+                    font-size: 12px;
+                    font-weight: s.start ? 700 : 500;
+                }
+                slot-touch := TouchArea {
+                    mouse-cursor: s.past ? MouseCursor.default : MouseCursor.pointer;
+                    clicked => { if (!s.past) { Cal.plan-pick-slot(i); } }
+                }
+            }
+        }
+        if Cal.plan-suggestions.length > 0: HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Text { text: "Liberi per tutti:"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+            for g in Cal.plan-suggestions: Chip {
+                text: g.label;
+                clicked => { Cal.plan-pick-day(g.day); Cal.plan-pick-slot(g.slot); }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 18px;
+        VerticalLayout {
+            spacing: 6px;
+            WidgetTitle { text: "DURATA"; }
+            HorizontalLayout {
+                spacing: 6px;
+                for d[i] in ["15 min", "30 min", "45 min", "1 ora", "1 ora e ½"]: Chip {
+                    text: d;
+                    on: Cal.plan-duration == i;
+                    clicked => { Cal.plan-duration = i; Cal.plan-changed(); }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 18px;
+        VerticalLayout {
+            spacing: 6px;
+            WidgetTitle { text: "PROMEMORIA CON TRILLO"; }
+            HorizontalLayout {
+                spacing: 6px;
+                for r[i] in ["No", "5 min", "10 min", "15 min", "30 min"]: Chip {
+                    text: r;
+                    on: Cal.plan-reminder == i;
+                    clicked => { Cal.plan-reminder = i; }
+                }
+            }
+        }
+        VerticalLayout {
+            spacing: 6px;
+            WidgetTitle { text: "ONLINE"; }
+            Chip {
+                text: Cal.plan-online ? "Su Trillo" : "Di persona";
+                on: Cal.plan-online;
+                clicked => { Cal.plan-online = !Cal.plan-online; }
+            }
+        }
+    }
+
+    LineInput {
+        placeholder: "Note per gli invitati (facoltative)";
+        text <=> Cal.plan-notes;
+    }
+
+    if Cal.plan-conflict != "": Rectangle {
+        border-radius: 14px;
+        background: #F59E0B26;
+        height: conflict.preferred-height + 20px;
+        conflict := Text {
+            x: 12px;
+            width: parent.width - 24px;
+            text: Cal.plan-conflict;
+            color: Theme.text;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        Text { text: Cal.plan-when; color: Theme.muted; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+        PillButton { text: "Annulla"; clicked => { Cal.plan-open = false; } }
+        PillButton {
+            text: Cal.plan-editing ? "Salva" : "Programma";
+            primary: true;
+            enabled: Cal.plan-ready;
+            clicked => { Cal.plan-save(); }
+        }
+    }
+}

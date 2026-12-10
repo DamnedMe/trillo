@@ -11,6 +11,7 @@ use trillo_protocol::{
     api::{ChatId, ChatKind, UserId, UserInfo},
 };
 
+use crate::calendar::CalendarEvent;
 use crate::content::{Body, Content, MessageId};
 
 pub type StoreResult<T> = Result<T, rusqlite::Error>;
@@ -112,6 +113,8 @@ pub struct Message {
     pub reactions: Vec<(String, Vec<UserId>)>,
     /// For polls: votes per option, and my own choice.
     pub tally: Option<PollTally>,
+    /// For events: the current details, answers and whether it is off.
+    pub event: Option<CalendarEvent>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -137,7 +140,12 @@ impl Store {
     fn from_connection(db: Connection) -> StoreResult<Self> {
         db.pragma_update(None, "journal_mode", "WAL")?;
         db.execute_batch(SCHEMA)?;
+        db.execute_batch(crate::calendar::SCHEMA)?;
         Ok(Self { db })
+    }
+
+    pub(crate) fn db(&self) -> &Connection {
+        &self.db
     }
 
     // ---- account ---------------------------------------------------------
@@ -468,6 +476,35 @@ impl Store {
                 }
                 Ok(false)
             }
+            Body::Event(info) if !crate::calendar::valid(info) => Ok(false),
+            Body::EventUpdate { event, info } => {
+                if self.update_event(chat, event, sender, info)? {
+                    let original = Content {
+                        id: event.clone(),
+                        body: Body::Event(info.clone()),
+                    };
+                    self.db.execute(
+                        "UPDATE messages SET body = ?3, edited = 1 WHERE chat_id = ?1 AND id = ?2",
+                        [
+                            chat,
+                            event,
+                            &serde_json::to_string(&original).unwrap_or_default(),
+                        ],
+                    )?;
+                    self.calendar_news(chat, at, &content.preview(), mine)?;
+                }
+                Ok(false)
+            }
+            Body::EventCancel { event } => {
+                if self.cancel_event(chat, event, sender)? {
+                    self.calendar_news(chat, at, &content.preview(), mine)?;
+                }
+                Ok(false)
+            }
+            Body::Rsvp { event, answer } => {
+                self.save_rsvp(chat, event, sender, *answer)?;
+                Ok(false)
+            }
             Body::Read { up_to } => {
                 if let Some(seq) = self.seq_of(chat, up_to)? {
                     self.db.execute(
@@ -506,6 +543,9 @@ impl Store {
                 if let Body::ChatMeta { title, .. } = &content.body {
                     self.set_title(chat, title)?;
                 }
+                if let Body::Event(info) = &content.body {
+                    self.save_event(chat, &content.id, sender, info)?;
+                }
                 let trillo = matches!(content.body, Body::Trillo) && !mine;
                 self.db.execute(
                     "UPDATE chats SET last_at = MAX(last_at, ?2), last_preview = ?3, \
@@ -515,6 +555,17 @@ impl Store {
                 Ok(true)
             }
         }
+    }
+
+    /// An event in this chat was moved or called off: it goes on top of the
+    /// chat list and counts as unread, without a bubble of its own.
+    fn calendar_news(&self, chat: &str, at: i64, preview: &str, mine: bool) -> StoreResult<()> {
+        self.db.execute(
+            "UPDATE chats SET last_at = MAX(last_at, ?2), last_preview = ?3, \
+             unread = unread + ?4 WHERE id = ?1",
+            params![chat, at, preview, (!mine) as i64],
+        )?;
+        Ok(())
     }
 
     /// A system line, such as "Anna ha aggiunto Bruno".
@@ -567,14 +618,19 @@ impl Store {
                     deleted: r.get::<_, i64>(6)? != 0,
                     reactions: vec![],
                     tally: None,
+                    event: None,
                 })
             })?
             .collect::<StoreResult<_>>()?;
         out.reverse();
         for m in &mut out {
             m.reactions = self.reactions(chat, &m.content.id)?;
-            if let Body::Poll { options, .. } = &m.content.body {
-                m.tally = Some(self.tally(chat, &m.content.id, options.len(), me)?);
+            match &m.content.body {
+                Body::Poll { options, .. } => {
+                    m.tally = Some(self.tally(chat, &m.content.id, options.len(), me)?);
+                }
+                Body::Event(_) => m.event = self.event(chat, &m.content.id)?,
+                _ => {}
             }
         }
         Ok(out)

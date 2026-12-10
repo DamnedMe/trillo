@@ -5,11 +5,13 @@
 //! - [`content`]: what a decrypted message contains.
 //! - [`store`]: the local archive.
 //! - [`api`]: the server's HTTP API; [`live`]: its WebSocket notifications.
+//! - [`calendar`]: events and meetings, kept in the local archive.
 //! - [`trillo`]: the nudge rules.
 //!
 //! A future mobile app reuses this crate as it is.
 
 pub mod api;
+pub mod calendar;
 pub mod client;
 pub mod content;
 pub mod live;

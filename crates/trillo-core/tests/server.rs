@@ -11,9 +11,16 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use trillo_core::client::{Client, Update};
-use trillo_core::content::Body;
+use trillo_core::content::{Body, EventInfo, Rsvp};
 use trillo_core::live::{Live, Signal};
 use trillo_protocol::api::ChatKind;
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
+}
 
 fn server() -> Option<(String, String)> {
     Some((
@@ -225,6 +232,58 @@ fn three_colleagues_chat_end_to_end() {
     assert!(!ticket.token.is_empty());
     assert_eq!(ticket.key, anna.call_key(&group).unwrap());
     assert!(bruno.api().call_token(&group).is_err());
+
+    // A meeting for the group: Carla sees it, answers, Anna moves it and
+    // then calls it off; Bruno, removed, never hears of it.
+    let hour = 3_600_000;
+    let start = (now_ms() / hour + 24) * hour;
+    let info = EventInfo {
+        title: "Revisione grafica".into(),
+        start_ms: start,
+        end_ms: start + hour,
+        notes: "porta le bozze".into(),
+        online: true,
+        reminder_min: 10,
+    };
+    let meeting = anna.plan_event(&group, info.clone()).unwrap();
+    let ups = carla.sync().unwrap();
+    assert!(ups.iter().any(|u| matches!(u, Update::Calendar)));
+    let seen = carla
+        .events_between(start - hour, start + 2 * hour)
+        .unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].info, info);
+    assert_eq!(carla.next_event().unwrap().unwrap().id, meeting.id);
+    carla
+        .answer_event(&group, &meeting.id, Rsvp::Maybe)
+        .unwrap();
+    anna.sync().unwrap();
+    let e = anna.event(&group, &meeting.id).unwrap().unwrap();
+    assert_eq!(e.answer_of(carla.me()), Some(Rsvp::Maybe));
+    assert_eq!(e.answer_of(anna.me()), Some(Rsvp::Yes));
+    // Only Anna can move it.
+    let later = EventInfo {
+        start_ms: start + 2 * hour,
+        end_ms: start + 3 * hour,
+        ..info.clone()
+    };
+    carla
+        .move_event(&group, &meeting.id, later.clone())
+        .unwrap();
+    anna.sync().unwrap();
+    assert_eq!(anna.event(&group, &meeting.id).unwrap().unwrap().info, info);
+    anna.move_event(&group, &meeting.id, later.clone()).unwrap();
+    carla.sync().unwrap();
+    assert_eq!(
+        carla.event(&group, &meeting.id).unwrap().unwrap().info,
+        later
+    );
+    anna.cancel_event(&group, &meeting.id).unwrap();
+    carla.sync().unwrap();
+    assert!(carla.event(&group, &meeting.id).unwrap().unwrap().cancelled);
+    assert!(carla.next_event().unwrap().is_none());
+    bruno.sync().unwrap();
+    assert!(bruno.event(&group, &meeting.id).unwrap().is_none());
 
     // The team chat: the first one creates it, whoever sees a newcomer
     // first adds them, and everybody ends up with the same call key.

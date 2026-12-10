@@ -6,11 +6,12 @@ Il documento completo, con il diagramma, è su Claude Docs:
 In breve:
 
 - **Client** in Rust + Slint. Una sola base di codice per Windows 11 e Linux.
-- **Server del team** (`trillo-server`, axum + SQLite) per account, messaggi cifrati, file e calendario.
-  Nel prototipo emette solo i token per le chiamate.
-- **Chiamate** con LiveKit (SFU) e TURN di Cloudflare. I flussi sono cifrati end-to-end con una chiave
-  che il server non conosce.
+- **Server del team** su Cloudflare Workers (`trillo-worker`): account, rubrica, key package MLS, coda dei
+  messaggi cifrati, file cifrati e token delle chiamate. `trillo-server` (axum) resta per lo sviluppo locale.
+- **Chiamate** con LiveKit (SFU). I flussi sono cifrati end-to-end con una chiave ricavata dal gruppo MLS
+  della chat, che il server non conosce.
 - **Chat** cifrata end-to-end con MLS (OpenMLS). Il server vede solo dati cifrati.
+- **Calendario**: le riunioni sono messaggi cifrati nella chat degli invitati (ADR 008).
 - **Hosting**: server su Cloudflare Workers, chiamate su LiveKit Cloud (ADR 006).
 
 Le decisioni principali sono in [`adr/`](adr/).

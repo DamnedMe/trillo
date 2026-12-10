@@ -13,8 +13,9 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 
+use trillo_core::calendar::CalendarEvent;
 use trillo_core::client::{Client, Update};
-use trillo_core::content::Body;
+use trillo_core::content::{Body, EventInfo, Rsvp};
 use trillo_core::live::{Live, Signal};
 use trillo_core::store::{ChatSummary, Message, User};
 use trillo_protocol::{Presence, api::ChatKind};
@@ -84,6 +85,30 @@ pub enum Command {
         video: bool,
         announce: bool,
     },
+    /// The days the calendar needs (answered with [`Event::Calendar`],
+    /// again after every change).
+    Calendar {
+        from_ms: i64,
+        to_ms: i64,
+    },
+    PlanEvent {
+        chat: String,
+        info: EventInfo,
+    },
+    MoveEvent {
+        chat: String,
+        event: String,
+        info: EventInfo,
+    },
+    CancelEvent {
+        chat: String,
+        event: String,
+    },
+    AnswerEvent {
+        chat: String,
+        event: String,
+        answer: Rsvp,
+    },
     Sync,
     Quit,
 }
@@ -133,6 +158,12 @@ pub enum Event {
     Voice {
         blob: String,
         data: Vec<u8>,
+    },
+    /// The events of the days asked for, and my own next ones (for the
+    /// "next meeting" widget and the reminders).
+    Calendar {
+        events: Vec<CalendarEvent>,
+        upcoming: Vec<CalendarEvent>,
     },
     /// Something went wrong; a short sentence for the user.
     Error(String),
@@ -207,6 +238,10 @@ fn run(start: Start, rx: Receiver<Command>, tx: Sender<Command>, emit: &dyn Fn(E
         emit,
         shown: vec![],
         online: false,
+        calendar: {
+            let now = now_ms();
+            (now - 7 * DAY_MS, now + 42 * DAY_MS)
+        },
     };
     // Start from the local archive, then catch up.
     if let Err(e) = engine.client.refresh_users() {
@@ -244,6 +279,17 @@ struct Engine<'a> {
     emit: &'a dyn Fn(Event),
     shown: Vec<String>,
     online: bool,
+    /// The days the calendar shows.
+    calendar: (i64, i64),
+}
+
+const DAY_MS: i64 = 24 * 3600 * 1000;
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }
 
 impl Engine<'_> {
@@ -417,6 +463,37 @@ impl Engine<'_> {
                 }
                 Err(e) => Err(format!("chiamata non avviata: {e}")),
             },
+            Command::Calendar { from_ms, to_ms } => {
+                self.calendar = (from_ms, to_ms);
+                Ok(())
+            }
+            Command::PlanEvent { chat, info } => self
+                .client
+                .plan_event(&chat, info)
+                .map(|_| {
+                    (self.emit)(Event::Notice(
+                        "Riunione programmata: gli invitati la vedono già".into(),
+                    ))
+                })
+                .map_err(|e| format!("riunione non programmata: {e}")),
+            Command::MoveEvent { chat, event, info } => self
+                .client
+                .move_event(&chat, &event, info)
+                .map(|_| (self.emit)(Event::Notice("Riunione aggiornata".into())))
+                .map_err(|e| format!("riunione non aggiornata: {e}")),
+            Command::CancelEvent { chat, event } => self
+                .client
+                .cancel_event(&chat, &event)
+                .map(|_| (self.emit)(Event::Notice("Riunione annullata".into())))
+                .map_err(|e| format!("riunione non annullata: {e}")),
+            Command::AnswerEvent {
+                chat,
+                event,
+                answer,
+            } => self
+                .client
+                .answer_event(&chat, &event, answer)
+                .map_err(|e| format!("risposta non inviata: {e}")),
             Command::Sync | Command::Quit => Ok(()),
         };
         if let Err(e) = result {
@@ -461,6 +538,19 @@ impl Engine<'_> {
         }
         if let Ok(chats) = self.client.chats() {
             (self.emit)(Event::Chats(chats));
+        }
+        let (from, to) = self.calendar;
+        let now = now_ms();
+        if let (Ok(events), Ok(soon)) = (
+            self.client.events_between(from, to),
+            self.client.events_between(now - DAY_MS, now + 14 * DAY_MS),
+        ) {
+            let me = self.client.me().to_string();
+            let upcoming = soon
+                .into_iter()
+                .filter(|e| e.occupies(&me) && e.info.end_ms > now)
+                .collect();
+            (self.emit)(Event::Calendar { events, upcoming });
         }
         let mut seen = HashSet::new();
         for chat in self.shown.clone() {

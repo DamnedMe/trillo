@@ -3,15 +3,25 @@
 App desktop leggera per la messaggistica del team, con chiamate audio e video cifrate end-to-end.
 Scritta in Rust, interfaccia in [Slint](https://slint.dev). Gira su Windows 11 e Linux (Wayland e PipeWire).
 
-> Stato: **fase 2, prototipo della videochiamata.** Chat, calendario e installer arrivano nelle fasi successive.
+> Stato: **fase 4, calendario e riunioni.** Mancano le rifiniture finali e gli installer (fase 5).
+
+## Cosa fa
+
+- Chat singole e di gruppo cifrate end-to-end con MLS: file, inoltro, risposte, modifica ed eliminazione, reazioni, sondaggi, messaggi vocali.
+- Il gruppo "Team" con tutti, creato dal primo che entra: chi si registra dopo viene aggiunto da solo.
+- Chiamate e videochiamate da ogni chat, cifrate con la chiave del gruppo (nessuna frase segreta da scambiarsi).
+- Il trillo: fa vibrare la finestra del collega, con un limite per non esagerare.
+- Calendario con vista giorno, settimana e mese; "Programma riunione" mostra chi è già occupato e propone orari liberi.
+  Le riunioni viaggiano come messaggi cifrati nella chat degli invitati, con risposte (partecipo, forse, no), promemoria con trillo ed "Entra".
+- Stato di presenza scelto a mano, notifiche del sistema, tema chiaro e scuro.
 
 ## Struttura
 
 | Cartella | Contenuto |
 |---|---|
 | `crates/trillo-protocol` | Tipi condivisi tra client e server (richieste, presenza) |
-| `crates/trillo-crypto` | Derivazione delle chiavi (oggi: chiave della chiamata; poi MLS) |
-| `crates/trillo-core` | Logica dell'app senza interfaccia (es. limite dei trilli) |
+| `crates/trillo-crypto` | MLS (OpenMLS), cifratura dei file, chiavi delle chiamate |
+| `crates/trillo-core` | Logica dell'app senza interfaccia: account, gruppi, archivio locale, calendario, trilli |
 | `crates/trillo-media` | Webcam, condivisione schermo, collegamento a LiveKit, demo locale |
 | `crates/trillo-tokens` | Controllo delle richieste e token di chiamata (usato da server e Worker) |
 | `apps/trillo-desktop` | L'app (binario `trillo`) |
@@ -54,8 +64,8 @@ trillo --server http://IP-DEL-PC:8080 --secret un-codice-del-team --room prova -
 
 Su Windows (PowerShell) le variabili si impostano con `$env:TRILLO_TEAM_SECRET="..."`.
 
-La frase segreta (`--key`) attiva la cifratura end-to-end dei flussi audio e video: tutti devono usare la stessa frase.
-Il server e LiveKit non la vedono mai. Nella fase 3 la chiave arriverà dal gruppo MLS e l'opzione sparirà.
+La frase segreta (`--key`) serve solo a questa prova da riga di comando. Dall'app le chiamate partono dalle chat e la chiave arriva dal gruppo MLS:
+il server e LiveKit non la vedono mai.
 
 ## Server per il team
 

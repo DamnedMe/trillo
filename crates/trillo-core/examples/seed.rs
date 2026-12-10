@@ -7,7 +7,7 @@
 //! the person named on the command line, who must have opened Trillo once.
 
 use trillo_core::client::Client;
-use trillo_core::content::Body;
+use trillo_core::content::{Body, EventInfo, Rsvp};
 use trillo_media::voice;
 use trillo_protocol::{Presence, api::ChatKind};
 
@@ -138,6 +138,75 @@ fn main() {
     people[0]
         .send_text(&giulia, "Sì, ti scrivo entro pranzo.")
         .unwrap();
+
+    // Meetings: today, tomorrow, later in the week, one called off.
+    let hour = 3_600_000;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let soon = (now / hour + 1) * hour;
+    let meeting = |title: &str, start: i64, minutes: i64, notes: &str, online: bool| EventInfo {
+        title: title.into(),
+        start_ms: start,
+        end_ms: start + minutes * 60_000,
+        notes: notes.into(),
+        online,
+        reminder_min: 10,
+    };
+    let review = people[0]
+        .plan_event(
+            &group,
+            meeting(
+                "Revisione preventivo Rossi",
+                soon,
+                60,
+                "Porto i numeri aggiornati, guardate la bozza prima.",
+                true,
+            ),
+        )
+        .unwrap();
+    let demo = people[1]
+        .plan_event(
+            &group,
+            meeting("Demo al cliente", soon + 20 * hour, 90, "", true),
+        )
+        .unwrap();
+    people[1]
+        .plan_event(
+            &group,
+            meeting("Allineamento grafica", soon + 30 * 60_000, 30, "", true),
+        )
+        .unwrap();
+    people[2]
+        .plan_event(
+            &luca,
+            meeting(
+                "Caffè e due chiacchiere sulla demo",
+                soon + 44 * hour,
+                30,
+                "",
+                false,
+            ),
+        )
+        .unwrap();
+    let retro = people[2]
+        .plan_event(
+            &group,
+            meeting("Retrospettiva", soon + 50 * hour, 60, "", true),
+        )
+        .unwrap();
+    for p in &mut people {
+        p.sync().unwrap();
+    }
+    people[1]
+        .answer_event(&group, &review.id, Rsvp::Yes)
+        .unwrap();
+    people[2]
+        .answer_event(&group, &review.id, Rsvp::Maybe)
+        .unwrap();
+    people[0].answer_event(&group, &demo.id, Rsvp::No).unwrap();
+    people[2].cancel_event(&group, &retro.id).unwrap();
     println!("ok: gruppo {group}, chat {luca} e {giulia}");
 }
 

@@ -1,0 +1,106 @@
+// Small pieces shared by the main window and the calendar: dialogs, pill
+// buttons, one-line inputs, menu rows, widget titles.
+
+import { Theme } from "theme.slint";
+import { Icon } from "widgets.slint";
+
+// ---- widgets ---------------------------------------------------------------
+
+export component WidgetTitle inherits Text {
+    color: Theme.muted;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+}
+
+// ---- dialogs ----------------------------------------------------------------
+
+export component Dialog inherits Rectangle {
+    in property <string> title;
+    in property <length> card-width: 440px;
+    callback dismiss();
+    background: Theme.overlay;
+    TouchArea { clicked => { root.dismiss(); } }
+    card := Rectangle {
+        width: root.card-width;
+        height: min(root.height - 40px, inner.preferred-height);
+        border-radius: 26px;
+        background: Theme.menu;
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 16px;
+        drop-shadow-color: #0000004D;
+        clip: true;
+        TouchArea {}
+        // Scrolls when the window is too short for the whole dialog.
+        Flickable {
+            content-height: inner.preferred-height;
+            inner := VerticalLayout {
+                width: root.card-width;
+                height: self.preferred-height;
+                padding: 22px;
+                spacing: 14px;
+                if root.title != "": Text { text: root.title; color: Theme.text; font-size: 20px; font-weight: 700; font-family: "Space Grotesk"; }
+                @children
+            }
+        }
+    }
+}
+
+export component MenuRow inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> danger;
+    callback clicked();
+    height: 36px;
+    border-radius: 10px;
+    background: rt.has-hover ? Theme.card2-hover : transparent;
+    HorizontalLayout {
+        padding-left: 12px;
+        spacing: 10px;
+        Icon { y: 10px; name: root.icon; width: 16px; height: 16px; stroke: root.danger ? #EF4444 : Theme.muted; }
+        Text { text: root.label; color: root.danger ? #EF4444 : Theme.text; font-size: 13px; vertical-alignment: center; }
+    }
+    rt := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+export component PillButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 42px;
+    min-width: label.preferred-width + 36px;
+    border-radius: 21px;
+    background: !enabled ? Theme.button : primary ? (t.has-hover ? Theme.button-on.mix(Theme.muted, 0.85) : Theme.button-on) : t.has-hover ? Theme.button-hover : Theme.button;
+    opacity: enabled ? 1 : 0.5;
+    accessible-role: button;
+    accessible-label: text;
+    label := Text { text: root.text; color: root.primary && root.enabled ? Theme.button-on-text : Theme.text; font-size: 14px; font-weight: 600; }
+    t := TouchArea { mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default; clicked => { if (root.enabled) { root.clicked(); } } }
+}
+
+export component LineInput inherits Rectangle {
+    in property <string> placeholder;
+    in-out property <string> text <=> input.text;
+    callback accepted();
+    callback edited();
+    public function focus-input() { input.focus(); }
+    height: 42px;
+    border-radius: 14px;
+    background: Theme.card2;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.text : Theme.line;
+    TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
+    input := TextInput {
+        x: 14px;
+        width: parent.width - 28px;
+        vertical-alignment: center;
+        single-line: true;
+        color: Theme.text;
+        font-size: 14px;
+        accessible-label: root.placeholder;
+        accepted => { root.accepted(); }
+        edited => { root.edited(); }
+    }
+    if input.text == "": Text { x: 14px; text: root.placeholder; color: Theme.muted; font-size: 14px; vertical-alignment: center; }
+}
