@@ -17,8 +17,10 @@ mod call;
 mod chat;
 mod config;
 mod engine;
+mod notify;
 mod settings;
 mod setup;
+mod voice;
 
 slint::include_modules!();
 

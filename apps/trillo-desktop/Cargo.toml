@@ -13,9 +13,10 @@ name = "trillo"
 path = "src/main.rs"
 
 [features]
-default = ["camera", "livekit"]
+default = ["camera", "livekit", "sound"]
 camera = ["trillo-media/camera"]
 livekit = ["trillo-media/livekit"]
+sound = ["trillo-media/sound"]
 
 [dependencies]
 trillo-protocol.workspace = true
@@ -23,7 +24,8 @@ trillo-crypto.workspace = true
 trillo-core.workspace = true
 trillo-media.workspace = true
 anyhow.workspace = true
-slint.workspace = true
+# The winit accessor tells whether the window is in front (notifications).
+slint = { workspace = true, features = ["unstable-winit-030"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 ureq.workspace = true
@@ -32,6 +34,10 @@ toml.workspace = true
 dirs.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 rfd = "0.18"
+# Desktop notifications (D-Bus on Linux, toasts on Windows).
+notify-rust = "4"
+# Copy message text (Wayland and X11 on Linux).
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 
 [dev-dependencies]
 tempfile = "3"

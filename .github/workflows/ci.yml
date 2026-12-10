@@ -34,10 +34,10 @@ jobs:
       - name: Dipendenze di sistema
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libfontconfig-dev libudev-dev libv4l-dev
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libfontconfig-dev libudev-dev libv4l-dev libasound2-dev
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets --no-default-features --features trillo-desktop/camera -- -D warnings
-      - run: cargo test --workspace --no-default-features --features trillo-desktop/camera
+      - run: cargo clippy --workspace --all-targets --no-default-features --features trillo-desktop/camera,trillo-desktop/sound -- -D warnings
+      - run: cargo test --workspace --no-default-features --features trillo-desktop/camera,trillo-desktop/sound
 
   # The server on Cloudflare. Always built; deployed on every push to main
   # once the Cloudflare secrets exist (see deploy/cloudflare.md).

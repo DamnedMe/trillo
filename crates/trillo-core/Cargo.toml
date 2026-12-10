@@ -21,3 +21,5 @@ getrandom = "0.3"
 
 [dev-dependencies]
 tempfile = "3"
+# The seed example sends a voice message.
+trillo-media.workspace = true

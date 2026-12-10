@@ -38,6 +38,15 @@ pub enum Command {
         path: PathBuf,
         caption: String,
     },
+    /// A recorded voice message, already encoded.
+    SendVoice {
+        chat: String,
+        data: Vec<u8>,
+        duration_ms: u32,
+        waveform: Vec<u8>,
+    },
+    /// Downloads a voice message to play it (answered with [`Event::Voice`]).
+    LoadVoice(trillo_core::content::FileRef),
     /// Writes a downloaded file to `to`.
     SaveFile {
         file: trillo_core::content::FileRef,
@@ -94,6 +103,12 @@ pub enum Event {
         messages: Vec<Message>,
         read_by_last: u32,
     },
+    /// A new message from a colleague (for notifications).
+    Incoming {
+        chat: String,
+        from: String,
+        preview: String,
+    },
     /// A colleague sent a trillo.
     Trillo {
         chat: String,
@@ -104,6 +119,11 @@ pub enum Event {
     CallKey {
         chat: String,
         key: [u8; 32],
+    },
+    /// A voice message, downloaded and decrypted (still encoded).
+    Voice {
+        blob: String,
+        data: Vec<u8>,
     },
     /// Something went wrong; a short sentence for the user.
     Error(String),
@@ -227,11 +247,23 @@ impl Engine<'_> {
                 }
                 let users = updates.iter().any(|u| matches!(u, Update::Users));
                 for u in &updates {
-                    if let Update::Trillo { chat_id, from } = u {
-                        (self.emit)(Event::Trillo {
+                    match u {
+                        Update::Trillo { chat_id, from } => (self.emit)(Event::Trillo {
                             chat: chat_id.clone(),
                             from: from.clone(),
-                        });
+                        }),
+                        Update::Message(m)
+                            if !m.sender.is_empty()
+                                && m.sender != self.client.me()
+                                && !matches!(m.content.body, Body::Trillo) =>
+                        {
+                            (self.emit)(Event::Incoming {
+                                chat: m.chat_id.clone(),
+                                from: m.sender.clone(),
+                                preview: m.content.preview(),
+                            })
+                        }
+                        _ => {}
                     }
                 }
                 if !updates.is_empty() {
@@ -279,6 +311,36 @@ impl Engine<'_> {
                 path,
                 caption,
             } => self.send_file(&chat, &path, caption),
+            Command::SendVoice {
+                chat,
+                data,
+                duration_ms,
+                waveform,
+            } => self
+                .client
+                .upload("vocale.trv", "audio/x-trillo-voice", &data)
+                .and_then(|file| {
+                    self.client.send(
+                        &chat,
+                        Body::Voice {
+                            file,
+                            duration_ms,
+                            waveform,
+                        },
+                    )
+                })
+                .map(|_| ())
+                .map_err(|e| format!("messaggio vocale non inviato: {e}")),
+            Command::LoadVoice(file) => self
+                .client
+                .download(&file)
+                .map(|data| {
+                    (self.emit)(Event::Voice {
+                        blob: file.blob.clone(),
+                        data,
+                    })
+                })
+                .map_err(|e| format!("messaggio vocale non scaricato: {e}")),
             Command::SaveFile { file, to } => self
                 .client
                 .download(&file)

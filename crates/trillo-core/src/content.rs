@@ -39,8 +39,14 @@ pub enum Body {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         forwarded_from: Option<String>,
     },
-    /// A voice message.
-    Voice { file: FileRef, duration_ms: u32 },
+    /// A voice message (16 kHz ADPCM, see `trillo_media::voice`).
+    Voice {
+        file: FileRef,
+        duration_ms: u32,
+        /// Loudness bars (0 to 255) drawn before the file is downloaded.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        waveform: Vec<u8>,
+    },
     /// A poll.
     Poll {
         question: String,
@@ -172,6 +178,7 @@ mod tests {
                 mime: String::new(),
             },
             duration_ms: 75_000,
+            waveform: vec![],
         });
         assert_eq!(voice.preview(), "🎤 Messaggio vocale (1:15)");
         assert!(!Content::new(Body::Trillo).preview().is_empty());

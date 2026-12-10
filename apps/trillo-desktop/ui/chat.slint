@@ -56,6 +56,26 @@ export struct MessageItem {
     poll-info: string,
     // "Letto da 3" under my last message.
     status: string,
+    // Voice messages: loudness bars (0 to 1) and length ("0:42").
+    waveform: [float],
+    duration: string,
+    // What the message menu offers.
+    editable: bool,
+    copyable: bool,
+    forwardable: bool,
+}
+
+// Audio state shared by every bubble and composer, updated by a timer so
+// the message rows are never rebuilt while audio plays.
+export global VoiceState {
+    // The voice message playing (or loading) and how far it got.
+    in-out property <string> playing-id;
+    in-out property <float> progress;
+    in-out property <string> position;
+    // The pane recording now (-1: none), the time so far and a live meter.
+    in-out property <int> recording-pane: -1;
+    in-out property <string> elapsed: "0:00";
+    in-out property <[float]> meter;
 }
 
 export struct PaneData {
@@ -309,12 +329,20 @@ component Actions inherits HorizontalLayout {
     in property <bool> show;
     callback reply();
     callback react(string);
+    callback more(Point);
     alignment: center;
     spacing: 4px;
-    opacity: show || reply-btn.hovered || like-btn.hovered ? 1 : 0;
+    opacity: show || reply-btn.hovered || like-btn.hovered || more-btn.hovered ? 1 : 0;
     animate opacity { duration: Theme.quick; }
     reply-btn := IconButton { icon: Icons.reply; label: "Rispondi"; size: 28px; tint: Theme.muted; clicked => { root.reply(); } }
     like-btn := IconButton { icon: Icons.smile; label: "Mi piace"; size: 28px; tint: Theme.muted; clicked => { root.react("👍"); } }
+    more-btn := IconButton {
+        icon: Icons.more;
+        label: "Altro";
+        size: 28px;
+        tint: Theme.muted;
+        clicked => { root.more({ x: self.absolute-position.x, y: self.absolute-position.y + self.height }); }
+    }
 }
 
 // One message, with its entry animation.
@@ -325,6 +353,11 @@ export component Bubble inherits Rectangle {
     callback file-clicked();
     callback react(string);
     callback reply();
+    // Play or pause, and jump within a voice message (0 to 1).
+    callback voice();
+    callback seek(float);
+    // The message menu, at a point in window coordinates.
+    callback menu(Point);
     property <bool> shown: false;
     init => { shown = true; }
 
@@ -376,6 +409,7 @@ export component Bubble inherits Rectangle {
                 show: hover.has-hover;
                 reply => { root.reply(); }
                 react(e) => { root.react(e); }
+                more(p) => { root.menu(p); }
             }
             VerticalLayout {
                 spacing: 3px;
@@ -397,6 +431,11 @@ export component Bubble inherits Rectangle {
                             if (root.m.kind == 1) { root.file-clicked(); }
                         }
                         double-clicked => { root.react("👍"); }
+                        pointer-event(e) => {
+                            if (e.button == PointerEventButton.right && e.kind == PointerEventKind.up && !root.m.deleted) {
+                                root.menu({ x: self.absolute-position.x + self.mouse-x, y: self.absolute-position.y + self.mouse-y });
+                            }
+                        }
                     }
                     VerticalLayout {
                         padding: 12px;
@@ -448,17 +487,52 @@ export component Bubble inherits Rectangle {
                             font-size: 14px;
                             wrap: word-wrap;
                         }
-                        if root.m.kind == 2: HorizontalLayout {
+                        if root.m.kind == 2: voice := HorizontalLayout {
+                            property <bool> active: VoiceState.playing-id == root.m.id;
                             spacing: 10px;
-                            Rectangle {
-                                width: 32px;
-                                height: 32px;
-                                border-radius: 16px;
-                                background: root.m.mine ? Theme.bubble-mine-text : Theme.bubble-mine;
-                                Icon { name: Icons.play; width: 14px; height: 14px; stroke: root.m.mine ? Theme.bubble-mine : Theme.bubble-mine-text; }
-                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.file-clicked(); } }
+                            VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    width: 34px;
+                                    height: 34px;
+                                    border-radius: 17px;
+                                    background: root.m.mine ? Theme.bubble-mine-text : Theme.bubble-mine;
+                                    Icon {
+                                        name: voice.active ? Icons.pause : Icons.play;
+                                        x: voice.active ? 10px : 11px;
+                                        width: 14px;
+                                        height: 14px;
+                                        stroke: root.m.mine ? Theme.bubble-mine : Theme.bubble-mine-text;
+                                    }
+                                    TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.voice(); } }
+                                }
                             }
-                            Text { text: root.m.file-info; color: bubble.ink; font-size: 13px; vertical-alignment: center; }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 4px;
+                                wave := Rectangle {
+                                    width: root.m.waveform.length * 5px - 2px;
+                                    height: 26px;
+                                    for level[i] in root.m.waveform: Rectangle {
+                                        x: i * 5px;
+                                        y: (parent.height - self.height) / 2;
+                                        width: 3px;
+                                        height: max(3px, parent.height * level);
+                                        border-radius: 1.5px;
+                                        background: bubble.ink;
+                                        opacity: voice.active && (i + 0.5) / root.m.waveform.length <= VoiceState.progress ? 1 : 0.4;
+                                    }
+                                    TouchArea {
+                                        mouse-cursor: MouseCursor.pointer;
+                                        clicked => { root.seek(self.mouse-x / self.width); }
+                                    }
+                                }
+                                Text {
+                                    text: voice.active ? VoiceState.position + " / " + root.m.duration : root.m.duration;
+                                    color: bubble.soft;
+                                    font-size: 11px;
+                                }
+                            }
                         }
                         if root.m.kind == 3: VerticalLayout {
                             spacing: 8px;
@@ -516,7 +590,7 @@ export component Bubble inherits Rectangle {
                     spacing: 6px;
                     if root.m.status != "": Text { text: root.m.status; color: Theme.muted; font-size: 10px; }
                     Text {
-                        text: root.m.time + (root.m.edited ? " · modificato" : "");
+                        text: root.m.time + (root.m.edited && !root.m.deleted ? " · modificato" : "");
                         color: Theme.muted;
                         font-size: 10px;
                     }
@@ -526,6 +600,7 @@ export component Bubble inherits Rectangle {
                 show: hover.has-hover;
                 reply => { root.reply(); }
                 react(e) => { root.react(e); }
+                more(p) => { root.menu(p); }
             }
         }
     }

@@ -18,8 +18,12 @@ use trillo_core::trillo::TrilloLimiter;
 use trillo_protocol::{Presence, api::ChatKind};
 
 use crate::engine::{self, Command, Event};
+use crate::notify;
 use crate::settings::{self, Settings};
-use crate::{ChatItem, Colleague, MainWindow, MessageItem, PaneData, PollOption, WidgetFile};
+use crate::voice::{self, Voice};
+use crate::{
+    ChatItem, Colleague, MainWindow, MessageItem, MessageMenu, PaneData, PollOption, WidgetFile,
+};
 
 /// Most chats on screen at once.
 const MAX_PANES: usize = 4;
@@ -32,7 +36,10 @@ struct Pane {
     chat: String,
     raw: Vec<Message>,
     model: Rc<VecModel<MessageItem>>,
+    /// The message answered (or edited) and the banner text.
     reply: Option<(String, String)>,
+    /// The banner is an edit of my own message, not a reply.
+    editing: bool,
 }
 
 struct Ui {
@@ -47,7 +54,9 @@ struct Ui {
     pane_model: Rc<VecModel<PaneData>>,
     chat_model: Rc<VecModel<ChatItem>>,
     reply_model: Rc<VecModel<SharedString>>,
+    editing_model: Rc<VecModel<bool>>,
     colleague_model: Rc<VecModel<Colleague>>,
+    voice: Voice,
     selected: HashSet<String>,
     limiters: HashMap<String, TrilloLimiter>,
     toast_timer: slint::Timer,
@@ -70,14 +79,17 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
     let pane_model = Rc::new(VecModel::<PaneData>::default());
     let chat_model = Rc::new(VecModel::<ChatItem>::default());
     let reply_model = Rc::new(VecModel::<SharedString>::default());
+    let editing_model = Rc::new(VecModel::<bool>::default());
     let colleague_model = Rc::new(VecModel::<Colleague>::default());
     window.set_panes(ModelRc::from(pane_model.clone()));
     window.set_chats(ModelRc::from(chat_model.clone()));
     window.set_reply_texts(ModelRc::from(reply_model.clone()));
+    window.set_editing_panes(ModelRc::from(editing_model.clone()));
     window.set_colleagues(ModelRc::from(colleague_model.clone()));
     window.set_me_name(settings.name.clone().into());
     window.set_me_initials(initials(&settings.name).into());
     wire(&window);
+    let voice = Voice::new(&window);
     window.show()?;
 
     UI.with(|u| {
@@ -93,7 +105,9 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             pane_model,
             chat_model,
             reply_model,
+            editing_model,
             colleague_model,
+            voice,
             selected: HashSet::new(),
             limiters: HashMap::new(),
             toast_timer: slint::Timer::default(),
@@ -145,6 +159,11 @@ fn connect() {
 
 fn command(cmd: Command) {
     with_ui(|ui| ui.command(cmd));
+}
+
+/// Called by the voice timer.
+pub fn voice_tick() {
+    with_ui(|ui| ui.voice.tick(&ui.window));
 }
 
 fn wire(w: &MainWindow) {
@@ -339,6 +358,55 @@ fn wire(w: &MainWindow) {
         });
         connect();
     });
+    w.on_record(|pane| {
+        with_ui(|ui| {
+            let Some(chat) = ui.pane_chat(pane as usize) else {
+                return;
+            };
+            if let Some(other) = ui.voice.recording_pane() {
+                // One recording at a time: the old one is thrown away.
+                let _ = ui.voice.stop_recording(&ui.window, false);
+                if other == pane as usize {
+                    return;
+                }
+            }
+            if let Err(e) = ui.voice.record(&ui.window, pane as usize, &chat) {
+                ui.toast(&format!("Microfono non disponibile: {e}"));
+            }
+        });
+    });
+    w.on_stop_record(|_pane, send| {
+        with_ui(|ui| match ui.voice.stop_recording(&ui.window, send) {
+            Some(r) => ui.command(Command::SendVoice {
+                chat: r.chat,
+                data: r.data,
+                duration_ms: r.duration_ms,
+                waveform: r.waveform,
+            }),
+            None if send => ui.toast("Registrazione troppo breve"),
+            None => {}
+        });
+    });
+    w.on_voice(|pane, id| {
+        with_ui(|ui| ui.toggle_voice(pane as usize, id.as_str()));
+    });
+    w.on_voice_seek(|pane, id, fraction| {
+        with_ui(|ui| {
+            if let Some((_, file, duration)) = ui.voice_of(pane as usize, id.as_str()) {
+                ui.voice
+                    .seek(&ui.window, id.as_str(), &file.blob, duration, fraction);
+            }
+        });
+    });
+    w.on_message_menu(|pane, id, at| {
+        with_ui(|ui| ui.message_menu(pane as usize, id.as_str(), at));
+    });
+    w.on_message_action(|pane, id, action| {
+        with_ui(|ui| ui.message_action(pane as usize, id.as_str(), action.as_str()));
+    });
+    w.on_forward_to(|pane, id, chat| {
+        with_ui(|ui| ui.forward(pane as usize, id.as_str(), chat.as_str()));
+    });
     w.on_dark_changed(|dark| {
         with_ui(|ui| {
             ui.settings.dark = dark;
@@ -396,6 +464,7 @@ impl Ui {
                 let my_presence = self.users.get(&self.me).map(|u| u.presence);
                 if my_presence.is_none_or(|p| p.accepts_trillo()) {
                     self.window.invoke_shake();
+                    self.voice.trill();
                 }
                 let name = self.name_of(&from);
                 let title = self
@@ -405,7 +474,27 @@ impl Ui {
                     .filter(|c| c.kind != ChatKind::Direct)
                     .map(|c| format!(" in {}", c.title))
                     .unwrap_or_default();
-                self.toast(&format!("{name} ti ha mandato un trillo{title}"));
+                let text = format!("{name} ti ha mandato un trillo{title}");
+                self.toast(&text);
+                if self.should_notify(&chat, true) {
+                    self.notify("Trillo!".into(), text, &chat);
+                }
+            }
+            Event::Incoming {
+                chat,
+                from,
+                preview,
+            } => {
+                if self.should_notify(&chat, false) {
+                    let name = self.name_of(&from);
+                    let (title, body) = match self.chats.iter().find(|c| c.id == chat) {
+                        Some(c) if c.kind != ChatKind::Direct => {
+                            (c.title.clone(), format!("{name}: {preview}"))
+                        }
+                        _ => (name, preview),
+                    };
+                    self.notify(title, body, &chat);
+                }
             }
             Event::Open(chat) => self.open_chat(&chat, false),
             Event::CallKey { chat, key } => {
@@ -415,9 +504,40 @@ impl Ui {
                     self.start_call(&chat, key, video);
                 }
             }
+            Event::Voice { blob, data } => {
+                if let Err(e) = self.voice.loaded(&self.window, &blob, &data) {
+                    self.toast(&format!("Messaggio vocale non riproducibile: {e}"));
+                }
+            }
             Event::Error(e) => self.toast(&e),
             Event::Notice(n) => self.toast(&n),
         }
+    }
+
+    /// A desktop notification is due when Trillo is in the background (or,
+    /// if that cannot be known, when the chat is not on screen), the chat is
+    /// not muted and I am not on "do not disturb".
+    fn should_notify(&self, chat: &str, trillo: bool) -> bool {
+        let muted = self.chats.iter().any(|c| c.id == chat && c.muted);
+        let my_presence = self.users.get(&self.me).map(|u| u.presence);
+        if (muted && !trillo) || my_presence == Some(Presence::DoNotDisturb) {
+            return false;
+        }
+        let on_screen = self.panes.iter().any(|p| p.chat == chat);
+        match notify::window_active(&self.window) {
+            Some(active) => !active,
+            None => !on_screen,
+        }
+    }
+
+    fn notify(&self, title: String, body: String, chat: &str) {
+        let chat = chat.to_string();
+        notify::show(title, body, move || {
+            with_ui(|ui| {
+                notify::raise(&ui.window);
+                ui.open_chat(&chat, false);
+            });
+        });
     }
 
     fn toast(&mut self, text: &str) {
@@ -591,6 +711,8 @@ impl Ui {
             })
             .collect();
         self.reply_model.set_vec(texts);
+        self.editing_model
+            .set_vec(self.panes.iter().map(|p| p.editing).collect::<Vec<_>>());
     }
 
     fn pane_chat(&self, pane: usize) -> Option<String> {
@@ -619,6 +741,7 @@ impl Ui {
             raw: vec![],
             model,
             reply: None,
+            editing: false,
         };
         let focused = (self.window.get_focused_pane().max(0) as usize).min(self.panes.len());
         if self.panes.is_empty() || (side && self.panes.len() < MAX_PANES) {
@@ -676,17 +799,168 @@ impl Ui {
         let Some(p) = self.panes.get_mut(pane) else {
             return;
         };
-        let reply_to = p.reply.take().map(|r| r.0);
+        let target = p.reply.take().map(|r| r.0);
+        let editing = std::mem::take(&mut p.editing);
         let chat = p.chat.clone();
         self.refresh_replies();
-        self.command(Command::Send {
-            chat,
-            body: Body::Text {
+        let body = match target {
+            Some(target) if editing => Body::Edit {
+                target,
+                text: text.to_string(),
+            },
+            reply_to => Body::Text {
                 text: text.to_string(),
                 reply_to,
                 forwarded_from: None,
             },
+        };
+        self.command(Command::Send { chat, body });
+    }
+
+    /// The voice message `id` on screen in `pane`.
+    fn voice_of(&self, pane: usize, id: &str) -> Option<(String, FileRef, u32)> {
+        let m = self
+            .panes
+            .get(pane)?
+            .raw
+            .iter()
+            .find(|m| m.content.id == id)?;
+        match &m.content.body {
+            Body::Voice {
+                file, duration_ms, ..
+            } => Some((id.to_string(), file.clone(), *duration_ms)),
+            _ => None,
+        }
+    }
+
+    fn toggle_voice(&mut self, pane: usize, id: &str) {
+        let Some((id, file, duration)) = self.voice_of(pane, id) else {
+            return;
+        };
+        match self.voice.toggle(&self.window, &id, &file, duration) {
+            Ok(Some(file)) => self.command(Command::LoadVoice(file)),
+            Ok(None) => {}
+            Err(e) => self.toast(&format!("Audio non disponibile: {e}")),
+        }
+    }
+
+    fn message(&self, pane: usize, id: &str) -> Option<&Message> {
+        self.panes
+            .get(pane)?
+            .raw
+            .iter()
+            .find(|m| m.content.id == id)
+    }
+
+    fn message_menu(&mut self, pane: usize, id: &str, at: slint::LogicalPosition) {
+        let Some(item) = self
+            .panes
+            .get(pane)
+            .and_then(|p| p.model.iter().find(|m| m.id == id))
+        else {
+            return;
+        };
+        if item.deleted || item.kind >= 4 {
+            return;
+        }
+        self.window.set_msg_menu(MessageMenu {
+            pane: pane as i32,
+            id: item.id.clone(),
+            at,
+            mine: item.mine,
+            editable: item.editable,
+            copyable: item.copyable,
+            forwardable: item.forwardable,
         });
+    }
+
+    fn message_action(&mut self, pane: usize, id: &str, action: &str) {
+        let Some(m) = self.message(pane, id).cloned() else {
+            return;
+        };
+        let Some(chat) = self.pane_chat(pane) else {
+            return;
+        };
+        match action {
+            "reply" => self.set_reply(pane, Some(id)),
+            "copy" => {
+                let text = match &m.content.body {
+                    Body::Text { text, .. } => text.clone(),
+                    Body::File { caption, file, .. } if caption.is_empty() => file.name.clone(),
+                    Body::File { caption, .. } => caption.clone(),
+                    _ => return,
+                };
+                match arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
+                    Ok(()) => self.toast("Testo copiato"),
+                    Err(e) => self.toast(&format!("Appunti non disponibili: {e}")),
+                }
+            }
+            "edit" => {
+                let Body::Text { text, .. } = &m.content.body else {
+                    return;
+                };
+                if let Some(p) = self.panes.get_mut(pane) {
+                    p.reply = Some((id.to_string(), format!("Modifica: {}", m.content.preview())));
+                    p.editing = true;
+                }
+                self.refresh_replies();
+                self.window.set_fill_text(text.clone().into());
+                self.window.set_fill_pane(pane as i32);
+                self.window.set_fill_seq(self.window.get_fill_seq() + 1);
+            }
+            "delete" if m.sender == self.me => self.command(Command::Send {
+                chat,
+                body: Body::Delete {
+                    target: id.to_string(),
+                },
+            }),
+            _ => {}
+        }
+    }
+
+    /// Sends a copy of a message to another chat, saying who wrote it.
+    fn forward(&mut self, pane: usize, id: &str, to: &str) {
+        let Some(m) = self.message(pane, id).cloned() else {
+            return;
+        };
+        let author = if m.sender == self.me {
+            self.settings.name.clone()
+        } else {
+            self.name_of(&m.sender)
+        };
+        let body = match m.content.body {
+            Body::Text {
+                text,
+                forwarded_from,
+                ..
+            } => Body::Text {
+                text,
+                reply_to: None,
+                forwarded_from: Some(forwarded_from.unwrap_or(author)),
+            },
+            Body::File {
+                file,
+                caption,
+                forwarded_from,
+            } => Body::File {
+                file,
+                caption,
+                forwarded_from: Some(forwarded_from.unwrap_or(author)),
+            },
+            body @ Body::Voice { .. } => body,
+            _ => return,
+        };
+        self.command(Command::Send {
+            chat: to.to_string(),
+            body,
+        });
+        let title = self
+            .chats
+            .iter()
+            .find(|c| c.id == to)
+            .map(|c| c.title.clone())
+            .unwrap_or_default();
+        self.toast(&format!("Inoltrato a {title}"));
     }
 
     fn send_trillo(&mut self, chat: &str) {
@@ -708,6 +982,7 @@ impl Ui {
         let Some(p) = self.panes.get_mut(pane) else {
             return;
         };
+        p.editing = false;
         p.reply = id.and_then(|id| {
             let m = p.raw.iter().find(|m| m.content.id == id)?;
             let who = if m.sender == self.me {
@@ -929,11 +1204,18 @@ impl Ui {
                     item.forwarded = forwarded_from.clone().unwrap_or_default().into();
                     fill_file(&mut item, file);
                 }
-                Body::Voice { file, duration_ms } => {
+                Body::Voice {
+                    file,
+                    duration_ms,
+                    waveform,
+                } => {
                     item.kind = 2;
                     fill_file(&mut item, file);
-                    let s = duration_ms / 1000;
-                    item.file_info = format!("Messaggio vocale · {}:{:02}", s / 60, s % 60).into();
+                    item.duration = voice::mmss(*duration_ms).into();
+                    item.waveform = ModelRc::from(Rc::new(VecModel::from(voice::bars(
+                        waveform,
+                        &m.content.id,
+                    ))));
                 }
                 Body::Poll {
                     question,
@@ -1004,6 +1286,22 @@ impl Ui {
                     format!("Letto da {read_by_last}").into()
                 };
             }
+            let live = !m.deleted && !system;
+            item.forwardable = live
+                && matches!(
+                    m.content.body,
+                    Body::Text { .. } | Body::File { .. } | Body::Voice { .. }
+                );
+            item.copyable = live && matches!(m.content.body, Body::Text { .. } | Body::File { .. });
+            item.editable = live
+                && mine
+                && matches!(
+                    m.content.body,
+                    Body::Text {
+                        forwarded_from: None,
+                        ..
+                    }
+                );
             out.push(item);
         }
         out

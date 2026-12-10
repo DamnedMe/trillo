@@ -350,6 +350,17 @@ impl Store {
         rows.collect()
     }
 
+    /// After an edit or a delete, the chat list shows the new text when the
+    /// message changed is the newest one.
+    fn preview_if_latest(&self, chat: &str, target: &str, preview: &str) -> StoreResult<()> {
+        self.db.execute(
+            "UPDATE chats SET last_preview = ?3 WHERE id = ?1 AND ?2 = \
+             (SELECT id FROM messages WHERE chat_id = ?1 ORDER BY seq DESC LIMIT 1)",
+            [chat, target, preview],
+        )?;
+        Ok(())
+    }
+
     /// The name a group was given (empty if none), before any fallback.
     pub fn raw_title(&self, chat: &str) -> StoreResult<String> {
         Ok(self
@@ -443,14 +454,18 @@ impl Store {
                             &serde_json::to_string(&original).unwrap_or_default(),
                         ],
                     )?;
+                    self.preview_if_latest(chat, target, text)?;
                 }
                 Ok(false)
             }
             Body::Delete { target } => {
-                self.db.execute(
+                let deleted = self.db.execute(
                     "UPDATE messages SET deleted = 1 WHERE chat_id = ?1 AND id = ?2 AND sender = ?3",
                     [chat, target, sender],
                 )?;
+                if deleted > 0 {
+                    self.preview_if_latest(chat, target, "Messaggio eliminato")?;
+                }
                 Ok(false)
             }
             Body::Read { up_to } => {

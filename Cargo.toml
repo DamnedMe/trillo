@@ -59,6 +59,8 @@ tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots"] }
 chacha20poly1305 = { version = "0.10", features = ["std"] }
 dirs = "7"
 image = { version = "0.25", default-features = false }
+# Voice messages and sounds (WASAPI on Windows, ALSA/PipeWire on Linux).
+cpal = "0.18"
 
 [profile.release]
 lto = "thin"
