@@ -1,0 +1,15 @@
+[package]
+name = "trillo-stickers"
+description = "Stickers made with Nano Banana (Google's Gemini image models): the request, the answer, and the cut-out that turns a picture into a sticker."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+thiserror.workspace = true
+base64.workspace = true
+ureq.workspace = true
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }

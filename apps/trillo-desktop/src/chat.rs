@@ -21,10 +21,11 @@ use crate::calendar::{self, Calendar, Ctx};
 use crate::engine::{self, Command, Event};
 use crate::notify;
 use crate::settings::{self, Settings};
+use crate::stickers::{self, Stickers};
 use crate::voice::{self, Voice};
 use crate::{
     Cal, ChatItem, Colleague, MainWindow, MessageItem, MessageMenu, PaneData, PollOption, Reaction,
-    WidgetFile,
+    Stk, WidgetFile,
 };
 
 /// Most chats on screen at once.
@@ -69,6 +70,7 @@ struct Ui {
     /// A colleague to call as soon as the direct chat with them is open.
     pending_direct_call: Option<(String, bool)>,
     calendar: Calendar,
+    stickers: Stickers,
 }
 
 /// Whether the main window is open (a call then returns to it when it ends).
@@ -79,6 +81,14 @@ pub fn is_open() -> bool {
 
 fn with_ui<R>(f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
     UI.with(|u| u.borrow_mut().as_mut().map(f))
+}
+
+/// From another thread: runs `f` on the window's thread, if the window is
+/// still there.
+fn post(f: impl FnOnce(&mut Ui) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || {
+        with_ui(f);
+    });
 }
 
 /// Opens the main window with these settings and connects.
@@ -104,6 +114,12 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
     window.set_me_initials(initials(&settings.name).into());
     wire(&window);
     crate::picker::wire(&window, settings::data_dir().join("emoji-recenti.txt"));
+    let stickers = Stickers::new(
+        &window,
+        settings::data_dir().join("adesivi"),
+        &settings,
+        |loaded| post(move |ui| ui.sticker_loaded(loaded)),
+    );
     let voice = Voice::new(&window);
     window.show()?;
 
@@ -131,6 +147,7 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             pending_call: None,
             update: None,
             pending_direct_call: None,
+            stickers,
         })
     });
     with_ui(|ui| {
@@ -212,6 +229,7 @@ pub fn voice_tick() {
 
 fn wire(w: &MainWindow) {
     wire_calendar(w);
+    wire_stickers(w);
     w.on_search(|text| {
         with_ui(|ui| {
             ui.search = text.to_string();
@@ -509,10 +527,66 @@ fn wire(w: &MainWindow) {
     w.on_dark_changed(|dark| {
         with_ui(|ui| {
             ui.settings.dark = dark;
-            if let Err(e) = settings::save(&ui.settings) {
-                tracing::warn!("tema non salvato: {e}");
+            ui.save_settings();
+        });
+    });
+}
+
+fn wire_stickers(w: &MainWindow) {
+    let g = w.global::<Stk>();
+    g.on_show(|| {
+        with_ui(|ui| ui.stickers.show());
+    });
+    g.on_send(|pane, id| {
+        with_ui(|ui| ui.send_sticker(pane, id.as_str()));
+    });
+    g.on_remove(|id| {
+        with_ui(|ui| ui.stickers.remove(id.as_str()));
+    });
+    g.on_setup_shown(|| {
+        with_ui(|ui| {
+            // The models of a saved key are listed the first time (free).
+            if !ui.settings.gemini_key.is_empty() && !ui.stickers.models_listed() {
+                ui.check_sticker_key(None);
             }
         });
+    });
+    g.on_open_page(|page| {
+        if let Err(address) = stickers::open_page(page) {
+            with_ui(|ui| {
+                ui.toast(&format!(
+                    "Non riesco ad aprire il browser: vai su {address}"
+                ))
+            });
+        }
+    });
+    g.on_check_key(|key| {
+        with_ui(|ui| ui.check_sticker_key(Some(key.trim().to_string())));
+    });
+    g.on_remove_key(|| {
+        with_ui(|ui| {
+            ui.settings.gemini_key.clear();
+            ui.settings.sticker_model.clear();
+            ui.save_settings();
+            ui.stickers.key_removed(&ui.window);
+        });
+    });
+    g.on_choose_model(|index| {
+        with_ui(|ui| {
+            if let Some(model) = ui.stickers.choose_model(&ui.window, index) {
+                ui.settings.sticker_model = model;
+                ui.save_settings();
+            }
+        });
+    });
+    g.on_generate(|subject, style| {
+        with_ui(|ui| ui.draw_sticker(subject.trim(), style.max(0) as usize));
+    });
+    g.on_keep(|send| {
+        with_ui(|ui| ui.keep_made_sticker(send));
+    });
+    g.on_discard(|| {
+        with_ui(|ui| ui.stickers.forget_made(&ui.window));
     });
 }
 
@@ -793,6 +867,8 @@ impl Ui {
                     self.toast(&format!("Messaggio vocale non riproducibile: {e}"));
                 }
             }
+            Event::StickerSent { sticker, file } => self.stickers.sent(&sticker, file),
+            Event::Sticker { blob, png } => self.stickers.downloaded(&blob, png),
             Event::Calendar { events, upcoming } => {
                 self.with_cal(|c, w, ctx| c.set_events(w, ctx, events, upcoming));
             }
@@ -1158,9 +1234,13 @@ impl Ui {
         else {
             return;
         };
-        if item.deleted || item.kind >= 4 {
+        // System lines, trilli, calls and events have no menu.
+        if item.deleted || (4..=7).contains(&item.kind) {
             return;
         }
+        let keepable = self.message(pane, id).is_some_and(|m| {
+            matches!(&m.content.body, Body::Sticker { file, .. } if !self.stickers.has(&file.blob))
+        });
         self.window.set_msg_menu(MessageMenu {
             pane: pane as i32,
             id: item.id.clone(),
@@ -1169,6 +1249,7 @@ impl Ui {
             editable: item.editable,
             copyable: item.copyable,
             forwardable: item.forwardable,
+            keepable,
         });
     }
 
@@ -1212,6 +1293,16 @@ impl Ui {
                     target: id.to_string(),
                 },
             }),
+            "keep-sticker" => {
+                let Body::Sticker { file, label } = &m.content.body else {
+                    return;
+                };
+                match self.stickers.keep(file, label) {
+                    Ok(true) => self.toast("Aggiunto ai tuoi adesivi"),
+                    Ok(false) => self.toast("È già tra i tuoi adesivi"),
+                    Err(e) => self.toast(&format!("Adesivo non aggiunto: {e}")),
+                }
+            }
             _ => {}
         }
     }
@@ -1245,7 +1336,7 @@ impl Ui {
                 caption,
                 forwarded_from: Some(forwarded_from.unwrap_or(author)),
             },
-            body @ Body::Voice { .. } => body,
+            body @ (Body::Voice { .. } | Body::Sticker { .. }) => body,
             _ => return,
         };
         self.command(Command::Send {
@@ -1402,11 +1493,140 @@ impl Ui {
 
     fn set_messages(&mut self, chat: &str, messages: Vec<Message>, read_by_last: u32) {
         let rows = self.message_items(chat, &messages, read_by_last);
+        // The stickers whose picture is not here yet are fetched: from the
+        // disk, or from the server the first time.
+        for m in messages.iter().filter(|m| !m.deleted) {
+            if let Body::Sticker { file, .. } = &m.content.body
+                && self.stickers.want(file)
+            {
+                self.command(Command::LoadSticker(file.clone()));
+            }
+        }
         for p in self.panes.iter_mut().filter(|p| p.chat == chat) {
             p.raw = messages.clone();
             sync_model_by(&p.model, rows.clone(), same_message);
         }
         self.refresh_widgets();
+    }
+
+    /// The picture thread has a picture ready.
+    fn sticker_loaded(&mut self, loaded: stickers::Loaded) {
+        let Some(blob) = self.stickers.loaded(loaded) else {
+            return;
+        };
+        let Some(picture) = self.stickers.picture(&blob) else {
+            return;
+        };
+        // Rows and messages go one to one.
+        for p in &self.panes {
+            for (i, m) in p.raw.iter().enumerate() {
+                let shows =
+                    matches!(&m.content.body, Body::Sticker { file, .. } if file.blob == blob);
+                if shows
+                    && !m.deleted
+                    && let Some(mut row) = p.model.row_data(i)
+                    && row.kind == 8
+                {
+                    row.sticker = picture.clone();
+                    p.model.set_row_data(i, row);
+                }
+            }
+        }
+    }
+
+    /// Sends one of my stickers to the chat of a pane.
+    fn send_sticker(&mut self, pane: i32, id: &str) {
+        let Some(chat) = usize::try_from(pane).ok().and_then(|p| self.pane_chat(p)) else {
+            self.toast("Apri una chat per mandare l'adesivo");
+            return;
+        };
+        match self.stickers.sending(id) {
+            Ok(s) => {
+                self.command(Command::SendSticker {
+                    chat,
+                    sticker: id.to_string(),
+                    png: s.png,
+                    known: s.known,
+                    label: s.label,
+                });
+                // Like a message just written, it is shown at once.
+                let stk = self.window.global::<Stk>();
+                stk.set_sent_pane(pane);
+                stk.set_sent_seq(stk.get_sent_seq().wrapping_add(1));
+            }
+            Err(e) => self.toast(&format!("Adesivo non inviato: {e}")),
+        }
+    }
+
+    fn save_settings(&self) {
+        if let Err(e) = settings::save(&self.settings) {
+            tracing::warn!("impostazioni non salvate: {e}");
+        }
+    }
+
+    /// Asks Google which image models a key can use: a new key (saved only
+    /// if it works) or, with `None`, the saved one. Free.
+    fn check_sticker_key(&mut self, new: Option<String>) {
+        let key = new.unwrap_or_else(|| self.settings.gemini_key.clone());
+        if key.is_empty() {
+            return;
+        }
+        let check = self.stickers.checking(&self.window);
+        std::thread::spawn(move || {
+            let models = stickers::gemini(&key).image_models();
+            post(move |ui| {
+                let saved = ui.settings.sticker_model.clone();
+                let model = ui.stickers.checked(&ui.window, check, &key, &saved, models);
+                if let Some(model) = model {
+                    ui.settings.gemini_key = key;
+                    ui.settings.sticker_model = model;
+                    ui.save_settings();
+                }
+            });
+        });
+    }
+
+    /// Has Nano Banana draw a sticker. This is the step that costs: it runs
+    /// only when the person presses "Genera".
+    fn draw_sticker(&mut self, subject: &str, style: usize) {
+        let key = self.settings.gemini_key.clone();
+        let subject = stickers::subject(subject);
+        // One at a time: each one is paid for.
+        if subject.is_empty() || self.stickers.is_drawing(&self.window) {
+            return;
+        }
+        if key.is_empty() {
+            self.toast("Manca la chiave di Google: aggiungila dall'ingranaggio degli adesivi");
+            return;
+        }
+        let side = self.stickers.drawing(&self.window);
+        let model = Stickers::model(&self.settings.sticker_model);
+        std::thread::spawn(move || {
+            let drawn = stickers::draw(&key, &model, &subject, style, side);
+            post(move |ui| {
+                if let Some(news) = ui.stickers.drawn(&ui.window, &subject, drawn) {
+                    ui.toast(&news);
+                }
+            });
+        });
+    }
+
+    /// Saves the sticker in the maker among mine, and sends it to the chat
+    /// the maker was opened from when asked.
+    fn keep_made_sticker(&mut self, send: bool) {
+        match self.stickers.keep_made(&self.window) {
+            Ok(id) => {
+                let stk = self.window.global::<Stk>();
+                stk.set_maker_open(false);
+                if send {
+                    self.send_sticker(stk.get_maker_pane(), &id);
+                } else {
+                    self.toast("Adesivo salvato tra i tuoi");
+                }
+            }
+            // It stays in the maker, to try again.
+            Err(e) => self.toast(&format!("Adesivo non salvato: {e}")),
+        }
     }
 
     fn message_items(
@@ -1439,6 +1659,7 @@ impl Ui {
                     Body::Text { .. }
                         | Body::File { .. }
                         | Body::Voice { .. }
+                        | Body::Sticker { .. }
                         | Body::Poll { .. }
                         | Body::Unsupported
                 )
@@ -1470,7 +1691,7 @@ impl Ui {
                 deleted: m.deleted,
                 ..Default::default()
             };
-            if !m.reactions.is_empty() {
+            if !m.reactions.is_empty() && !m.deleted {
                 let chips: Vec<Reaction> = m
                     .reactions
                     .iter()
@@ -1479,6 +1700,8 @@ impl Ui {
                 item.reactions = ModelRc::new(VecModel::from(chips));
             }
             match &m.content.body {
+                // Withdrawn: whatever it was, only "Messaggio eliminato".
+                _ if m.deleted && !system => item.kind = 0,
                 Body::Text {
                     text,
                     reply_to,
@@ -1497,7 +1720,12 @@ impl Ui {
                         } else {
                             self.name_of(&r.sender)
                         };
-                        item.reply = format!("{who}: {}", r.content.preview()).into();
+                        let what = if r.deleted {
+                            "Messaggio eliminato".to_string()
+                        } else {
+                            r.content.preview()
+                        };
+                        item.reply = format!("{who}: {what}").into();
                     }
                 }
                 Body::File {
@@ -1522,6 +1750,11 @@ impl Ui {
                         waveform,
                         &m.content.id,
                     ))));
+                }
+                Body::Sticker { file, label } => {
+                    item.kind = 8;
+                    item.text = stickers::label(label).into();
+                    item.sticker = self.stickers.picture(&file.blob).unwrap_or_default();
                 }
                 Body::Poll {
                     question,
@@ -1628,7 +1861,8 @@ impl Ui {
                     item.text = "Messaggio non supportato da questa versione di Trillo".into();
                 }
             }
-            if Some(i) == last_mine && item.kind < 4 && read_by_last > 0 {
+            let bubble_kind = item.kind < 4 || item.kind == 8;
+            if Some(i) == last_mine && bubble_kind && read_by_last > 0 {
                 item.status = if !group || members <= 1 {
                     "Letto".into()
                 } else if read_by_last as usize >= members {
@@ -1641,7 +1875,10 @@ impl Ui {
             item.forwardable = live
                 && matches!(
                     m.content.body,
-                    Body::Text { .. } | Body::File { .. } | Body::Voice { .. }
+                    Body::Text { .. }
+                        | Body::File { .. }
+                        | Body::Voice { .. }
+                        | Body::Sticker { .. }
                 );
             item.copyable = live && matches!(m.content.body, Body::Text { .. } | Body::File { .. });
             item.editable = live
@@ -1697,6 +1934,7 @@ impl Ui {
             .raw
             .iter()
             .rev()
+            .filter(|m| !m.deleted)
             .filter_map(|m| match &m.content.body {
                 Body::File { file, .. } => Some(WidgetFile {
                     message_id: m.content.id.clone().into(),

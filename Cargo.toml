@@ -7,6 +7,7 @@ members = [
     "crates/trillo-media",
     "crates/trillo-tokens",
     "crates/trillo-update",
+    "crates/trillo-stickers",
     "apps/trillo-desktop",
     "apps/trillo-installer",
     "apps/trillo-server",
@@ -27,6 +28,7 @@ trillo-core = { path = "crates/trillo-core" }
 trillo-media = { path = "crates/trillo-media", default-features = false }
 trillo-tokens = { path = "crates/trillo-tokens" }
 trillo-update = { path = "crates/trillo-update" }
+trillo-stickers = { path = "crates/trillo-stickers" }
 
 anyhow = "1"
 thiserror = "2"

@@ -7,6 +7,7 @@ import { ChatItem, MessageItem, Reaction, PaneData, Colleague, PollOption, Palet
 import { WidgetTitle, Dialog, MenuRow, PillButton, LineInput } from "kit.slint";
 import { Cal, CalendarTab, EventDialog, PlanDialog, NextMeeting } from "calendar.slint";
 import { Emo, EmojiTarget, EmojiPicker, ReactionBar } from "emoji.slint";
+import { Stk, StickerSetup, StickerMaker } from "stickers.slint";
 
 export { VoiceState }
 
@@ -19,6 +20,8 @@ export struct MessageMenu {
     editable: bool,
     copyable: bool,
     forwardable: bool,
+    // A sticker that is not among mine yet.
+    keepable: bool,
 }
 
 export { ChatItem, MessageItem, Reaction, PaneData, Colleague, PollOption }
@@ -278,6 +281,12 @@ component Pane inherits Card {
     }
     changed focus-seq => {
         if (root.emoji-mine) { composer.focus-input(); }
+    }
+    // A sticker was sent from here: like a message, it is shown at once.
+    in property <bool> sticker-mine;
+    property <int> sticker-seq: Stk.sent-seq;
+    changed sticker-seq => {
+        if (root.sticker-mine) { list.stick = true; }
     }
     callback emoji(Point);
     callback reactions(string, Point);
@@ -646,6 +655,8 @@ export component MainWindow inherits Window {
             root.focus-seq += 1;
         }
     }
+    // The sticker of mine about to be thrown away ("": none).
+    property <string> removing-sticker;
 
     property <bool> new-chat-open: false;
     property <int> members-pane: -1;
@@ -922,6 +933,7 @@ export component MainWindow inherits Window {
                     focus-seq: root.focus-seq;
                     emoji-mine: root.emoji-pane == i;
                     emoji-text: root.emoji-text;
+                    sticker-mine: Stk.sent-pane == i;
                     emoji(at) => { root.open-picker(i, "", at); }
                     reactions(id, at) => { root.reacting = { pane: i, id: id, at: at }; }
                     record => { root.record(i); }
@@ -1229,6 +1241,7 @@ export component MainWindow inherits Window {
                 if root.msg-menu.forwardable: MenuRow { icon: Icons.forward; label: "Inoltra"; clicked => { root.forwarding = root.msg-menu; root.msg-menu.id = ""; } }
                 if root.msg-menu.copyable: MenuRow { icon: Icons.copy; label: "Copia il testo"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "copy"); root.msg-menu.id = ""; } }
                 if root.msg-menu.editable: MenuRow { icon: Icons.pencil; label: "Modifica"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "edit"); root.msg-menu.id = ""; } }
+                if root.msg-menu.keepable: MenuRow { icon: Icons.plus; label: "Aggiungi ai miei adesivi"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "keep-sticker"); root.msg-menu.id = ""; } }
                 if root.msg-menu.mine: MenuRow { icon: Icons.trash; label: "Elimina per tutti"; danger: true; clicked => { root.deleting = root.msg-menu; root.msg-menu.id = ""; } }
             }
         }
@@ -1256,8 +1269,12 @@ export component MainWindow inherits Window {
     if root.picker-open: Rectangle {
         TouchArea { clicked => { root.close-picker(); } }
         EmojiPicker {
+            with-stickers: root.picker-for.id == "";
+            pane: root.picker-for.pane;
             x: max(8px, min(root.picker-for.at.x - self.width / 2, root.width - self.width - 8px));
             y: root.picker-for.at.y - self.height - 8px >= 8px ? root.picker-for.at.y - self.height - 8px : min(root.picker-for.at.y + 8px, root.height - self.height - 8px);
+            leave => { root.picker-open = false; }
+            remove-sticker(id) => { root.removing-sticker = id; }
             pick(e) => {
                 if (root.picker-for.id != "") {
                     root.react(root.picker-for.pane, root.picker-for.id, e);
@@ -1528,18 +1545,21 @@ export component MainWindow inherits Window {
         o2 := LineInput { placeholder: "Opzione 2"; }
         o3 := LineInput { placeholder: "Opzione 3 (facoltativa)"; }
         o4 := LineInput { placeholder: "Opzione 4 (facoltativa)"; }
-        HorizontalLayout {
-            spacing: 10px;
-            Rectangle {
-                width: 22px;
-                height: 22px;
-                border-radius: 7px;
-                background: root.poll-multiple ? Theme.button-on : transparent;
-                border-width: root.poll-multiple ? 0 : 1.5px;
-                border-color: Theme.muted;
-                if root.poll-multiple: Icon { name: Icons.check; width: 14px; height: 14px; stroke: Theme.button-on-text; }
+        Rectangle {
+            HorizontalLayout {
+                spacing: 10px;
+                Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 7px;
+                    background: root.poll-multiple ? Theme.button-on : transparent;
+                    border-width: root.poll-multiple ? 0 : 1.5px;
+                    border-color: Theme.muted;
+                    if root.poll-multiple: Icon { name: Icons.check; width: 14px; height: 14px; stroke: Theme.button-on-text; }
+                }
+                Text { text: "Si possono scegliere più risposte"; color: Theme.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
             }
-            Text { text: "Si possono scegliere più risposte"; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+            // On the box and on the words.
             TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.poll-multiple = !root.poll-multiple; } }
         }
         HorizontalLayout {
@@ -1560,6 +1580,29 @@ export component MainWindow inherits Window {
 
     if Cal.detail-open: EventDialog {}
     if Cal.plan-open: PlanDialog {}
+
+    // Stickers: the key for Google, a new sticker, and throwing one away.
+    if Stk.setup-open: StickerSetup {}
+    if Stk.maker-open: StickerMaker {}
+    if root.removing-sticker != "": Dialog {
+        title: "Togliere l'adesivo?";
+        card-width: 400px;
+        dismiss => { root.removing-sticker = ""; }
+        Text { text: "Sparisce dai tuoi adesivi. Nei messaggi in cui l'hai già mandato resta."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 10px;
+            PillButton { text: "Annulla"; clicked => { root.removing-sticker = ""; } }
+            PillButton {
+                text: "Togli";
+                primary: true;
+                clicked => {
+                    Stk.remove(root.removing-sticker);
+                    root.removing-sticker = "";
+                }
+            }
+        }
+    }
 
     // Short messages at the bottom
     if root.toast != "": Rectangle {

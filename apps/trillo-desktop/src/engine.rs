@@ -48,6 +48,19 @@ pub enum Command {
     },
     /// Downloads a voice message to play it (answered with [`Event::Voice`]).
     LoadVoice(trillo_core::content::FileRef),
+    /// One of my stickers. The first time its file is uploaded (answered
+    /// with [`Event::StickerSent`]); from then on `known` says where it
+    /// already is, and only the message travels.
+    SendSticker {
+        chat: String,
+        /// Its id in my collection.
+        sticker: String,
+        png: Vec<u8>,
+        known: Option<trillo_core::content::FileRef>,
+        label: String,
+    },
+    /// Downloads a sticker someone sent (answered with [`Event::Sticker`]).
+    LoadSticker(trillo_core::content::FileRef),
     /// Writes a downloaded file to `to`.
     SaveFile {
         file: trillo_core::content::FileRef,
@@ -160,6 +173,18 @@ pub enum Event {
     Voice {
         blob: String,
         data: Vec<u8>,
+    },
+    /// Where the file of one of my stickers is on the server, to send it
+    /// again without uploading it.
+    StickerSent {
+        sticker: String,
+        file: trillo_core::content::FileRef,
+    },
+    /// A sticker someone sent, downloaded and decrypted; `None` when it
+    /// could not be had (the row then stays a placeholder).
+    Sticker {
+        blob: String,
+        png: Option<Vec<u8>>,
     },
     /// The events of the days asked for, and my own next ones (for the
     /// "next meeting" widget and the reminders).
@@ -364,6 +389,8 @@ impl Engine<'_> {
     }
 
     fn handle(&mut self, cmd: Command) {
+        // A download changes nothing in the chats: no need to send them again.
+        let changes = !matches!(cmd, Command::LoadSticker(_) | Command::LoadVoice(_));
         let result: Result<(), String> = match cmd {
             Command::Show(chats) => {
                 self.shown = chats;
@@ -410,6 +437,24 @@ impl Engine<'_> {
                     })
                 })
                 .map_err(|e| format!("messaggio vocale non scaricato: {e}")),
+            Command::SendSticker {
+                chat,
+                sticker,
+                png,
+                known,
+                label,
+            } => self.send_sticker(&chat, sticker, &png, known, label),
+            Command::LoadSticker(file) => {
+                let png = self.client.download(&file);
+                if let Err(e) = &png {
+                    tracing::warn!("adesivo non scaricato: {e}");
+                }
+                (self.emit)(Event::Sticker {
+                    blob: file.blob,
+                    png: png.ok(),
+                });
+                Ok(())
+            }
             Command::SaveFile { file, to } => self
                 .client
                 .download(&file)
@@ -513,7 +558,9 @@ impl Engine<'_> {
         if let Err(e) = result {
             (self.emit)(Event::Error(e));
         }
-        self.publish(false);
+        if changes {
+            self.publish(false);
+        }
     }
 
     fn send_file(
@@ -543,6 +590,34 @@ impl Engine<'_> {
             )
             .map(|_| ())
             .map_err(|e| format!("file non inviato: {e}"))
+    }
+
+    fn send_sticker(
+        &mut self,
+        chat: &str,
+        sticker: String,
+        png: &[u8],
+        known: Option<trillo_core::content::FileRef>,
+        label: String,
+    ) -> Result<(), String> {
+        let file = match known {
+            Some(file) => file,
+            None => {
+                let file = self
+                    .client
+                    .upload("adesivo.png", "image/png", png)
+                    .map_err(|e| format!("adesivo non inviato: {e}"))?;
+                (self.emit)(Event::StickerSent {
+                    sticker,
+                    file: file.clone(),
+                });
+                file
+            }
+        };
+        self.client
+            .send(chat, Body::Sticker { file, label })
+            .map(|_| ())
+            .map_err(|e| format!("adesivo non inviato: {e}"))
     }
 
     /// Sends the chat list and the chats on screen.

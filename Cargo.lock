@@ -3607,6 +3607,7 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "image-webp",
  "moxcms",
  "num-traits",
  "png",
@@ -8245,6 +8246,7 @@ dependencies = [
  "trillo-crypto",
  "trillo-media",
  "trillo-protocol",
+ "trillo-stickers",
  "trillo-update",
  "ureq",
  "windows-sys 0.61.2",
@@ -8307,6 +8309,17 @@ dependencies = [
  "tracing-subscriber",
  "trillo-protocol",
  "trillo-tokens",
+]
+
+[[package]]
+name = "trillo-stickers"
+version = "0.2.0"
+dependencies = [
+ "base64 0.22.1",
+ "image",
+ "serde_json",
+ "thiserror 2.0.21",
+ "ureq",
 ]
 
 [[package]]

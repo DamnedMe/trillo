@@ -42,7 +42,7 @@ export struct Reaction {
 export struct MessageItem {
     id: string,
     // 0 text, 1 file, 2 voice, 3 poll, 4 system line, 5 trillo, 6 call,
-    // 7 event
+    // 7 event, 8 sticker
     kind: int,
     // A call message: video or audio only.
     video: bool,
@@ -67,6 +67,8 @@ export struct MessageItem {
     // A message of only emoji is shown large, without a bubble: the font
     // size in pixels, or 0 for a normal message.
     jumbo: int,
+    // A sticker's picture (empty while it loads); `text` says what it shows.
+    sticker: image,
     poll-options: [PollOption],
     poll-info: string,
     // "Letto da 3" under my last message.
@@ -575,9 +577,11 @@ export component Bubble inherits Rectangle {
                 bubble := Rectangle {
                     // Only emoji: large, on the background, without a bubble.
                     property <bool> jumbo: root.m.kind == 0 && root.m.jumbo > 0;
+                    // Emoji and stickers sit on the background itself.
+                    property <bool> bare: jumbo || root.m.kind == 8;
                     border-radius: 18px;
-                    background: jumbo ? transparent : root.m.mine ? Theme.bubble-mine : Theme.bubble-other;
-                    property <color> ink: jumbo ? Theme.text : root.m.mine ? Theme.bubble-mine-text : Theme.text;
+                    background: bare ? transparent : root.m.mine ? Theme.bubble-mine : Theme.bubble-other;
+                    property <color> ink: bare ? Theme.text : root.m.mine ? Theme.bubble-mine-text : Theme.text;
                     property <color> soft: root.m.mine ? (Theme.dark ? #18181B99 : #FFFFFFA6) : Theme.muted;
                     hover := TouchArea {
                         mouse-cursor: root.m.kind == 1 ? MouseCursor.pointer : MouseCursor.default;
@@ -592,9 +596,9 @@ export component Bubble inherits Rectangle {
                         }
                     }
                     VerticalLayout {
-                        padding: bubble.jumbo ? 2px : 12px;
-                        padding-top: bubble.jumbo ? 0px : 9px;
-                        padding-bottom: bubble.jumbo ? 0px : 9px;
+                        padding: bubble.bare ? 2px : 12px;
+                        padding-top: bubble.bare ? 0px : 9px;
+                        padding-bottom: bubble.bare ? 0px : 9px;
                         spacing: 6px;
                         if root.m.forwarded != "": HorizontalLayout {
                             spacing: 4px;
@@ -603,7 +607,7 @@ export component Bubble inherits Rectangle {
                         }
                         if root.m.reply != "": Rectangle {
                             border-radius: 10px;
-                            background: root.m.mine ? #FFFFFF1F : Theme.card2;
+                            background: root.m.mine && !bubble.bare ? #FFFFFF1F : Theme.card2;
                             HorizontalLayout {
                                 padding: 6px;
                                 padding-left: 10px;
@@ -619,6 +623,28 @@ export component Bubble inherits Rectangle {
                             font-size: bubble.jumbo ? root.m.jumbo * 1px : 14px;
                             horizontal-alignment: bubble.jumbo && root.m.mine ? right : left;
                             wrap: word-wrap;
+                        }
+                        if root.m.kind == 8: HorizontalLayout {
+                            alignment: root.m.mine ? end : start;
+                            Rectangle {
+                                width: 152px;
+                                height: 152px;
+                                // Until the picture is here.
+                                if root.m.sticker.width == 0: Rectangle {
+                                    width: 120px;
+                                    height: 120px;
+                                    border-radius: 28px;
+                                    background: Theme.card2;
+                                    Text { text: "Adesivo"; color: Theme.muted; font-size: 12px; }
+                                }
+                                Image {
+                                    source: root.m.sticker;
+                                    width: 100%;
+                                    height: 100%;
+                                    image-fit: contain;
+                                    accessible-label: root.m.text == "" ? "Adesivo" : "Adesivo: " + root.m.text;
+                                }
+                            }
                         }
                         if root.m.kind == 1: HorizontalLayout {
                             spacing: 10px;

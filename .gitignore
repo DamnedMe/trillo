@@ -8,3 +8,4 @@ deploy/.env
 .dev.vars
 node_modules
 /target-win
+__pycache__

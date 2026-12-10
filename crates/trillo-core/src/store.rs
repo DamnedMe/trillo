@@ -467,13 +467,54 @@ impl Store {
                 Ok(false)
             }
             Body::Delete { target } => {
-                let deleted = self.db.execute(
-                    "UPDATE messages SET deleted = 1 WHERE chat_id = ?1 AND id = ?2 AND sender = ?3",
-                    [chat, target, sender],
-                )?;
-                if deleted > 0 {
-                    self.preview_if_latest(chat, target, "Messaggio eliminato")?;
+                // Only what a person wrote or sent can be withdrawn: a
+                // meeting is called off, a trillo or a call stay what they
+                // were.
+                let withdrawn =
+                    self.message_content(chat, target, sender)?
+                        .is_some_and(|original| {
+                            matches!(
+                                original.body,
+                                Body::Text { .. }
+                                    | Body::File { .. }
+                                    | Body::Voice { .. }
+                                    | Body::Sticker { .. }
+                                    | Body::Poll { .. }
+                                    | Body::Unsupported
+                            )
+                        });
+                if !withdrawn {
+                    return Ok(false);
                 }
+                // Gone for everyone: nothing of it stays on this device
+                // either, only an empty line that keeps its place.
+                let blank = Content {
+                    id: target.clone(),
+                    body: Body::Text {
+                        text: String::new(),
+                        reply_to: None,
+                        forwarded_from: None,
+                    },
+                };
+                self.db.execute(
+                    "UPDATE messages SET deleted = 1, body = ?4 \
+                     WHERE chat_id = ?1 AND id = ?2 AND sender = ?3",
+                    [
+                        chat,
+                        target,
+                        sender,
+                        &serde_json::to_string(&blank).unwrap_or_default(),
+                    ],
+                )?;
+                self.db.execute(
+                    "DELETE FROM reactions WHERE chat_id = ?1 AND target = ?2",
+                    [chat, target],
+                )?;
+                self.db.execute(
+                    "DELETE FROM votes WHERE chat_id = ?1 AND poll = ?2",
+                    [chat, target],
+                )?;
+                self.preview_if_latest(chat, target, "Messaggio eliminato")?;
                 Ok(false)
             }
             Body::Event(info) if !crate::calendar::valid(info) => Ok(false),
@@ -866,6 +907,59 @@ mod tests {
         s.apply("c1", &read, 11, "anna", 26, false).unwrap();
         assert_eq!(s.read_by("c1", 6, "me").unwrap(), 1);
         assert_eq!(s.read_by("c1", 7, "me").unwrap(), 0);
+    }
+
+    #[test]
+    fn a_deleted_message_leaves_nothing_behind() {
+        let s = Store::in_memory().unwrap();
+        s.save_chat("c1", ChatKind::Group, 10).unwrap();
+        let secret = text("la password è 1234");
+        s.apply("c1", &secret, 1, "anna", 20, false).unwrap();
+        let react = Content::new(Body::Reaction {
+            target: secret.id.clone(),
+            emoji: "👍".into(),
+        });
+        s.apply("c1", &react, 2, "me", 21, true).unwrap();
+        let delete = Content::new(Body::Delete {
+            target: secret.id.clone(),
+        });
+
+        // Only its author can withdraw it.
+        s.apply("c1", &delete, 3, "me", 22, true).unwrap();
+        let msgs = s.messages("c1", None, 50, "me").unwrap();
+        assert!(!msgs[0].deleted);
+        assert_eq!(msgs[0].content.preview(), "la password è 1234");
+
+        s.apply("c1", &delete, 4, "anna", 23, false).unwrap();
+        let msgs = s.messages("c1", None, 50, "me").unwrap();
+        assert_eq!(msgs.len(), 1, "its place stays");
+        assert!(msgs[0].deleted);
+        assert_eq!(msgs[0].content.id, secret.id);
+        assert!(matches!(&msgs[0].content.body, Body::Text { text, .. } if text.is_empty()));
+        assert!(msgs[0].reactions.is_empty());
+        assert_eq!(
+            s.chats("me").unwrap()[0].last_preview,
+            "Messaggio eliminato"
+        );
+        let on_disk: String =
+            s.db.query_row(
+                "SELECT body FROM messages WHERE id = ?1",
+                [&secret.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!on_disk.contains("1234"), "{on_disk}");
+
+        // A trillo is not a message to withdraw.
+        let trillo = Content::new(Body::Trillo);
+        s.apply("c1", &trillo, 5, "anna", 24, false).unwrap();
+        let delete = Content::new(Body::Delete {
+            target: trillo.id.clone(),
+        });
+        s.apply("c1", &delete, 6, "anna", 25, false).unwrap();
+        let msgs = s.messages("c1", None, 50, "me").unwrap();
+        assert!(!msgs[1].deleted);
+        assert!(matches!(msgs[1].content.body, Body::Trillo));
     }
 
     #[test]

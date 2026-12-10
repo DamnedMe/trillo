@@ -4,9 +4,10 @@
 //! `%APPDATA%\Trillo\impostazioni.toml` on Windows,
 //! `~/.config/trillo/impostazioni.toml` on Linux.
 //!
-//! The team code and the call passphrase are stored in clear in the user's
-//! own profile, readable only by them on Linux. Phase 3 moves them to the
-//! system keyring when accounts and MLS arrive.
+//! The team code and the personal key for Google's image models (stickers)
+//! are stored in clear in the user's own profile, where only they can read
+//! them (on Linux the file is made private; on Windows the profile already
+//! is).
 
 use std::path::{Path, PathBuf};
 
@@ -27,6 +28,14 @@ pub struct Settings {
     pub room: String,
     #[serde(default)]
     pub dark: bool,
+    /// This person's own key for the Gemini API, with which stickers are
+    /// made (empty: none). It goes to Google only, never to the Trillo
+    /// server, and what is generated is charged to their Google account.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gemini_key: String,
+    /// The image model stickers are made with (empty: the usual one).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sticker_model: String,
 }
 
 fn default_room() -> String {
@@ -43,6 +52,8 @@ impl Settings {
             call_key: String::new(),
             room: default_room(),
             dark,
+            gemini_key: String::new(),
+            sticker_model: String::new(),
         }
     }
 
@@ -170,6 +181,8 @@ mod tests {
             call_key: "frase".into(),
             room: "".into(),
             dark: true,
+            gemini_key: "chiave-di-prova".into(),
+            sticker_model: String::new(),
         }
     }
 
@@ -193,8 +206,13 @@ mod tests {
         let path = dir.path().join("trillo").join("impostazioni.toml");
         let s = sample().normalized();
         write_to(&path, &s).unwrap();
-        let back: Settings = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let back: Settings = toml::from_str(&text).unwrap();
         assert_eq!(back, s);
+        assert_eq!(back.gemini_key, "chiave-di-prova");
+        // A file written before stickers existed still reads.
+        let old: Settings = toml::from_str(&text.replace("gemini_key", "#")).unwrap();
+        assert!(old.gemini_key.is_empty());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

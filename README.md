@@ -3,7 +3,7 @@
 App desktop leggera per la messaggistica del team, con chiamate audio e video cifrate end-to-end.
 Scritta in Rust, interfaccia in [Slint](https://slint.dev). Gira su Windows 11 e Linux (Wayland e PipeWire).
 
-> Stato: **fase 5, installer e rifiniture.** Chat, chiamate e calendario sono pronti.
+> Stato: **fase 6, aggiornamenti automatici, emoji e adesivi.** Chat, chiamate, calendario e installer sono pronti.
 
 ## Cosa fa
 
@@ -13,6 +13,10 @@ Scritta in Rust, interfaccia in [Slint](https://slint.dev). Gira su Windows 11 e
 - Il trillo: fa vibrare la finestra del collega, con un limite per non esagerare.
 - Calendario con vista giorno, settimana e mese; "Programma riunione" mostra chi è già occupato e propone orari liberi.
   Le riunioni viaggiano come messaggi cifrati nella chat degli invitati, con risposte (partecipo, forse, no), promemoria con trillo ed "Entra".
+- Emoji a colori uguali su Windows e Linux, con selettore e ricerca in italiano.
+- Adesivi: descrivi un'idea e Nano Banana di Google la disegna. Ognuno usa la propria chiave di Google, con una
+  guida dentro l'app; generare un adesivo costa qualche centesimo a chi ha messo la chiave, inviarlo è gratis
+  ([ADR 012](docs/adr/012-adesivi.md)).
 - Stato di presenza scelto a mano, notifiche del sistema, tema chiaro e scuro.
 
 ## Struttura
@@ -25,10 +29,12 @@ Scritta in Rust, interfaccia in [Slint](https://slint.dev). Gira su Windows 11 e
 | `crates/trillo-media` | Webcam, condivisione schermo, collegamento a LiveKit, demo locale |
 | `crates/trillo-tokens` | Controllo delle richieste e token di chiamata (usato da server e Worker) |
 | `crates/trillo-update` | Aggiornamenti automatici: manifesto firmato e strumento di rilascio per la CI |
+| `crates/trillo-stickers` | Adesivi: richiesta a Nano Banana (API di Google), ritaglio dello sfondo, controllo dei PNG |
 | `apps/trillo-desktop` | L'app (binario `trillo`) |
 | `apps/trillo-installer` | L'installer per Windows e Linux (binario `trillo-setup`) |
 | `apps/trillo-server` | Server per lo sviluppo locale (binario `trillo-server`) |
 | `apps/trillo-worker` | Il server del team su Cloudflare Workers |
+| `tools/` | Strumenti per chi sviluppa: elenco delle emoji, finto servizio di Google per gli adesivi |
 | `docs/` | Architettura e decisioni (ADR) |
 
 ## Installare
@@ -95,6 +101,13 @@ cargo test --workspace --no-default-features --features trillo-desktop/camera
 cargo run -p trillo-desktop --no-default-features --features camera   # demo, senza LiveKit
 ```
 
+Per provare gli adesivi senza una chiave di Google e senza spendere:
+
+```sh
+python3 tools/finto-nano-banana.py &
+TRILLO_GEMINI_URL=http://127.0.0.1:8791/v1beta cargo run -p trillo-desktop --no-default-features --features camera
+```
+
 La build completa (con LiveKit) scarica libwebrtc già compilata e su Linux richiede **clang 21**.
 La CI in `.github/workflows/ci.yml` mostra i pacchetti necessari.
 
@@ -111,4 +124,5 @@ vedi [ADR 010](docs/adr/010-aggiornamenti.md).
 
 ## Licenze di terze parti
 
-Font Inter e Space Grotesk: SIL Open Font License (vedi `apps/trillo-desktop/ui/fonts/README.md`).
+Font Inter, Space Grotesk e Noto Color Emoji: SIL Open Font License 1.1 (vedi `apps/trillo-desktop/ui/fonts/README.md`).
+Nomi e parole chiave delle emoji in italiano: dati CLDR di Unicode tramite `emojibase-data` (MIT).

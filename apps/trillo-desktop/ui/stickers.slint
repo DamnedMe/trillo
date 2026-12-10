@@ -1,0 +1,747 @@
+// Stickers: my collection inside the picker, the guide to the personal key
+// for Google's Nano Banana, and the window that makes a new sticker.
+
+import { Theme } from "theme.slint";
+import { Icons, Icon } from "widgets.slint";
+import { IconButton } from "chat.slint";
+import { Dialog, PillButton, LineInput } from "kit.slint";
+
+export struct StickerCell {
+    id: string,
+    label: string,
+    // Empty until it is loaded.
+    picture: image,
+}
+
+export struct StickerModel {
+    id: string,
+    name: string,
+}
+
+export global Stk {
+    // The picker shows stickers rather than emoji (kept while Trillo runs).
+    in-out property <bool> showing: false;
+    // My collection, the one used last first.
+    in property <[StickerCell]> mine;
+    // The grid is on screen: its pictures are wanted.
+    callback show();
+    // Sends one of mine to the chat of a pane.
+    callback send(int, string);
+    // One was sent to this pane: its chat goes to the end.
+    in property <int> sent-seq;
+    in property <int> sent-pane: -1;
+    callback remove(string);
+
+    // ---- the key --------------------------------------------------------
+    in-out property <bool> setup-open: false;
+    // The end of the saved key ("…a1b2"), or nothing when there is none.
+    in property <string> key-hint;
+    // 0 nothing to say, 1 checking, 2 the key works, 3 it does not.
+    in-out property <int> key-state;
+    in-out property <string> key-message;
+    // A new key is being typed although one is saved (over when it is saved).
+    in-out property <bool> key-changing: false;
+    // The image models of the key, the cheapest first, and the chosen one.
+    in property <[StickerModel]> models;
+    in property <int> model: -1;
+    // The setup is on screen (the models of a saved key are listed).
+    callback setup-shown();
+    // 0 the keys page, 1 billing, 2 spending, 3 prices.
+    callback open-page(int);
+    callback check-key(string);
+    callback remove-key();
+    callback choose-model(int);
+
+    // ---- the maker ------------------------------------------------------
+    in-out property <bool> maker-open: false;
+    // The pane "Salva e invia" sends to.
+    in-out property <int> maker-pane: -1;
+    in property <[string]> styles;
+    in-out property <int> style: 0;
+    // 0 ready, 1 drawing, 2 drawn, 3 failed.
+    in property <int> maker-state;
+    // What the sticker being drawn, or just drawn, was asked as.
+    in-out property <string> subject;
+    // It failed while the maker was closed: said when it opens again.
+    in-out property <bool> maker-unseen: false;
+    in property <image> preview;
+    in property <string> maker-message;
+    // What would fix the failure: 0 nothing, 1 billing, 2 the key or model.
+    in property <int> maker-help;
+    callback generate(string, int);
+    // Keeps the drawn sticker, and sends it when true; the maker closes
+    // when it is saved.
+    callback keep(bool);
+    callback discard();
+}
+
+// What the picker shows in place of the emoji: my stickers, three per row,
+// after a tile that makes a new one.
+export component StickerSheet inherits Rectangle {
+    in property <int> pane;
+    // Back to writing: a sticker was sent, or Escape.
+    callback dismiss();
+    // The picker closes because a dialog takes over.
+    callback leave();
+    callback ask-remove(string);
+
+    property <int> per-row: 3;
+    property <length> cell: view.width / per-row;
+    property <int> count: Stk.mine.length + 1;
+    property <int> at-col: touch.has-hover ? floor(touch.mouse-x / root.cell) : -1;
+    property <int> at-row: touch.has-hover ? floor((touch.mouse-y - view.offset) / root.cell) : -1;
+    // 0 is the "new" tile, then the stickers; -1 nothing.
+    property <int> at: Stk.mine.length > 0 && at-col >= 0 && at-col < per-row && at-row >= 0 && at-row * per-row + at-col < count ? at-row * per-row + at-col : -1;
+    // The pointer is on the bin of the sticker under it.
+    property <bool> on-bin: at > 0 && touch.mouse-x - at-col * cell > cell - 32px && touch.mouse-y - view.offset - at-row * cell < 32px;
+
+    // Without a key, the guide to get one comes first.
+    function create() {
+        Stk.maker-pane = root.pane;
+        if (Stk.key-hint != "") {
+            Stk.maker-open = true;
+        } else {
+            Stk.setup-open = true;
+        }
+        root.leave();
+    }
+
+    init => {
+        Stk.show();
+        keys.focus();
+    }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                root.dismiss();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    VerticalLayout {
+        spacing: 8px;
+
+        HorizontalLayout {
+            height: 38px;
+            spacing: 8px;
+            Text {
+                text: Stk.mine.length == 0 ? "I tuoi adesivi" : Stk.mine.length == 1 ? "Il tuo adesivo" : "I tuoi \{Stk.mine.length} adesivi";
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            IconButton {
+                y: 3px;
+                icon: Icons.settings;
+                label: "Chiave di Google e modello";
+                size: 32px;
+                tint: Theme.muted;
+                clicked => {
+                    Stk.maker-pane = root.pane;
+                    Stk.setup-open = true;
+                    root.leave();
+                }
+            }
+        }
+
+        view := Rectangle {
+            // How far the sheet is scrolled: zero or negative.
+            property <length> offset: 0px;
+            animate offset { duration: 100ms; easing: ease-out; }
+            vertical-stretch: 1;
+            clip: true;
+
+            if Stk.mine.length > 0: Rectangle {
+                y: view.offset;
+                height: max(view.height, ceil(root.count / root.per-row) * root.cell);
+                // The "new" tile.
+                Rectangle {
+                    x: 6px;
+                    y: 6px;
+                    width: root.cell - 12px;
+                    height: root.cell - 12px;
+                    border-radius: 18px;
+                    background: root.at == 0 ? Theme.button-hover : Theme.button;
+                    animate background { duration: Theme.quick; }
+                    accessible-role: button;
+                    accessible-label: "Crea un adesivo";
+                    accessible-action-default => { root.create(); }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        HorizontalLayout {
+                            alignment: center;
+                            Icon { name: Icons.plus; width: 22px; height: 22px; stroke: Theme.text; }
+                        }
+                        Text { text: "Nuovo"; color: Theme.muted; font-size: 11px; font-weight: 600; horizontal-alignment: center; }
+                    }
+                }
+                for s[i] in Stk.mine: Rectangle {
+                    property <bool> under: root.at == i + 1;
+                    x: mod(i + 1, root.per-row) * root.cell;
+                    y: floor((i + 1) / root.per-row) * root.cell;
+                    width: root.cell;
+                    height: root.cell;
+                    accessible-role: button;
+                    accessible-label: s.label == "" ? "Adesivo" : "Adesivo: " + s.label;
+                    accessible-action-default => {
+                        Stk.send(root.pane, s.id);
+                        root.dismiss();
+                    }
+                    Rectangle {
+                        width: parent.width - 8px;
+                        height: parent.height - 8px;
+                        border-radius: 18px;
+                        background: under ? Theme.card2-hover : transparent;
+                        animate background { duration: Theme.quick; }
+                    }
+                    if s.picture.width == 0: Rectangle {
+                        width: parent.width - 28px;
+                        height: parent.height - 28px;
+                        border-radius: 16px;
+                        background: Theme.card2;
+                    }
+                    // Always at the size it was decoded for (IN_GRID in
+                    // stickers.rs): scaled, the software renderer shows steps.
+                    Image {
+                        source: s.picture;
+                        width: 92px;
+                        height: 92px;
+                        image-fit: contain;
+                    }
+                    if under: Rectangle {
+                        x: parent.width - self.width - 6px;
+                        y: 6px;
+                        width: 26px;
+                        height: 26px;
+                        border-radius: 13px;
+                        background: root.on-bin ? Theme.danger : Theme.menu;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        animate background { duration: Theme.quick; }
+                        Icon { name: Icons.trash; width: 13px; height: 13px; stroke: root.on-bin ? #FFFFFF : Theme.muted; }
+                    }
+                }
+            }
+
+            touch := TouchArea {
+                mouse-cursor: root.at >= 0 ? MouseCursor.pointer : MouseCursor.default;
+                clicked => {
+                    if (root.at == 0) {
+                        root.create();
+                    } else if (root.at > 0 && root.on-bin) {
+                        root.ask-remove(Stk.mine[root.at - 1].id);
+                    } else if (root.at > 0) {
+                        Stk.send(root.pane, Stk.mine[root.at - 1].id);
+                        root.dismiss();
+                    }
+                }
+                scroll-event(e) => {
+                    view.offset = max(min(0px, view.height - ceil(root.count / root.per-row) * root.cell), min(0px, view.offset + e.delta-y));
+                    accept
+                }
+            }
+
+            // Edge fades instead of scrollbars.
+            Rectangle {
+                y: 0;
+                height: 16px;
+                background: @linear-gradient(180deg, Theme.menu 0%, Theme.menu.transparentize(1) 100%);
+                opacity: view.offset < 0 ? 1 : 0;
+                animate opacity { duration: Theme.quick; }
+            }
+            Rectangle {
+                y: parent.height - self.height;
+                height: 16px;
+                background: @linear-gradient(180deg, Theme.menu.transparentize(1) 0%, Theme.menu 100%);
+                opacity: view.offset > view.height - ceil(root.count / root.per-row) * root.cell ? 1 : 0;
+                animate opacity { duration: Theme.quick; }
+            }
+
+            // Nothing yet: above the touch area, so that its button works.
+            if Stk.mine.length == 0: VerticalLayout {
+                alignment: center;
+                spacing: 10px;
+                Image { source: @image-url("assets/cip-clear.png"); height: 96px; image-fit: contain; }
+                Text { text: "Ancora nessun adesivo"; color: Theme.text; font-size: 14px; font-weight: 600; horizontal-alignment: center; }
+                Text {
+                    text: "Descrivi un'idea: Nano Banana di Google la disegna e Trillo ne fa un adesivo da mandare in chat.";
+                    color: Theme.muted;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    PillButton { text: "Crea un adesivo"; primary: true; clicked => { root.create(); } }
+                }
+            }
+        }
+
+        // What the pointer is on
+        Text {
+            height: 16px;
+            text: root.at == 0 ? "Crea un adesivo con Nano Banana" : root.at > 0 && root.on-bin ? "Togli dai tuoi adesivi" : root.at > 0 && Stk.mine[root.at - 1].label != "" ? Stk.mine[root.at - 1].label : Stk.mine.length > 0 ? "Un clic e l'adesivo parte" : "";
+            color: Theme.muted;
+            font-size: 11px;
+            overflow: elide;
+        }
+    }
+}
+
+// A numbered step of the guide.
+component Step inherits HorizontalLayout {
+    in property <int> number;
+    in property <string> text;
+    spacing: 12px;
+    VerticalLayout {
+        alignment: start;
+        Rectangle {
+            width: 24px;
+            height: 24px;
+            border-radius: 12px;
+            background: Theme.button-on;
+            Text { text: root.number; color: Theme.button-on-text; font-size: 12px; font-weight: 700; }
+        }
+    }
+    VerticalLayout {
+        spacing: 8px;
+        horizontal-stretch: 1;
+        Text { text: root.text; color: Theme.text; font-size: 13px; wrap: word-wrap; min-height: 24px; vertical-alignment: center; }
+        @children
+    }
+}
+
+// A link that opens a page of Google in the browser.
+component PageLink inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    width: row.preferred-width + 24px;
+    height: 32px;
+    border-radius: 16px;
+    background: touch.has-hover ? Theme.button-hover : Theme.button;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: text + " (si apre nel browser)";
+    accessible-action-default => { root.clicked(); }
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        Text { text: root.text; color: Theme.text; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+        Icon { y: (parent.height - self.height) / 2; name: "M7 17L17 7 M9 7h8v8"; width: 13px; height: 13px; stroke: Theme.muted; }
+    }
+    touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+// What a generated sticker costs, said where it cannot be missed.
+component CostNote inherits Rectangle {
+    in property <bool> short;
+    border-radius: 16px;
+    background: Theme.trillo-soft;
+    border-width: 1px;
+    border-color: Theme.dark ? #DB277766 : #DB277740;
+    HorizontalLayout {
+        padding: 14px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: start;
+            Icon { name: "M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z M12 7v6 M12 16.5h.01"; width: 20px; height: 20px; stroke: Theme.trillo-text; }
+        }
+        VerticalLayout {
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Text { text: "Gli adesivi generati si pagano"; color: Theme.trillo-text; font-size: 13px; font-weight: 700; wrap: word-wrap; }
+            Text {
+                text: root.short ? "Ogni adesivo generato, anche quando lo rigeneri, costa qualche centesimo sul credito Google di chi ha messo la chiave. Inviare un adesivo già fatto è gratis." : "Google addebita qualche centesimo per ogni adesivo generato, anche quando lo rigeneri (oggi circa 4-7 centesimi di dollaro l'uno), sul credito dell'account a cui appartiene la chiave: il tuo. Inviare un adesivo già fatto è gratis, tutte le volte che vuoi.";
+                color: Theme.text;
+                font-size: 12px;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+// The personal key for Google: a guide to get one, the cost said clearly,
+// and, once the key is saved, the model to use.
+export component StickerSetup inherits Dialog {
+    property <bool> understood: false;
+    property <bool> asking: Stk.key-hint == "" || Stk.key-changing;
+
+    // What was said about one key is not shown beside another.
+    function change(on: bool) {
+        root.understood = false;
+        Stk.key-changing = on;
+        if (Stk.key-state != 1) {
+            Stk.key-state = 0;
+            Stk.key-message = "";
+        }
+    }
+
+    title: "Adesivi con Nano Banana";
+    card-width: 520px;
+    dismiss => { Stk.setup-open = false; }
+    init => {
+        Stk.key-changing = false;
+        Stk.setup-shown();
+    }
+
+    Text {
+        text: "Descrivi un'idea e Nano Banana, il generatore di immagini di Google, la disegna: Trillo ne fa un adesivo da mandare in chat. Ognuno usa la propria chiave personale di Google.";
+        color: Theme.muted;
+        font-size: 13px;
+        wrap: word-wrap;
+    }
+
+    CostNote { short: !root.asking; }
+
+    if root.asking: VerticalLayout {
+        spacing: 14px;
+        Step {
+            number: 1;
+            text: "Apri Google AI Studio e accedi con il tuo account Google.";
+            HorizontalLayout {
+                alignment: start;
+                PageLink { text: "Apri Google AI Studio"; clicked => { Stk.open-page(0); } }
+            }
+        }
+        Step {
+            number: 2;
+            text: "Premi «Create API key» e copia la chiave che compare.";
+        }
+        Step {
+            number: 3;
+            text: "Attiva la fatturazione: nella pagina dei progetti premi «Set up billing» e fai una ricarica prepagata (il minimo è 5 dollari). Senza credito Google non genera immagini.";
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                PageLink { text: "Apri la fatturazione"; clicked => { Stk.open-page(1); } }
+                PageLink { text: "Prezzi di Google"; clicked => { Stk.open-page(3); } }
+            }
+        }
+        Step {
+            number: 4;
+            text: "Incolla qui la chiave. Resta su questo computer e viene mandata soltanto a Google.";
+            key := LineInput {
+                placeholder: "La tua chiave di Google";
+                secret: true;
+                accepted => {
+                    if (root.understood && self.text != "" && Stk.key-state != 1) { Stk.check-key(self.text); }
+                }
+            }
+        }
+        Rectangle {
+            HorizontalLayout {
+                spacing: 10px;
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 7px;
+                    background: root.understood ? Theme.button-on : transparent;
+                    border-width: root.understood ? 0 : 1.5px;
+                    border-color: Theme.muted;
+                    if root.understood: Icon { name: Icons.check; width: 14px; height: 14px; stroke: Theme.button-on-text; }
+                }
+                Text {
+                    text: "Ho capito: ogni adesivo che genero viene addebitato da Google sul mio account.";
+                    color: Theme.text;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    accessible-role: checkbox;
+                    accessible-checkable: true;
+                    accessible-checked: root.understood;
+                    accessible-action-default => { root.understood = !root.understood; }
+                }
+            }
+            // On the box and on the words.
+            TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.understood = !root.understood; } }
+        }
+        if Stk.key-message != "": Text {
+            text: Stk.key-message;
+            color: Stk.key-state == 3 ? Theme.danger : Theme.muted;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 10px;
+            PillButton {
+                text: Stk.key-changing ? "Indietro" : "Annulla";
+                clicked => {
+                    if (Stk.key-changing) {
+                        root.change(false);
+                    } else {
+                        Stk.setup-open = false;
+                    }
+                }
+            }
+            PillButton {
+                text: Stk.key-state == 1 ? "Verifico…" : "Verifica e salva";
+                primary: true;
+                enabled: root.understood && key.text != "" && Stk.key-state != 1;
+                clicked => { Stk.check-key(key.text); }
+            }
+        }
+    }
+
+    if !root.asking: VerticalLayout {
+        spacing: 14px;
+        Rectangle {
+            height: 52px;
+            border-radius: 16px;
+            background: Theme.card2;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 8px;
+                spacing: 10px;
+                Icon { y: (parent.height - self.height) / 2; name: Icons.lock; width: 16px; height: 16px; stroke: Theme.muted; }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 1;
+                    Text { text: "Chiave salvata su questo computer"; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
+                    Text { text: "termina con " + Stk.key-hint; color: Theme.muted; font-size: 11px; }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 6px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    PillButton { height: 36px; text: "Cambia"; clicked => { root.change(true); } }
+                    PillButton {
+                        height: 36px;
+                        text: "Rimuovi";
+                        clicked => {
+                            // Another key will be another "Ho capito".
+                            root.understood = false;
+                            Stk.remove-key();
+                        }
+                    }
+                }
+            }
+        }
+        if Stk.models.length > 0: VerticalLayout {
+            spacing: 4px;
+            Text { text: "Modello"; color: Theme.muted; font-size: 11px; font-weight: 700; letter-spacing: 0.6px; }
+            for m[i] in Stk.models: Rectangle {
+                height: 40px;
+                border-radius: 12px;
+                background: pick.has-hover ? Theme.card2-hover : transparent;
+                accessible-role: button;
+                accessible-label: m.name;
+                accessible-action-default => { Stk.choose-model(i); }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 12px;
+                    spacing: 10px;
+                    Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        width: 18px;
+                        height: 18px;
+                        border-radius: 9px;
+                        border-width: Stk.model == i ? 5px : 1.5px;
+                        border-color: Stk.model == i ? Theme.text : Theme.muted;
+                    }
+                    Text { text: m.name; color: Theme.text; font-size: 13px; font-weight: 500; vertical-alignment: center; overflow: elide; }
+                    Text { text: m.id; color: Theme.muted; font-size: 11px; vertical-alignment: center; horizontal-alignment: right; horizontal-stretch: 1; overflow: elide; }
+                }
+                pick := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Stk.choose-model(i); } }
+            }
+            Text {
+                text: "In cima i più economici. I prezzi li decide Google e possono cambiare.";
+                color: Theme.muted;
+                font-size: 11px;
+                wrap: word-wrap;
+            }
+        }
+        if Stk.key-message != "": Text {
+            text: Stk.key-message;
+            color: Stk.key-state == 3 ? Theme.danger : Theme.muted;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            PageLink { text: "Quanto ho speso"; clicked => { Stk.open-page(2); } }
+            PageLink { text: "Prezzi di Google"; clicked => { Stk.open-page(3); } }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 10px;
+            PillButton { text: "Chiudi"; clicked => { Stk.setup-open = false; } }
+            PillButton {
+                text: "Crea un adesivo";
+                primary: true;
+                clicked => {
+                    Stk.setup-open = false;
+                    Stk.maker-open = true;
+                }
+            }
+        }
+    }
+}
+
+// Describe, draw, look, keep.
+export component StickerMaker inherits Dialog {
+    title: "Nuovo adesivo";
+    card-width: 480px;
+    // A drawn sticker is paid for: a click outside does not throw it away.
+    // While it is being drawn the window can go: the drawing goes on, and
+    // the sticker ends among mine.
+    dismiss => {
+        if (Stk.maker-state != 2) { Stk.maker-open = false; }
+    }
+    init => {
+        // What went wrong is said once.
+        if (Stk.maker-state == 3) {
+            if (Stk.maker-unseen) {
+                Stk.maker-unseen = false;
+            } else {
+                Stk.discard();
+            }
+        }
+        // Opened again with a sticker on its way, or waiting to be kept.
+        if (Stk.maker-state != 0) { what.text = Stk.subject; }
+        what.focus-input();
+    }
+
+    function generate() {
+        Stk.subject = what.text;
+        Stk.generate(what.text, Stk.style);
+    }
+
+    what := LineInput {
+        placeholder: "Descrivi l'adesivo: un gatto che beve il caffè…";
+        enabled: Stk.maker-state != 1;
+        accepted => {
+            if (self.text != "" && Stk.maker-state != 1) { root.generate(); }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 6px;
+        for name[i] in Stk.styles: Rectangle {
+            height: 34px;
+            horizontal-stretch: 1;
+            border-radius: 17px;
+            background: Stk.style == i ? Theme.button-on : chip.has-hover ? Theme.button-hover : Theme.button;
+            animate background { duration: Theme.quick; }
+            accessible-role: button;
+            accessible-label: "Stile " + name;
+            accessible-action-default => { Stk.style = i; }
+            Text { text: name; color: Stk.style == i ? Theme.button-on-text : Theme.text; font-size: 12px; font-weight: 600; }
+            chip := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    if (Stk.maker-state != 1) { Stk.style = i; }
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        height: 236px;
+        border-radius: 20px;
+        background: Theme.card2;
+        if Stk.maker-state == 0: VerticalLayout {
+            alignment: center;
+            spacing: 8px;
+            Image { source: @image-url("assets/cip-clear.png"); height: 96px; image-fit: contain; opacity: 0.9; }
+            Text { text: "L'adesivo compare qui"; color: Theme.muted; font-size: 12px; horizontal-alignment: center; }
+        }
+        if Stk.maker-state == 1: VerticalLayout {
+            alignment: center;
+            spacing: 14px;
+            HorizontalLayout {
+                alignment: center;
+                pulse := Rectangle {
+                    property <bool> beat;
+                    width: 96px;
+                    height: 96px;
+                    border-radius: 28px;
+                    background: Theme.button-hover;
+                    opacity: beat ? 1 : 0.35;
+                    animate opacity { duration: 700ms; easing: ease-in-out; }
+                    Timer {
+                        interval: 700ms;
+                        running: true;
+                        triggered => { pulse.beat = !pulse.beat; }
+                    }
+                    Icon { name: Icons.smile; width: 34px; height: 34px; stroke: Theme.muted; }
+                }
+            }
+            Text { text: "Nano Banana sta disegnando…"; color: Theme.text; font-size: 13px; font-weight: 600; horizontal-alignment: center; }
+            Text {
+                text: "Di solito bastano dieci o venti secondi. Puoi chiudere: quando è pronto lo trovi tra i tuoi adesivi.";
+                color: Theme.muted;
+                font-size: 12px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+        if Stk.maker-state == 2: Image {
+            source: Stk.preview;
+            width: 212px;
+            height: 212px;
+            image-fit: contain;
+            accessible-label: "Anteprima dell'adesivo";
+        }
+        if Stk.maker-state == 3: VerticalLayout {
+            alignment: center;
+            padding: 20px;
+            spacing: 12px;
+            Text { text: "Adesivo non riuscito"; color: Theme.text; font-size: 14px; font-weight: 600; horizontal-alignment: center; }
+            Text { text: Stk.maker-message; color: Theme.muted; font-size: 12px; horizontal-alignment: center; wrap: word-wrap; }
+            if Stk.maker-help != 0: HorizontalLayout {
+                alignment: center;
+                PageLink {
+                    text: Stk.maker-help == 1 ? "Apri la fatturazione" : "Chiave e modello";
+                    clicked => {
+                        if (Stk.maker-help == 1) {
+                            Stk.open-page(1);
+                        } else {
+                            Stk.maker-open = false;
+                            Stk.setup-open = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Text {
+        text: Stk.maker-state == 2 ? "Ti piace? Salvalo tra i tuoi adesivi. Rigenerarlo costa di nuovo qualche centesimo." : "Ogni adesivo generato costa qualche centesimo sul tuo credito Google.";
+        color: Theme.muted;
+        font-size: 11px;
+        wrap: word-wrap;
+    }
+
+    if Stk.maker-state != 2: HorizontalLayout {
+        alignment: end;
+        spacing: 10px;
+        PillButton { text: Stk.maker-state == 1 ? "Chiudi" : "Annulla"; clicked => { Stk.maker-open = false; } }
+        PillButton {
+            text: Stk.maker-state == 1 ? "Sto disegnando…" : Stk.maker-state == 3 ? "Riprova" : "Genera";
+            primary: true;
+            enabled: what.text != "" && Stk.maker-state != 1;
+            clicked => { root.generate(); }
+        }
+    }
+    if Stk.maker-state == 2: HorizontalLayout {
+        alignment: end;
+        spacing: 8px;
+        PillButton { text: "Scarta"; clicked => { Stk.discard(); Stk.maker-open = false; } }
+        PillButton { text: "Rigenera"; enabled: what.text != ""; clicked => { root.generate(); } }
+        // The window closes once the sticker is saved: it was paid for,
+        // and is not lost because the disk is full.
+        PillButton { text: "Salva"; clicked => { Stk.keep(false); } }
+        PillButton { text: "Salva e invia"; primary: true; clicked => { Stk.keep(true); } }
+    }
+}

@@ -81,6 +81,9 @@ export component PillButton inherits Rectangle {
 
 export component LineInput inherits Rectangle {
     in property <string> placeholder;
+    // Dots instead of the text (a key, a code).
+    in property <bool> secret;
+    in property <bool> enabled: true;
     in-out property <string> text <=> input.text;
     callback accepted();
     callback edited();
@@ -98,6 +101,9 @@ export component LineInput inherits Rectangle {
         single-line: true;
         color: Theme.text;
         font-size: 14px;
+        enabled: root.enabled;
+        input-type: root.secret ? InputType.password : InputType.text;
+        selection-background-color: Theme.dark ? #FFFFFF40 : #18181B30;
         accessible-label: root.placeholder;
         accepted => { root.accepted(); }
         edited => { root.edited(); }

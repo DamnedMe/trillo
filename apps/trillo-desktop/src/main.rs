@@ -25,6 +25,7 @@ mod notify;
 mod picker;
 mod settings;
 mod setup;
+mod stickers;
 mod update;
 mod voice;
 

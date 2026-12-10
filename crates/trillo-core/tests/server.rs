@@ -210,6 +210,50 @@ fn three_colleagues_chat_end_to_end() {
     };
     assert_eq!(anna.download(got).unwrap(), vec![7u8; 2_500_000]);
 
+    // A sticker: its file goes up once, and every message that shows it
+    // names that file. Withdrawn, nothing of it stays with who received it.
+    let picture = carla
+        .upload("adesivo.png", "image/png", b"un png finto")
+        .unwrap();
+    let sticker = || Body::Sticker {
+        file: picture.clone(),
+        label: "un gatto".into(),
+    };
+    let first = carla.send(&group, sticker()).unwrap();
+    carla.send(&group, sticker()).unwrap();
+    anna.sync().unwrap();
+    let shown: Vec<_> = anna
+        .messages(&group, None, 50)
+        .unwrap()
+        .into_iter()
+        .filter_map(|m| match m.content.body {
+            Body::Sticker { file, .. } => Some(file),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, [picture.clone(), picture.clone()]);
+    assert_eq!(anna.download(&shown[0]).unwrap(), b"un png finto");
+    carla
+        .send(
+            &group,
+            Body::Delete {
+                target: first.id.clone(),
+            },
+        )
+        .unwrap();
+    anna.sync().unwrap();
+    let msgs = anna.messages(&group, None, 50).unwrap();
+    let gone = msgs.iter().find(|m| m.content.id == first.id).unwrap();
+    assert!(gone.deleted);
+    assert!(matches!(&gone.content.body, Body::Text { text, .. } if text.is_empty()));
+    assert_eq!(
+        msgs.iter()
+            .filter(|m| matches!(m.content.body, Body::Sticker { .. }))
+            .count(),
+        1,
+        "the other message with the same sticker stays"
+    );
+
     anna.remove_members(&group, &[bruno.me().to_string()])
         .unwrap();
     bruno.sync().unwrap();

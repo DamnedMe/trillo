@@ -47,6 +47,16 @@ pub enum Body {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         waveform: Vec<u8>,
     },
+    /// A sticker: a small picture with a transparent background, shown
+    /// without a bubble. The file is a PNG; the same file may be sent again
+    /// in any chat without uploading it twice.
+    Sticker {
+        file: FileRef,
+        /// What it shows, in the words of who made it (read aloud by
+        /// screen readers).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        label: String,
+    },
     /// A poll.
     Poll {
         question: String,
@@ -155,6 +165,7 @@ impl Content {
                 let s = duration_ms / 1000;
                 format!("🎤 Messaggio vocale ({}:{:02})", s / 60, s % 60)
             }
+            Body::Sticker { .. } => "🖼️ Adesivo".into(),
             Body::Poll { question, .. } => format!("📊 {question}"),
             Body::Trillo => "Trillo!".into(),
             Body::Event(info) => format!("📅 {}", info.title),
@@ -192,6 +203,7 @@ impl Content {
             Body::Text { .. }
                 | Body::File { .. }
                 | Body::Voice { .. }
+                | Body::Sticker { .. }
                 | Body::Poll { .. }
                 | Body::Trillo
                 | Body::Call { .. }
@@ -222,7 +234,7 @@ mod tests {
         });
         assert_eq!(Content::from_bytes(&c.to_bytes()), Some(c));
 
-        let future = br#"{"id":"x","type":"sticker","pack":"cip"}"#;
+        let future = br#"{"id":"x","type":"hologram","pack":"cip"}"#;
         assert_eq!(Content::from_bytes(future).unwrap().body, Body::Unsupported);
     }
 
@@ -241,6 +253,14 @@ mod tests {
         });
         assert_eq!(voice.preview(), "🎤 Messaggio vocale (1:15)");
         assert!(!Content::new(Body::Trillo).preview().is_empty());
+
+        // A sticker travels as a file and a few words; older ones without
+        // the words still read.
+        let sticker = br#"{"id":"s","type":"sticker","file":{"blob":"b","key":"AQ==","name":"adesivo.png","size":3}}"#;
+        let sticker = Content::from_bytes(sticker).unwrap();
+        assert!(matches!(&sticker.body, Body::Sticker { label, .. } if label.is_empty()));
+        assert_eq!(sticker.preview(), "🖼️ Adesivo");
+        assert!(sticker.is_visible());
         assert_ne!(new_message_id(), new_message_id());
     }
 }

@@ -1,10 +1,12 @@
 // The emoji picker: search in Italian, "Recenti" and nine groups. The same
-// card serves the composer (emoji go into the text) and reactions.
+// card serves the composer (emoji go into the text) and reactions; in the
+// composer it also holds my stickers (stickers.slint).
 //
 // Emoji are plain text: the app's colour font draws them (emoji_font.rs).
 
 import { Theme } from "theme.slint";
 import { Icons, Icon } from "widgets.slint";
+import { Stk, StickerSheet } from "stickers.slint";
 
 export struct EmojiCell {
     text: string,
@@ -42,7 +44,8 @@ export global Emo {
     pure callback byte-length(string) -> int;
 }
 
-export component EmojiPicker inherits Rectangle {
+// Search, tabs and the grid of emoji.
+component EmojiSheet inherits VerticalLayout {
     callback pick(string);
     callback dismiss();
     // Nine per row; one touch area for the whole grid keeps it light.
@@ -51,9 +54,175 @@ export component EmojiPicker inherits Rectangle {
     property <int> at-col: touch.has-hover ? floor(touch.mouse-x / root.cell) : -1;
     property <int> at-row: touch.has-hover ? floor((touch.mouse-y - view.offset) / root.cell) : -1;
     property <EmojiCell> hovered: at-col >= 0 && at-col < per-row && at-row >= 0 ? Emo.cells[at-row * per-row + at-col] : { };
+    spacing: 8px;
+    init => { search.focus(); }
 
-    width: 2 * 12px + per-row * cell;
-    height: 400px;
+    // Search
+    Rectangle {
+        height: 38px;
+        border-radius: 12px;
+        background: Theme.card2;
+        border-width: 1px;
+        border-color: search.has-focus ? Theme.text : Theme.line;
+        animate border-color { duration: Theme.quick; }
+        Icon { x: 12px; name: Icons.search; width: 15px; height: 15px; stroke: Theme.muted; }
+        TouchArea { mouse-cursor: MouseCursor.text; clicked => { search.focus(); } }
+        FocusScope {
+            capture-key-pressed(e) => {
+                if (e.text == Key.Escape) {
+                    root.dismiss();
+                    return accept;
+                }
+                reject
+            }
+            search := TextInput {
+                x: 36px;
+                width: parent.width - 48px;
+                vertical-alignment: center;
+                single-line: true;
+                color: Theme.text;
+                font-size: 13px;
+                selection-background-color: Theme.dark ? #FFFFFF40 : #18181B30;
+                text <=> Emo.query;
+                accessible-label: "Cerca un'emoji";
+                edited => {
+                    Emo.show(Emo.tab, self.text);
+                    view.offset = 0;
+                }
+                // Enter takes the first one found and goes back to writing.
+                accepted => {
+                    if (Emo.cells.length > 0) {
+                        Emo.used(Emo.cells[0].text);
+                        root.pick(Emo.cells[0].text);
+                        root.dismiss();
+                    }
+                }
+            }
+        }
+        if Emo.query == "": Text { x: 36px; text: "Cerca un'emoji"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+    }
+
+    // Tabs
+    HorizontalLayout {
+        height: 32px;
+        spacing: 2px;
+        for t[i] in Emo.tabs: Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 9px;
+            background: Emo.query == "" && Emo.tab == i ? Theme.button-hover : tab-touch.has-hover ? Theme.card2 : transparent;
+            animate background { duration: Theme.quick; }
+            accessible-role: tab;
+            accessible-label: t.label;
+            if t.icon == "": Icon { name: Icons.clock; width: 16px; height: 16px; stroke: Theme.text; }
+            if t.icon != "": Text { text: t.icon; font-size: 17px; horizontal-alignment: center; vertical-alignment: center; }
+            tab-touch := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    Emo.query = "";
+                    Emo.tab = i;
+                    Emo.show(i, "");
+                    view.offset = 0;
+                }
+            }
+        }
+    }
+
+    // Grid. It scrolls by itself, so that what is under the pointer is
+    // right also after the wheel moved the sheet under a still mouse.
+    view := Rectangle {
+        // How far the sheet is scrolled: zero or negative.
+        property <length> offset: 0px;
+        animate offset { duration: 100ms; easing: ease-out; }
+        vertical-stretch: 1;
+        clip: true;
+        sheet := Rectangle {
+            y: view.offset;
+            height: max(view.height, ceil(Emo.cells.length / root.per-row) * root.cell);
+            Rectangle {
+                visible: root.hovered.text != "";
+                x: root.at-col * root.cell;
+                y: root.at-row * root.cell;
+                width: root.cell;
+                height: root.cell;
+                border-radius: 10px;
+                background: Theme.button-hover;
+            }
+            for c[i] in Emo.cells: Text {
+                x: mod(i, root.per-row) * root.cell;
+                y: floor(i / root.per-row) * root.cell;
+                width: root.cell;
+                height: root.cell;
+                text: c.text;
+                font-size: 22px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                accessible-role: button;
+                accessible-label: c.label;
+            }
+        }
+        touch := TouchArea {
+            mouse-cursor: root.hovered.text != "" ? MouseCursor.pointer : MouseCursor.default;
+            clicked => {
+                if (root.hovered.text != "") {
+                    Emo.used(root.hovered.text);
+                    root.pick(root.hovered.text);
+                }
+            }
+            scroll-event(e) => {
+                view.offset = max(min(0px, view.height - sheet.height), min(0px, view.offset + e.delta-y));
+                accept
+            }
+        }
+        // Edge fades instead of scrollbars.
+        Rectangle {
+            y: 0;
+            height: 16px;
+            background: @linear-gradient(180deg, Theme.menu 0%, Theme.menu.transparentize(1) 100%);
+            opacity: view.offset < 0 ? 1 : 0;
+            animate opacity { duration: Theme.quick; }
+        }
+        Rectangle {
+            y: parent.height - self.height;
+            height: 16px;
+            background: @linear-gradient(180deg, Theme.menu.transparentize(1) 0%, Theme.menu 100%);
+            opacity: view.offset > view.height - sheet.height ? 1 : 0;
+            animate opacity { duration: Theme.quick; }
+        }
+        if Emo.cells.length == 0: Text {
+            text: "Nessuna emoji per «" + Emo.query + "»";
+            color: Theme.muted;
+            font-size: 13px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // What the pointer is on
+    Text {
+        height: 16px;
+        text: root.hovered.label != "" ? root.hovered.label : Emo.query != "" ? "Risultati" : Emo.tabs[Emo.tab].label;
+        color: Theme.muted;
+        font-size: 11px;
+        overflow: elide;
+    }
+}
+
+// The picker: emoji and, when writing a message, my stickers too.
+export component EmojiPicker inherits Rectangle {
+    // Stickers are offered as well (when writing, not when reacting), for
+    // the chat of this pane.
+    in property <bool> with-stickers;
+    in property <int> pane;
+    callback pick(string);
+    // Back to writing.
+    callback dismiss();
+    // Closed because a dialog takes over.
+    callback leave();
+    callback remove-sticker(string);
+    property <bool> stickers: root.with-stickers && Stk.showing;
+
+    width: 2 * 12px + 9 * 38px;
+    height: root.with-stickers ? 446px : 400px;
     border-radius: 20px;
     background: Theme.menu;
     border-width: 1px;
@@ -61,7 +230,6 @@ export component EmojiPicker inherits Rectangle {
     drop-shadow-blur: 32px;
     drop-shadow-offset-y: 10px;
     drop-shadow-color: #00000040;
-    init => { search.focus(); }
     // Clicks on the card do not close it.
     TouchArea { }
 
@@ -69,153 +237,50 @@ export component EmojiPicker inherits Rectangle {
         padding: 12px;
         spacing: 8px;
 
-        // Search
-        Rectangle {
+        // Emoji or stickers
+        if root.with-stickers: Rectangle {
             height: 38px;
-            border-radius: 12px;
+            border-radius: 19px;
             background: Theme.card2;
-            border-width: 1px;
-            border-color: search.has-focus ? Theme.text : Theme.line;
-            animate border-color { duration: Theme.quick; }
-            Icon { x: 12px; name: Icons.search; width: 15px; height: 15px; stroke: Theme.muted; }
-            TouchArea { mouse-cursor: MouseCursor.text; clicked => { search.focus(); } }
-            FocusScope {
-                capture-key-pressed(e) => {
-                    if (e.text == Key.Escape) {
-                        root.dismiss();
-                        return accept;
-                    }
-                    reject
-                }
-                search := TextInput {
-                    x: 36px;
-                    width: parent.width - 48px;
-                    vertical-alignment: center;
-                    single-line: true;
-                    color: Theme.text;
-                    font-size: 13px;
-                    selection-background-color: Theme.dark ? #FFFFFF40 : #18181B30;
-                    text <=> Emo.query;
-                    accessible-label: "Cerca un'emoji";
-                    edited => {
-                        Emo.show(Emo.tab, self.text);
-                        view.offset = 0;
-                    }
-                    // Enter takes the first one found and goes back to writing.
-                    accepted => {
-                        if (Emo.cells.length > 0) {
-                            Emo.used(Emo.cells[0].text);
-                            root.pick(Emo.cells[0].text);
-                            root.dismiss();
-                        }
-                    }
-                }
-            }
-            if Emo.query == "": Text { x: 36px; text: "Cerca un'emoji"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
-        }
-
-        // Tabs
-        HorizontalLayout {
-            height: 32px;
-            spacing: 2px;
-            for t[i] in Emo.tabs: Rectangle {
-                horizontal-stretch: 1;
-                border-radius: 9px;
-                background: Emo.query == "" && Emo.tab == i ? Theme.button-hover : tab-touch.has-hover ? Theme.card2 : transparent;
-                animate background { duration: Theme.quick; }
-                accessible-role: tab;
-                accessible-label: t.label;
-                if t.icon == "": Icon { name: Icons.clock; width: 16px; height: 16px; stroke: Theme.text; }
-                if t.icon != "": Text { text: t.icon; font-size: 17px; horizontal-alignment: center; vertical-alignment: center; }
-                tab-touch := TouchArea {
-                    mouse-cursor: MouseCursor.pointer;
-                    clicked => {
-                        Emo.query = "";
-                        Emo.tab = i;
-                        Emo.show(i, "");
-                        view.offset = 0;
-                    }
-                }
-            }
-        }
-
-        // Grid. It scrolls by itself, so that what is under the pointer is
-        // right also after the wheel moved the sheet under a still mouse.
-        view := Rectangle {
-            // How far the sheet is scrolled: zero or negative.
-            property <length> offset: 0px;
-            animate offset { duration: 100ms; easing: ease-out; }
-            vertical-stretch: 1;
-            clip: true;
-            sheet := Rectangle {
-                y: view.offset;
-                height: max(view.height, ceil(Emo.cells.length / root.per-row) * root.cell);
-                Rectangle {
-                    visible: root.hovered.text != "";
-                    x: root.at-col * root.cell;
-                    y: root.at-row * root.cell;
-                    width: root.cell;
-                    height: root.cell;
-                    border-radius: 10px;
-                    background: Theme.button-hover;
-                }
-                for c[i] in Emo.cells: Text {
-                    x: mod(i, root.per-row) * root.cell;
-                    y: floor(i / root.per-row) * root.cell;
-                    width: root.cell;
-                    height: root.cell;
-                    text: c.text;
-                    font-size: 22px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                    accessible-role: button;
-                    accessible-label: c.label;
-                }
-            }
-            touch := TouchArea {
-                mouse-cursor: root.hovered.text != "" ? MouseCursor.pointer : MouseCursor.default;
-                clicked => {
-                    if (root.hovered.text != "") {
-                        Emo.used(root.hovered.text);
-                        root.pick(root.hovered.text);
-                    }
-                }
-                scroll-event(e) => {
-                    view.offset = max(min(0px, view.height - sheet.height), min(0px, view.offset + e.delta-y));
-                    accept
-                }
-            }
-            // Edge fades instead of scrollbars.
             Rectangle {
-                y: 0;
-                height: 16px;
-                background: @linear-gradient(180deg, Theme.menu 0%, Theme.menu.transparentize(1) 100%);
-                opacity: view.offset < 0 ? 1 : 0;
-                animate opacity { duration: Theme.quick; }
+                x: Stk.showing ? parent.width / 2 + 1px : 4px;
+                y: 4px;
+                width: parent.width / 2 - 5px;
+                height: parent.height - 8px;
+                border-radius: self.height / 2;
+                background: Theme.button-on;
+                animate x { duration: 220ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
             }
-            Rectangle {
-                y: parent.height - self.height;
-                height: 16px;
-                background: @linear-gradient(180deg, Theme.menu.transparentize(1) 0%, Theme.menu 100%);
-                opacity: view.offset > view.height - sheet.height ? 1 : 0;
-                animate opacity { duration: Theme.quick; }
-            }
-            if Emo.cells.length == 0: Text {
-                text: "Nessuna emoji per «" + Emo.query + "»";
-                color: Theme.muted;
-                font-size: 13px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
+            HorizontalLayout {
+                for side[i] in ["Emoji", "Adesivi"]: Rectangle {
+                    property <bool> on: Stk.showing == (i == 1);
+                    accessible-role: tab;
+                    accessible-label: side;
+                    accessible-action-default => { Stk.showing = i == 1; }
+                    Text {
+                        text: side;
+                        color: on ? Theme.button-on-text : Theme.text;
+                        font-size: 13px;
+                        font-weight: 600;
+                        animate color { duration: Theme.quick; }
+                    }
+                    TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { Stk.showing = i == 1; }
+                    }
+                }
             }
         }
 
-        // What the pointer is on
-        Text {
-            height: 16px;
-            text: root.hovered.label != "" ? root.hovered.label : Emo.query != "" ? "Risultati" : Emo.tabs[Emo.tab].label;
-            color: Theme.muted;
-            font-size: 11px;
-            overflow: elide;
+        if !root.stickers: EmojiSheet {
+            pick(e) => { root.pick(e); }
+            dismiss => { root.dismiss(); }
+        }
+        if root.stickers: StickerSheet {
+            pane: root.pane;
+            dismiss => { root.dismiss(); }
+            leave => { root.leave(); }
+            ask-remove(id) => { root.remove-sticker(id); }
         }
     }
 }

@@ -24,6 +24,7 @@ trillo-crypto.workspace = true
 trillo-core.workspace = true
 trillo-media.workspace = true
 trillo-update.workspace = true
+trillo-stickers.workspace = true
 ed25519-dalek = "2"
 serde_json.workspace = true
 anyhow.workspace = true
@@ -43,8 +44,9 @@ notify-rust = "4"
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 
 [target.'cfg(windows)'.dependencies]
-# Groups the window with the Start menu shortcut and names its notifications.
-windows-sys = { version = "0.61", features = ["Win32_UI_Shell"] }
+# Groups the window with the Start menu shortcut, names its notifications
+# and opens a page in the browser.
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 tempfile = "3"

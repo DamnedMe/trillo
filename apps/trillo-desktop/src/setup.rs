@@ -32,17 +32,17 @@ pub fn open(initial: Settings, editing: bool) -> anyhow::Result<()> {
     window.set_team_secret(initial.team_secret.clone().into());
     window.set_editing(editing);
 
-    let room = initial.room.clone();
     let w = window.as_weak();
     window.on_save(move || {
         let Some(w) = w.upgrade() else { return };
+        // What this window does not show (the key for stickers) is kept.
         let settings = Settings {
             name: w.get_name().into(),
             server: w.get_server().into(),
             team_secret: w.get_team_secret().into(),
             call_key: String::new(),
-            room: room.clone(),
             dark: w.get_dark(),
+            ..initial.clone()
         }
         .normalized();
         w.set_busy(true);
