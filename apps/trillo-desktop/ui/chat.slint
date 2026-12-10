@@ -66,6 +66,8 @@ export struct PaneData {
     hue: int,
     presence: int,
     group: bool,
+    // The chat of the whole team: everybody is in it, nobody is removed.
+    team: bool,
     active: bool,
     messages: [MessageItem],
 }

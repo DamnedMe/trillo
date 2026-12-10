@@ -219,6 +219,54 @@ fn three_colleagues_chat_end_to_end() {
     assert_eq!(carla.chat(&group).unwrap().unwrap().members.len(), 2);
     assert_ne!(carla.call_key(&group).unwrap(), key);
 
+    // The team chat: the first one creates it, whoever sees a newcomer
+    // first adds them, and everybody ends up with the same call key.
+    anna.ensure_team().unwrap();
+    let team = anna
+        .chats()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.kind == ChatKind::Team);
+    match team {
+        None => eprintln!("il server ha già un gruppo del team: salto quella prova"),
+        Some(team) => {
+            assert_eq!(team.title, "Team");
+            assert!(team.members.len() >= 3, "{:?}", team.members);
+            for c in [&mut bruno, &mut carla] {
+                c.sync().unwrap();
+                assert!(c.chat(&team.id).unwrap().unwrap().active);
+            }
+            // Nobody is removed from the team chat.
+            assert!(
+                anna.remove_members(&team.id, &[bruno.me().to_string()])
+                    .is_err()
+            );
+            let dir = tempfile::tempdir().unwrap();
+            let mut dario = Client::register(dir.path(), &url, &secret, "Dario", "PC").unwrap();
+            assert!(!dario.ensure_team().unwrap(), "non tocca a Dario crearlo");
+            // Bruno and Carla both try; Carla finds Dario already there.
+            for c in [&mut bruno, &mut carla] {
+                c.sync().unwrap();
+                c.ensure_team().unwrap();
+            }
+            dario.sync().unwrap();
+            anna.sync().unwrap();
+            let members = dario.chat(&team.id).unwrap().unwrap().members;
+            assert_eq!(members.len(), team.members.len() + 1, "{members:?}");
+            let key = dario.call_key(&team.id).unwrap();
+            for c in [&anna, &bruno, &carla] {
+                assert_eq!(c.call_key(&team.id).unwrap(), key);
+            }
+            let last = anna.messages(&team.id, None, 5).unwrap();
+            assert!(
+                last.iter().any(|m| m.sender.is_empty()
+                    && matches!(&m.content.body, Body::Text { text, .. }
+                        if text.contains("Dario è entrato nel team"))),
+                "{last:?}"
+            );
+        }
+    }
+
     // Reopening from disk keeps everything.
     drop(anna);
     let anna = Client::open(dirs[0].path()).unwrap().unwrap();

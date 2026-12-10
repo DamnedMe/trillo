@@ -186,6 +186,7 @@ fn run(start: Start, rx: Receiver<Command>, tx: Sender<Command>, emit: &dyn Fn(E
     let _ = engine.client.refresh_key_packages();
     engine.publish(true);
     engine.sync();
+    engine.team();
 
     while let Ok(cmd) = rx.recv() {
         if matches!(cmd, Command::Quit) {
@@ -236,6 +237,11 @@ impl Engine<'_> {
                 if !updates.is_empty() {
                     self.publish(users);
                 }
+                // A new colleague joins the team chat as soon as any member
+                // sees them.
+                if users {
+                    self.team();
+                }
             }
             Err(e) => {
                 tracing::warn!("sincronizzazione non riuscita: {e}");
@@ -244,6 +250,15 @@ impl Engine<'_> {
                     (self.emit)(Event::Online(false));
                 }
             }
+        }
+    }
+
+    /// Creates the team chat on a new server, or adds newcomers to it.
+    fn team(&mut self) {
+        match self.client.ensure_team() {
+            Ok(true) => self.publish(false),
+            Ok(false) => {}
+            Err(e) => tracing::warn!("gruppo del team non aggiornato: {e}"),
         }
     }
 

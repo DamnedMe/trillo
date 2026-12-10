@@ -40,6 +40,9 @@ pub enum ClientError {
     Store(#[from] rusqlite::Error),
     #[error(transparent)]
     Mls(#[from] MlsError),
+    /// Nobody of those chosen has opened Trillo yet, so they cannot be added.
+    #[error("i colleghi scelti non hanno ancora aperto Trillo")]
+    NotReady,
     #[error("{0}")]
     Other(String),
 }
@@ -71,6 +74,9 @@ pub struct Client {
     store: Store,
     mls: Mls,
     account: Account,
+    /// Updates found while catching up inside a commit retry, handed out
+    /// by the next [`Client::sync`].
+    deferred: Vec<Update>,
 }
 
 impl Client {
@@ -91,6 +97,7 @@ impl Client {
             store,
             mls,
             account,
+            deferred: vec![],
         }))
     }
 
@@ -132,6 +139,7 @@ impl Client {
             store,
             mls,
             account,
+            deferred: vec![],
         };
         client.upload_key_packages(KEY_PACKAGE_TARGET, true)?;
         Ok(client)
@@ -188,7 +196,7 @@ impl Client {
 
     /// Fetches and applies every event since the last sync.
     pub fn sync(&mut self) -> ClientResult<Vec<Update>> {
-        let mut updates = vec![];
+        let mut updates = std::mem::take(&mut self.deferred);
         let mut consumed_key_package = false;
         loop {
             let page = self.api.events(self.store.cursor()?, EVENTS_PAGE)?;
@@ -241,12 +249,13 @@ impl Client {
                 self.store.save_chat(chat_id, *kind, event.at)?;
                 self.sync_members(chat_id)?;
                 let who = self.store.user_name(&event.sender_user);
-                self.store.system_message(
-                    chat_id,
-                    event.seq,
-                    event.at,
-                    &format!("{who} ti ha aggiunto"),
-                )?;
+                let text = if *kind == ChatKind::Team {
+                    "Sei entrato nel gruppo di tutto il team".to_string()
+                } else {
+                    format!("{who} ti ha aggiunto")
+                };
+                self.store
+                    .system_message(chat_id, event.seq, event.at, &text)?;
                 updates.push(Update::Chats);
             }
             EventBody::Message {
@@ -311,12 +320,19 @@ impl Client {
                             users.join(", ")
                         };
                         if !added.is_empty() {
-                            self.store.system_message(
-                                chat_id,
-                                event.seq,
-                                event.at,
-                                &format!("{who} ha aggiunto {}", names(&added)),
-                            )?;
+                            let team = self.store.chat_kind(chat_id)? == Some(ChatKind::Team);
+                            let text = if team {
+                                let mut users: Vec<String> = added
+                                    .iter()
+                                    .map(|i| self.store.user_name(&i.user_id))
+                                    .collect();
+                                users.dedup();
+                                joined_team(&users)
+                            } else {
+                                format!("{who} ha aggiunto {}", names(&added))
+                            };
+                            self.store
+                                .system_message(chat_id, event.seq, event.at, &text)?;
                         }
                         if removed_me {
                             self.store.system_message(
@@ -451,9 +467,7 @@ impl Client {
             }
             let claimed = client.api.claim_key_packages(missing)?;
             if claimed.packages.is_empty() {
-                return Err(ClientError::Other(
-                    "i colleghi scelti non hanno ancora aperto Trillo".into(),
-                ));
+                return Err(ClientError::NotReady);
             }
             let packages: Vec<ClaimedKeyPackage> = claimed
                 .packages
@@ -475,15 +489,79 @@ impl Client {
             Ok(Some((commit, welcome_to, added, vec![])))
         })?;
         if let Some(seq) = seq {
-            let names: Vec<String> = users.iter().map(|u| self.store.user_name(u)).collect();
-            self.store.system_message(
-                chat,
-                seq,
-                now_ms(),
-                &format!("Hai aggiunto {}", names.join(", ")),
-            )?;
+            let present: Vec<UserId> = self
+                .mls
+                .members(chat)?
+                .into_iter()
+                .map(|i| i.user_id)
+                .collect();
+            let names: Vec<String> = users
+                .iter()
+                .filter(|u| present.contains(u))
+                .map(|u| self.store.user_name(u))
+                .collect();
+            let team = self.store.chat_kind(chat)? == Some(ChatKind::Team);
+            let text = if team {
+                joined_team(&names)
+            } else {
+                format!("Hai aggiunto {}", names.join(", "))
+            };
+            self.store.system_message(chat, seq, now_ms(), &text)?;
+            // Whoever joins late never saw the group's name: say it again
+            // (the archive ignores a name it already has).
+            let title = self.store.raw_title(chat)?;
+            if self.store.chat_kind(chat)? == Some(ChatKind::Group) && !title.is_empty() {
+                self.send(
+                    chat,
+                    Body::ChatMeta {
+                        title,
+                        avatar: None,
+                    },
+                )?;
+            }
         }
         Ok(())
+    }
+
+    /// Makes sure this device is in the team chat and that everybody who
+    /// has opened Trillo is too. The first person on a server creates it;
+    /// afterwards every member's client adds newcomers as they show up
+    /// (whoever commits first wins, the others find them already there).
+    /// So the team shares MLS keys, and a call key, without a passphrase.
+    /// Returns whether the chat list changed.
+    pub fn ensure_team(&mut self) -> ClientResult<bool> {
+        let (team, created) = match self.store.team_chat()? {
+            Some(team) => (team, false),
+            None => match self.create_chat(ChatKind::Team, &[], None) {
+                Ok(team) => (team, true),
+                // Somebody else's: their client will add this device.
+                Err(ClientError::Api(ApiError::Status { status: 409, .. })) => return Ok(false),
+                Err(e) => return Err(e),
+            },
+        };
+        let present: Vec<UserId> = self
+            .mls
+            .members(&team)?
+            .into_iter()
+            .map(|i| i.user_id)
+            .collect();
+        let missing: Vec<UserId> = self
+            .store
+            .users()?
+            .into_iter()
+            .map(|u| u.id)
+            .filter(|u| u.as_str() != self.me() && !present.contains(u))
+            .collect();
+        if missing.is_empty() {
+            return Ok(created);
+        }
+        match self.add_members(&team, &missing) {
+            Ok(()) => Ok(true),
+            // Registered but not started yet: their first start announces
+            // them again.
+            Err(ClientError::NotReady) => Ok(created),
+            Err(e) => Err(e),
+        }
     }
 
     /// Removes colleagues (all their devices) from a chat.
@@ -543,7 +621,8 @@ impl Client {
                 }
                 Err(e) if e.status() == Some(409) && attempt + 1 < COMMIT_ATTEMPTS => {
                     self.mls.discard_pending(chat)?;
-                    self.sync()?;
+                    let caught_up = self.sync()?;
+                    self.deferred.extend(caught_up);
                 }
                 Err(e) => {
                     self.mls.discard_pending(chat)?;
@@ -663,6 +742,15 @@ impl Client {
     /// The end-to-end key for a call in this chat.
     pub fn call_key(&self, chat: &str) -> ClientResult<[u8; CALL_KEY_LEN]> {
         Ok(self.mls.call_key(chat, chat)?)
+    }
+}
+
+/// "Marco è entrato nel team", "Marco e Luca sono entrati nel team".
+fn joined_team(names: &[String]) -> String {
+    match names {
+        [] => "Il team è cambiato".into(),
+        [one] => format!("{one} è entrato nel team"),
+        [rest @ .., last] => format!("{} e {last} sono entrati nel team", rest.join(", ")),
     }
 }
 

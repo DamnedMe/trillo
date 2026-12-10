@@ -402,7 +402,7 @@ impl Ui {
                     .chats
                     .iter()
                     .find(|c| c.id == chat)
-                    .filter(|c| c.kind == ChatKind::Group)
+                    .filter(|c| c.kind != ChatKind::Direct)
                     .map(|c| format!(" in {}", c.title))
                     .unwrap_or_default();
                 self.toast(&format!("{name} ti ha mandato un trillo{title}"));
@@ -498,7 +498,7 @@ impl Ui {
     }
 
     fn chat_item(&self, c: &ChatSummary, open: bool) -> ChatItem {
-        let group = c.kind == ChatKind::Group;
+        let group = c.kind != ChatKind::Direct;
         let (hue_id, presence) = match (group, self.other_member(c)) {
             (false, Some(u)) => (u.id.clone(), presence_dot(u.presence)),
             _ => (c.id.clone(), -1),
@@ -531,7 +531,7 @@ impl Ui {
                 ..Default::default()
             };
         };
-        let group = c.kind == ChatKind::Group;
+        let group = c.kind != ChatKind::Direct;
         let other = self.other_member(c);
         let subtitle = if group {
             let online = c
@@ -563,6 +563,7 @@ impl Ui {
                 .unwrap_or(&c.id)),
             presence: other.map(|u| presence_dot(u.presence)).unwrap_or(-1),
             group,
+            team: c.kind == ChatKind::Team,
             active: c.active,
             messages,
         }
@@ -836,7 +837,7 @@ impl Ui {
             .chats
             .iter()
             .find(|c| c.id == chat)
-            .is_some_and(|c| c.kind == ChatKind::Group);
+            .is_some_and(|c| c.kind != ChatKind::Direct);
         let members = self
             .chats
             .iter()

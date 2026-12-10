@@ -203,7 +203,7 @@ component Pane inherits Card {
                     spacing: root.compact ? 4px : 8px;
                     padding-top: 16px;
                     padding-bottom: 16px;
-                    if root.data.group && root.data.active: IconButton { icon: Icons.users; label: "Persone del gruppo"; size: root.compact ? 36px : 40px; clicked => { root.members(); } }
+                    if root.data.group && !root.data.team && root.data.active: IconButton { icon: Icons.users; label: "Persone del gruppo"; size: root.compact ? 36px : 40px; clicked => { root.members(); } }
                     IconButton { icon: Icons.phone; label: "Chiamata"; size: root.compact ? 36px : 40px; clicked => { root.call(false); } }
                     IconButton { icon: Icons.video; label: "Videochiamata"; size: root.compact ? 36px : 40px; clicked => { root.call(true); } }
                     trillo-btn := Rectangle {

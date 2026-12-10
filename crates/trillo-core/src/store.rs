@@ -15,6 +15,9 @@ use crate::content::{Body, Content, MessageId};
 
 pub type StoreResult<T> = Result<T, rusqlite::Error>;
 
+/// What the team chat is called everywhere.
+pub const TEAM_TITLE: &str = "Team";
+
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS account (
   id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -313,7 +316,9 @@ impl Store {
         rows.into_iter()
             .map(|mut c| {
                 c.members = self.members(&c.id)?;
-                if c.kind == ChatKind::Direct || c.title.is_empty() {
+                if c.kind == ChatKind::Team {
+                    c.title = TEAM_TITLE.into();
+                } else if c.kind == ChatKind::Direct || c.title.is_empty() {
                     let others: Vec<String> = c
                         .members
                         .iter()
@@ -343,6 +348,38 @@ impl Store {
             .prepare("SELECT user_id FROM chat_members WHERE chat_id = ?1 ORDER BY user_id")?;
         let rows = stmt.query_map([chat], |r| r.get(0))?;
         rows.collect()
+    }
+
+    /// The name a group was given (empty if none), before any fallback.
+    pub fn raw_title(&self, chat: &str) -> StoreResult<String> {
+        Ok(self
+            .db
+            .query_row("SELECT title FROM chats WHERE id = ?1", [chat], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    /// The team chat (everybody on the server), once this device is in it.
+    pub fn team_chat(&self) -> StoreResult<Option<ChatId>> {
+        self.db
+            .query_row(
+                "SELECT id FROM chats WHERE kind = 'team' AND active = 1 LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+    }
+
+    /// The kind of a chat this device knows.
+    pub fn chat_kind(&self, chat: &str) -> StoreResult<Option<ChatKind>> {
+        self.db
+            .query_row("SELECT kind FROM chats WHERE id = ?1", [chat], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()
+            .map(|k| k.map(|k| kind_from(&k)))
     }
 
     /// The direct chat with this colleague, if there is one.
@@ -427,6 +464,15 @@ impl Store {
                 Ok(false)
             }
             _ => {
+                // A first title (the chat was just created, or this device
+                // was just added) or the same one again is not news.
+                if let Body::ChatMeta { title, .. } = &content.body {
+                    let current = self.raw_title(chat)?;
+                    if current.is_empty() || &current == title {
+                        self.set_title(chat, title)?;
+                        return Ok(false);
+                    }
+                }
                 let inserted = self.db.execute(
                     "INSERT OR IGNORE INTO messages (chat_id, id, seq, sender, at, body) \
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -634,14 +680,15 @@ fn kind_name(k: ChatKind) -> &'static str {
     match k {
         ChatKind::Direct => "direct",
         ChatKind::Group => "group",
+        ChatKind::Team => "team",
     }
 }
 
 fn kind_from(s: &str) -> ChatKind {
-    if s == "direct" {
-        ChatKind::Direct
-    } else {
-        ChatKind::Group
+    match s {
+        "direct" => ChatKind::Direct,
+        "team" => ChatKind::Team,
+        _ => ChatKind::Group,
     }
 }
 

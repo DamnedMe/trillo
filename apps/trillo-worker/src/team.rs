@@ -337,6 +337,12 @@ impl Team {
             return Err(bad("troppi key package in una volta"));
         }
         let sql = self.sql();
+        let first_upload = query(
+            &sql,
+            "SELECT 1 FROM key_packages WHERE device_id = ? LIMIT 1",
+            vec![caller.device.clone().into()],
+        )?
+        .is_empty();
         for kp in body.key_packages {
             if kp.len() > 16 * 1024 {
                 return Err(bad("key package troppo grande"));
@@ -355,6 +361,11 @@ impl Team {
                 "INSERT INTO key_packages(device_id, data, last_resort) VALUES (?, ?, 1)",
                 vec![caller.device.clone().into(), kp.into()],
             )?;
+        }
+        // A new device can be added to chats only from now on: tell the
+        // others again, so the team chat picks it up straight away.
+        if first_upload {
+            self.announce_user(caller)?;
         }
         ok_json(&KeyPackageCount {
             remaining: self.key_package_count(&caller.device)?,
@@ -415,6 +426,13 @@ impl Team {
     fn create_chat(&self, caller: &Caller, body: CreateChat) -> ApiResult<Response> {
         let chat = format!("c_{}", hex(&random_bytes(8)));
         let sql = self.sql();
+        // One team chat per server. The object handles one request at a
+        // time, so checking first is enough.
+        if body.kind == ChatKind::Team
+            && !query(&sql, "SELECT id FROM chats WHERE kind = 'team'", vec![])?.is_empty()
+        {
+            return Err(ApiError(409, "il gruppo del team esiste già"));
+        }
         sql.exec(
             "INSERT INTO chats(id, kind, epoch, created_by, created_at) VALUES (?, ?, 0, ?, ?)",
             vec![
@@ -491,6 +509,9 @@ impl Team {
             .ok_or(ApiError(404, "conversazione inesistente"))?;
         if !info.members.contains(&caller.user) {
             return Err(ApiError(403, "non fai parte di questa conversazione"));
+        }
+        if info.kind == ChatKind::Team && !body.remove_members.is_empty() {
+            return Err(ApiError(403, "dal gruppo del team non si toglie nessuno"));
         }
         let sql = self.sql();
         let mut epoch = info.epoch;
@@ -850,13 +871,14 @@ fn kind_name(k: ChatKind) -> &'static str {
     match k {
         ChatKind::Direct => "direct",
         ChatKind::Group => "group",
+        ChatKind::Team => "team",
     }
 }
 
 fn kind_from(s: &str) -> ChatKind {
-    if s == "direct" {
-        ChatKind::Direct
-    } else {
-        ChatKind::Group
+    match s {
+        "direct" => ChatKind::Direct,
+        "team" => ChatKind::Team,
+        _ => ChatKind::Group,
     }
 }

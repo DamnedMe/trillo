@@ -129,6 +129,10 @@ pub enum ChatKind {
     /// Two people.
     Direct,
     Group,
+    /// Everybody on the server, one per server. The first person to sign in
+    /// creates it; members' clients add newcomers by themselves, so the team
+    /// shares MLS keys (and a call key) without anyone typing a secret.
+    Team,
 }
 
 /// Creates an empty conversation with only you in it. The others join
