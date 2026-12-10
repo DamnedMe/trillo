@@ -17,9 +17,12 @@ mod calendar;
 mod call;
 mod chat;
 mod config;
+mod emoji;
+mod emoji_font;
 mod engine;
 mod identity;
 mod notify;
+mod picker;
 mod settings;
 mod setup;
 mod update;
@@ -28,6 +31,7 @@ mod voice;
 slint::include_modules!();
 
 fn main() -> anyhow::Result<()> {
+    emoji_font::install();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),

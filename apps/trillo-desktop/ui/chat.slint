@@ -30,6 +30,15 @@ export struct PollOption {
     mine: bool,
 }
 
+// One emoji under a message: how many put it, and whether I did.
+export struct Reaction {
+    emoji: string,
+    count: int,
+    mine: bool,
+    // "Anna e Luca", shown under the pointer.
+    who: string,
+}
+
 export struct MessageItem {
     id: string,
     // 0 text, 1 file, 2 voice, 3 poll, 4 system line, 5 trillo, 6 call,
@@ -54,7 +63,10 @@ export struct MessageItem {
     file-name: string,
     file-info: string,
     file-ext: string,
-    reactions: string,
+    reactions: [Reaction],
+    // A message of only emoji is shown large, without a bubble: the font
+    // size in pixels, or 0 for a normal message.
+    jumbo: int,
     poll-options: [PollOption],
     poll-info: string,
     // "Letto da 3" under my last message.
@@ -335,18 +347,25 @@ export component ChatRow inherits Rectangle {
     }
 }
 
-// Reply and like, shown while the pointer is on a bubble (or on them).
+// Reply and react, shown while the pointer is on a bubble (or on them).
 component Actions inherits HorizontalLayout {
     in property <bool> show;
     callback reply();
-    callback react(string);
+    // The quick reactions, above this point.
+    callback reactions(Point);
     callback more(Point);
     alignment: center;
     spacing: 4px;
     opacity: show || reply-btn.hovered || like-btn.hovered || more-btn.hovered ? 1 : 0;
     animate opacity { duration: Theme.quick; }
     reply-btn := IconButton { icon: Icons.reply; label: "Rispondi"; size: 28px; tint: Theme.muted; clicked => { root.reply(); } }
-    like-btn := IconButton { icon: Icons.smile; label: "Mi piace"; size: 28px; tint: Theme.muted; clicked => { root.react("👍"); } }
+    like-btn := IconButton {
+        icon: Icons.smile;
+        label: "Reagisci";
+        size: 28px;
+        tint: Theme.muted;
+        clicked => { root.reactions({ x: self.absolute-position.x + self.width / 2, y: self.absolute-position.y }); }
+    }
     more-btn := IconButton {
         icon: Icons.more;
         label: "Altro";
@@ -363,6 +382,8 @@ export component Bubble inherits Rectangle {
     callback vote(int);
     callback file-clicked();
     callback react(string);
+    // Open the quick reactions above a point in window coordinates.
+    callback reactions(Point);
     callback reply();
     // Play or pause, and jump within a voice message (0 to 1).
     callback voice();
@@ -539,7 +560,7 @@ export component Bubble inherits Rectangle {
             if !root.m.deleted && root.m.mine: Actions {
                 show: hover.has-hover;
                 reply => { root.reply(); }
-                react(e) => { root.react(e); }
+                reactions(p) => { root.reactions(p); }
                 more(p) => { root.menu(p); }
             }
             VerticalLayout {
@@ -552,9 +573,11 @@ export component Bubble inherits Rectangle {
                     font-weight: 600;
                 }
                 bubble := Rectangle {
+                    // Only emoji: large, on the background, without a bubble.
+                    property <bool> jumbo: root.m.kind == 0 && root.m.jumbo > 0;
                     border-radius: 18px;
-                    background: root.m.mine ? Theme.bubble-mine : Theme.bubble-other;
-                    property <color> ink: root.m.mine ? Theme.bubble-mine-text : Theme.text;
+                    background: jumbo ? transparent : root.m.mine ? Theme.bubble-mine : Theme.bubble-other;
+                    property <color> ink: jumbo ? Theme.text : root.m.mine ? Theme.bubble-mine-text : Theme.text;
                     property <color> soft: root.m.mine ? (Theme.dark ? #18181B99 : #FFFFFFA6) : Theme.muted;
                     hover := TouchArea {
                         mouse-cursor: root.m.kind == 1 ? MouseCursor.pointer : MouseCursor.default;
@@ -569,9 +592,9 @@ export component Bubble inherits Rectangle {
                         }
                     }
                     VerticalLayout {
-                        padding: 12px;
-                        padding-top: 9px;
-                        padding-bottom: 9px;
+                        padding: bubble.jumbo ? 2px : 12px;
+                        padding-top: bubble.jumbo ? 0px : 9px;
+                        padding-bottom: bubble.jumbo ? 0px : 9px;
                         spacing: 6px;
                         if root.m.forwarded != "": HorizontalLayout {
                             spacing: 4px;
@@ -593,7 +616,8 @@ export component Bubble inherits Rectangle {
                             text: root.m.deleted ? "Messaggio eliminato" : root.m.text;
                             color: root.m.deleted ? bubble.soft : bubble.ink;
                             font-italic: root.m.deleted;
-                            font-size: 14px;
+                            font-size: bubble.jumbo ? root.m.jumbo * 1px : 14px;
+                            horizontal-alignment: bubble.jumbo && root.m.mine ? right : left;
                             wrap: word-wrap;
                         }
                         if root.m.kind == 1: HorizontalLayout {
@@ -701,18 +725,40 @@ export component Bubble inherits Rectangle {
                         }
                     }
                 }
-                if root.m.reactions != "": HorizontalLayout {
+                // Reactions: one chip each; a click adds mine or takes it back.
+                if root.m.reactions.length > 0: HorizontalLayout {
                     alignment: root.m.mine ? end : start;
-                    Rectangle {
-                        height: 22px;
-                        border-radius: 11px;
-                        background: Theme.card;
+                    spacing: 4px;
+                    for r in root.m.reactions: Rectangle {
+                        height: 26px;
+                        border-radius: 13px;
+                        background: r.mine ? Theme.button-hover : chip-touch.has-hover ? Theme.card2-hover : Theme.card;
                         border-width: 1px;
-                        border-color: Theme.line;
+                        border-color: r.mine ? Theme.text : Theme.line;
+                        animate background { duration: Theme.quick; }
+                        accessible-role: button;
+                        accessible-label: r.emoji + " " + r.who;
+                        accessible-action-default => { root.react(r.emoji); }
                         HorizontalLayout {
                             padding-left: 8px;
                             padding-right: 8px;
-                            Text { text: root.m.reactions; font-size: 12px; color: Theme.text; vertical-alignment: center; }
+                            spacing: 4px;
+                            Text { text: r.emoji; font-size: 14px; vertical-alignment: center; }
+                            if r.count > 1: Text { text: r.count; font-size: 11px; font-weight: 600; color: Theme.text; vertical-alignment: center; }
+                        }
+                        chip-touch := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.react(r.emoji); }
+                        }
+                        // Who put it, while the pointer is on the chip.
+                        if chip-touch.has-hover: Rectangle {
+                            x: root.m.mine ? parent.width - self.width : 0;
+                            y: -26px;
+                            width: who.preferred-width + 16px;
+                            height: 22px;
+                            border-radius: 11px;
+                            background: Theme.button-on;
+                            who := Text { text: r.who; color: Theme.button-on-text; font-size: 11px; font-weight: 500; }
                         }
                     }
                 }
@@ -730,7 +776,7 @@ export component Bubble inherits Rectangle {
             if !root.m.deleted && !root.m.mine: Actions {
                 show: hover.has-hover;
                 reply => { root.reply(); }
-                react(e) => { root.react(e); }
+                reactions(p) => { root.reactions(p); }
                 more(p) => { root.menu(p); }
             }
         }

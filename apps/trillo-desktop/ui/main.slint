@@ -3,9 +3,10 @@
 
 import { Theme } from "theme.slint";
 import { Icons, Icon, Logo, Island } from "widgets.slint";
-import { ChatItem, MessageItem, PaneData, Colleague, PollOption, Palette, Avatar, IconButton, Card, ChatRow, Bubble, VoiceState } from "chat.slint";
+import { ChatItem, MessageItem, Reaction, PaneData, Colleague, PollOption, Palette, Avatar, IconButton, Card, ChatRow, Bubble, VoiceState } from "chat.slint";
 import { WidgetTitle, Dialog, MenuRow, PillButton, LineInput } from "kit.slint";
 import { Cal, CalendarTab, EventDialog, PlanDialog, NextMeeting } from "calendar.slint";
+import { Emo, EmojiTarget, EmojiPicker, ReactionBar } from "emoji.slint";
 
 export { VoiceState }
 
@@ -20,7 +21,7 @@ export struct MessageMenu {
     forwardable: bool,
 }
 
-export { ChatItem, MessageItem, PaneData, Colleague, PollOption }
+export { ChatItem, MessageItem, Reaction, PaneData, Colleague, PollOption }
 
 import "fonts/Inter-400.ttf";
 import "fonts/Inter-500.ttf";
@@ -88,7 +89,16 @@ component Composer inherits Rectangle {
     callback record();
     callback stop-record(bool);
     callback escape();
+    // Open the emoji picker above a point in window coordinates.
+    callback emoji(Point);
     public function focus-input() { input.focus(); }
+    // Puts an emoji where the cursor is (or was, before the picker opened).
+    public function insert(emoji: string) {
+        root.cursor = input.cursor-position-byte-offset;
+        input.text = Emo.insert(input.text, root.cursor, emoji);
+        input.set-selection-offsets(root.cursor + Emo.byte-length(emoji), root.cursor + Emo.byte-length(emoji));
+    }
+    property <int> cursor;
     height: max(48px, min(140px, input.preferred-height + 26px));
     border-radius: 24px;
     background: Theme.dark ? #FFFFFF0F : #FFFFFFCC;
@@ -153,18 +163,32 @@ component Composer inherits Rectangle {
         }
         VerticalLayout {
             alignment: end;
-            // Empty composer: the microphone; with text: send.
-            IconButton {
-                icon: input.text == "" ? Icons.mic : Icons.send;
-                label: input.text == "" ? "Registra un messaggio vocale" : "Invia";
-                size: 38px;
-                on: input.text != "";
-                tint: Theme.muted;
-                clicked => {
-                    if (input.text == "") {
-                        root.record();
-                    } else {
-                        root.send();
+            HorizontalLayout {
+                spacing: 2px;
+                IconButton {
+                    icon: Icons.smile;
+                    label: "Emoji";
+                    size: 38px;
+                    tint: Theme.muted;
+                    clicked => {
+                        if (root.enabled) {
+                            root.emoji({ x: self.absolute-position.x + self.width / 2, y: self.absolute-position.y });
+                        }
+                    }
+                }
+                // Empty composer: the microphone; with text: send.
+                IconButton {
+                    icon: input.text == "" ? Icons.mic : Icons.send;
+                    label: input.text == "" ? "Registra un messaggio vocale" : "Invia";
+                    size: 38px;
+                    on: input.text != "";
+                    tint: Theme.muted;
+                    clicked => {
+                        if (input.text == "") {
+                            root.record();
+                        } else {
+                            root.send();
+                        }
                     }
                 }
             }
@@ -243,6 +267,20 @@ component Pane inherits Card {
             composer.focus-input();
         }
     }
+    // An emoji from the picker for this composer, and the keyboard back
+    // when the picker closes (two numbers: both can change at once).
+    in property <int> emoji-seq;
+    in property <int> focus-seq;
+    in property <bool> emoji-mine;
+    in property <string> emoji-text;
+    changed emoji-seq => {
+        if (root.emoji-mine) { composer.insert(root.emoji-text); }
+    }
+    changed focus-seq => {
+        if (root.emoji-mine) { composer.focus-input(); }
+    }
+    callback emoji(Point);
+    callback reactions(string, Point);
     callback send(string);
     callback record();
     callback stop-record(bool);
@@ -368,6 +406,7 @@ component Pane inherits Card {
                         vote(i) => { root.vote(m.id, i); }
                         file-clicked => { root.file(m.id); }
                         react(e) => { root.react(m.id, e); }
+                        reactions(p) => { root.reactions(m.id, p); }
                         reply => { root.reply(m.id); }
                         voice => { root.voice(m.id); }
                         seek(f) => { root.seek(m.id, f); }
@@ -454,6 +493,7 @@ component Pane inherits Card {
                 }
                 attach => { root.attach(); }
                 poll => { root.new-poll(); }
+                emoji(p) => { root.emoji(p); }
                 record => { root.record(); }
                 stop-record(send) => {
                     root.stop-record(send);
@@ -579,6 +619,32 @@ export component MainWindow inherits Window {
         interval: 45ms;
         running: root.shake-step > 0;
         triggered => { root.shake-step -= 1; }
+    }
+
+    // The emoji picker, for a composer or for a reaction, and the quick
+    // reactions of one message (id empty: closed).
+    property <bool> picker-open: false;
+    property <EmojiTarget> picker-for;
+    property <EmojiTarget> reacting;
+    // An emoji for one composer, put at the cursor when the number changes;
+    // the other number gives that composer the keyboard back.
+    property <int> emoji-seq;
+    property <int> focus-seq;
+    property <int> emoji-pane: -1;
+    property <string> emoji-text;
+    function open-picker(pane: int, id: string, at: Point) {
+        Emo.query = "";
+        Emo.tab = 0;
+        Emo.show(0, "");
+        root.picker-for = { pane: pane, id: id, at: at };
+        root.picker-open = true;
+    }
+    function close-picker() {
+        root.picker-open = false;
+        if (root.picker-for.id == "") {
+            root.emoji-pane = root.picker-for.pane;
+            root.focus-seq += 1;
+        }
     }
 
     property <bool> new-chat-open: false;
@@ -852,6 +918,12 @@ export component MainWindow inherits Window {
                     fill-seq: root.fill-seq;
                     fill-mine: root.fill-pane == i;
                     fill-text: root.fill-text;
+                    emoji-seq: root.emoji-seq;
+                    focus-seq: root.focus-seq;
+                    emoji-mine: root.emoji-pane == i;
+                    emoji-text: root.emoji-text;
+                    emoji(at) => { root.open-picker(i, "", at); }
+                    reactions(id, at) => { root.reacting = { pane: i, id: id, at: at }; }
                     record => { root.record(i); }
                     stop-record(s) => { root.stop-record(i, s); }
                     voice(id) => { root.voice(i, id); }
@@ -1125,10 +1197,22 @@ export component MainWindow inherits Window {
         }
     }
 
-    // Message menu
+    // Message menu, with the quick reactions above it
     if root.msg-menu.id != "": Rectangle {
         TouchArea { clicked => { root.msg-menu.id = ""; } }
-        Rectangle {
+        ReactionBar {
+            x: min(mcard.x, root.width - self.width - 8px);
+            y: mcard.y - self.height - 6px >= 8px ? mcard.y - self.height - 6px : mcard.y + mcard.height + 6px;
+            pick(e) => {
+                root.react(root.msg-menu.pane, root.msg-menu.id, e);
+                root.msg-menu.id = "";
+            }
+            more => {
+                root.open-picker(root.msg-menu.pane, root.msg-menu.id, { x: self.x + self.width / 2, y: self.y + self.height });
+                root.msg-menu.id = "";
+            }
+        }
+        mcard := Rectangle {
             x: min(root.msg-menu.at.x, root.width - self.width - 8px);
             y: min(root.msg-menu.at.y, root.height - self.height - 8px);
             width: 210px;
@@ -1147,6 +1231,45 @@ export component MainWindow inherits Window {
                 if root.msg-menu.editable: MenuRow { icon: Icons.pencil; label: "Modifica"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "edit"); root.msg-menu.id = ""; } }
                 if root.msg-menu.mine: MenuRow { icon: Icons.trash; label: "Elimina per tutti"; danger: true; clicked => { root.deleting = root.msg-menu; root.msg-menu.id = ""; } }
             }
+        }
+    }
+
+    // Quick reactions, from the face next to a message
+    if root.reacting.id != "": Rectangle {
+        TouchArea { clicked => { root.reacting.id = ""; } }
+        ReactionBar {
+            x: max(8px, min(root.reacting.at.x - self.width / 2, root.width - self.width - 8px));
+            y: root.reacting.at.y - self.height - 6px >= 8px ? root.reacting.at.y - self.height - 6px : root.reacting.at.y + 34px;
+            pick(e) => {
+                root.react(root.reacting.pane, root.reacting.id, e);
+                root.reacting.id = "";
+            }
+            more => {
+                root.open-picker(root.reacting.pane, root.reacting.id, { x: self.x + self.width / 2, y: self.y + self.height });
+                root.reacting.id = "";
+            }
+        }
+    }
+
+    // Emoji picker: above the point it was asked from, or below when there
+    // is no room.
+    if root.picker-open: Rectangle {
+        TouchArea { clicked => { root.close-picker(); } }
+        EmojiPicker {
+            x: max(8px, min(root.picker-for.at.x - self.width / 2, root.width - self.width - 8px));
+            y: root.picker-for.at.y - self.height - 8px >= 8px ? root.picker-for.at.y - self.height - 8px : min(root.picker-for.at.y + 8px, root.height - self.height - 8px);
+            pick(e) => {
+                if (root.picker-for.id != "") {
+                    root.react(root.picker-for.pane, root.picker-for.id, e);
+                    root.close-picker();
+                } else {
+                    // Stays open: more than one emoji in a row.
+                    root.emoji-text = e;
+                    root.emoji-pane = root.picker-for.pane;
+                    root.emoji-seq += 1;
+                }
+            }
+            dismiss => { root.close-picker(); }
         }
     }
 

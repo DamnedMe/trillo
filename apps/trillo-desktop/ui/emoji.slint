@@ -1,0 +1,279 @@
+// The emoji picker: search in Italian, "Recenti" and nine groups. The same
+// card serves the composer (emoji go into the text) and reactions.
+//
+// Emoji are plain text: the app's colour font draws them (emoji_font.rs).
+
+import { Theme } from "theme.slint";
+import { Icons, Icon } from "widgets.slint";
+
+export struct EmojiCell {
+    text: string,
+    label: string,
+}
+
+export struct EmojiTab {
+    icon: string,
+    label: string,
+}
+
+// Where a picker or the reactions bar opens, and what for: a composer
+// (id empty) or the message `id`.
+export struct EmojiTarget {
+    pane: int,
+    id: string,
+    at: Point,
+}
+
+export global Emo {
+    // What the tab or the search shows.
+    in property <[EmojiCell]> cells;
+    in property <[EmojiTab]> tabs;
+    // The first reactions offered on a message.
+    in property <[string]> quick;
+    // 0 "Recenti", then the groups.
+    in-out property <int> tab: 0;
+    in-out property <string> query;
+    // Fills `cells` for a tab or, when the text is not empty, a search.
+    callback show(int, string);
+    // An emoji was chosen: it goes to the front of "Recenti".
+    callback used(string);
+    // The text with an emoji put at a byte offset, and an emoji's length.
+    pure callback insert(string, int, string) -> string;
+    pure callback byte-length(string) -> int;
+}
+
+export component EmojiPicker inherits Rectangle {
+    callback pick(string);
+    callback dismiss();
+    // Nine per row; one touch area for the whole grid keeps it light.
+    property <length> cell: 38px;
+    property <int> per-row: 9;
+    property <int> at-col: touch.has-hover ? floor(touch.mouse-x / root.cell) : -1;
+    property <int> at-row: touch.has-hover ? floor((touch.mouse-y - view.offset) / root.cell) : -1;
+    property <EmojiCell> hovered: at-col >= 0 && at-col < per-row && at-row >= 0 ? Emo.cells[at-row * per-row + at-col] : { };
+
+    width: 2 * 12px + per-row * cell;
+    height: 400px;
+    border-radius: 20px;
+    background: Theme.menu;
+    border-width: 1px;
+    border-color: Theme.line;
+    drop-shadow-blur: 32px;
+    drop-shadow-offset-y: 10px;
+    drop-shadow-color: #00000040;
+    init => { search.focus(); }
+    // Clicks on the card do not close it.
+    TouchArea { }
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+
+        // Search
+        Rectangle {
+            height: 38px;
+            border-radius: 12px;
+            background: Theme.card2;
+            border-width: 1px;
+            border-color: search.has-focus ? Theme.text : Theme.line;
+            animate border-color { duration: Theme.quick; }
+            Icon { x: 12px; name: Icons.search; width: 15px; height: 15px; stroke: Theme.muted; }
+            TouchArea { mouse-cursor: MouseCursor.text; clicked => { search.focus(); } }
+            FocusScope {
+                capture-key-pressed(e) => {
+                    if (e.text == Key.Escape) {
+                        root.dismiss();
+                        return accept;
+                    }
+                    reject
+                }
+                search := TextInput {
+                    x: 36px;
+                    width: parent.width - 48px;
+                    vertical-alignment: center;
+                    single-line: true;
+                    color: Theme.text;
+                    font-size: 13px;
+                    selection-background-color: Theme.dark ? #FFFFFF40 : #18181B30;
+                    text <=> Emo.query;
+                    accessible-label: "Cerca un'emoji";
+                    edited => {
+                        Emo.show(Emo.tab, self.text);
+                        view.offset = 0;
+                    }
+                    // Enter takes the first one found and goes back to writing.
+                    accepted => {
+                        if (Emo.cells.length > 0) {
+                            Emo.used(Emo.cells[0].text);
+                            root.pick(Emo.cells[0].text);
+                            root.dismiss();
+                        }
+                    }
+                }
+            }
+            if Emo.query == "": Text { x: 36px; text: "Cerca un'emoji"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+        }
+
+        // Tabs
+        HorizontalLayout {
+            height: 32px;
+            spacing: 2px;
+            for t[i] in Emo.tabs: Rectangle {
+                horizontal-stretch: 1;
+                border-radius: 9px;
+                background: Emo.query == "" && Emo.tab == i ? Theme.button-hover : tab-touch.has-hover ? Theme.card2 : transparent;
+                animate background { duration: Theme.quick; }
+                accessible-role: tab;
+                accessible-label: t.label;
+                if t.icon == "": Icon { name: Icons.clock; width: 16px; height: 16px; stroke: Theme.text; }
+                if t.icon != "": Text { text: t.icon; font-size: 17px; horizontal-alignment: center; vertical-alignment: center; }
+                tab-touch := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        Emo.query = "";
+                        Emo.tab = i;
+                        Emo.show(i, "");
+                        view.offset = 0;
+                    }
+                }
+            }
+        }
+
+        // Grid. It scrolls by itself, so that what is under the pointer is
+        // right also after the wheel moved the sheet under a still mouse.
+        view := Rectangle {
+            // How far the sheet is scrolled: zero or negative.
+            property <length> offset: 0px;
+            animate offset { duration: 100ms; easing: ease-out; }
+            vertical-stretch: 1;
+            clip: true;
+            sheet := Rectangle {
+                y: view.offset;
+                height: max(view.height, ceil(Emo.cells.length / root.per-row) * root.cell);
+                Rectangle {
+                    visible: root.hovered.text != "";
+                    x: root.at-col * root.cell;
+                    y: root.at-row * root.cell;
+                    width: root.cell;
+                    height: root.cell;
+                    border-radius: 10px;
+                    background: Theme.button-hover;
+                }
+                for c[i] in Emo.cells: Text {
+                    x: mod(i, root.per-row) * root.cell;
+                    y: floor(i / root.per-row) * root.cell;
+                    width: root.cell;
+                    height: root.cell;
+                    text: c.text;
+                    font-size: 22px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    accessible-role: button;
+                    accessible-label: c.label;
+                }
+            }
+            touch := TouchArea {
+                mouse-cursor: root.hovered.text != "" ? MouseCursor.pointer : MouseCursor.default;
+                clicked => {
+                    if (root.hovered.text != "") {
+                        Emo.used(root.hovered.text);
+                        root.pick(root.hovered.text);
+                    }
+                }
+                scroll-event(e) => {
+                    view.offset = max(min(0px, view.height - sheet.height), min(0px, view.offset + e.delta-y));
+                    accept
+                }
+            }
+            // Edge fades instead of scrollbars.
+            Rectangle {
+                y: 0;
+                height: 16px;
+                background: @linear-gradient(180deg, Theme.menu 0%, Theme.menu.transparentize(1) 100%);
+                opacity: view.offset < 0 ? 1 : 0;
+                animate opacity { duration: Theme.quick; }
+            }
+            Rectangle {
+                y: parent.height - self.height;
+                height: 16px;
+                background: @linear-gradient(180deg, Theme.menu.transparentize(1) 0%, Theme.menu 100%);
+                opacity: view.offset > view.height - sheet.height ? 1 : 0;
+                animate opacity { duration: Theme.quick; }
+            }
+            if Emo.cells.length == 0: Text {
+                text: "Nessuna emoji per «" + Emo.query + "»";
+                color: Theme.muted;
+                font-size: 13px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        // What the pointer is on
+        Text {
+            height: 16px;
+            text: root.hovered.label != "" ? root.hovered.label : Emo.query != "" ? "Risultati" : Emo.tabs[Emo.tab].label;
+            color: Theme.muted;
+            font-size: 11px;
+            overflow: elide;
+        }
+    }
+}
+
+// The six quick reactions on a message, and "+" for all the others.
+export component ReactionBar inherits Rectangle {
+    callback pick(string);
+    callback more();
+    width: bar.preferred-width;
+    height: 48px;
+    border-radius: 24px;
+    background: Theme.menu;
+    border-width: 1px;
+    border-color: Theme.line;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #00000040;
+    TouchArea { }
+    bar := HorizontalLayout {
+        padding: 5px;
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 2px;
+        for e in Emo.quick: Rectangle {
+            width: 38px;
+            height: 38px;
+            border-radius: 19px;
+            background: quick-touch.has-hover ? Theme.button-hover : transparent;
+            accessible-role: button;
+            accessible-label: "Reagisci con " + e;
+            Text {
+                text: e;
+                // A little larger under the pointer.
+                font-size: quick-touch.has-hover ? 25px : 21px;
+                animate font-size { duration: 120ms; easing: ease-out; }
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            quick-touch := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    Emo.used(e);
+                    root.pick(e);
+                }
+            }
+        }
+        Rectangle {
+            width: 38px;
+            height: 38px;
+            border-radius: 19px;
+            background: more-touch.has-hover ? Theme.button-hover : Theme.button;
+            accessible-role: button;
+            accessible-label: "Altre emoji";
+            Icon { name: Icons.plus; width: 16px; height: 16px; stroke: Theme.text; }
+            more-touch := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.more(); }
+            }
+        }
+    }
+}

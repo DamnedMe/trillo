@@ -23,7 +23,7 @@ use crate::notify;
 use crate::settings::{self, Settings};
 use crate::voice::{self, Voice};
 use crate::{
-    Cal, ChatItem, Colleague, MainWindow, MessageItem, MessageMenu, PaneData, PollOption,
+    Cal, ChatItem, Colleague, MainWindow, MessageItem, MessageMenu, PaneData, PollOption, Reaction,
     WidgetFile,
 };
 
@@ -103,6 +103,7 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
     window.set_me_name(settings.name.clone().into());
     window.set_me_initials(initials(&settings.name).into());
     wire(&window);
+    crate::picker::wire(&window, settings::data_dir().join("emoji-recenti.txt"));
     let voice = Voice::new(&window);
     window.show()?;
 
@@ -1403,7 +1404,7 @@ impl Ui {
         let rows = self.message_items(chat, &messages, read_by_last);
         for p in self.panes.iter_mut().filter(|p| p.chat == chat) {
             p.raw = messages.clone();
-            sync_model(&p.model, rows.clone());
+            sync_model_by(&p.model, rows.clone(), same_message);
         }
         self.refresh_widgets();
     }
@@ -1467,21 +1468,16 @@ impl Ui {
                 time: clock(m.at).into(),
                 edited: m.edited,
                 deleted: m.deleted,
-                reactions: m
-                    .reactions
-                    .iter()
-                    .map(|(e, who)| {
-                        if who.len() > 1 {
-                            format!("{e} {}", who.len())
-                        } else {
-                            e.clone()
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join("  ")
-                    .into(),
                 ..Default::default()
             };
+            if !m.reactions.is_empty() {
+                let chips: Vec<Reaction> = m
+                    .reactions
+                    .iter()
+                    .map(|(emoji, who)| self.reaction(emoji, who))
+                    .collect();
+                item.reactions = ModelRc::new(VecModel::from(chips));
+            }
             match &m.content.body {
                 Body::Text {
                     text,
@@ -1491,6 +1487,10 @@ impl Ui {
                     item.kind = if system { 4 } else { 0 };
                     item.text = text.clone().into();
                     item.forwarded = forwarded_from.clone().unwrap_or_default().into();
+                    // Only emoji, on its own: shown large.
+                    if !system && !m.deleted && reply_to.is_none() && forwarded_from.is_none() {
+                        item.jumbo = crate::emoji::jumbo_size(text);
+                    }
                     if let Some(r) = reply_to.as_deref().and_then(|id| by_id.get(id)) {
                         let who = if r.sender == self.me {
                             "Tu".into()
@@ -1658,6 +1658,25 @@ impl Ui {
         out
     }
 
+    /// One emoji under a message: how many put it and who, me first.
+    fn reaction(&self, emoji: &str, who: &[String]) -> Reaction {
+        let mine = who.contains(&self.me);
+        let mut names: Vec<String> = who
+            .iter()
+            .filter(|id| **id != self.me)
+            .map(|id| self.name_of(id))
+            .collect();
+        if mine {
+            names.insert(0, "Tu".into());
+        }
+        Reaction {
+            emoji: emoji.into(),
+            count: who.len() as i32,
+            mine,
+            who: list_of(&names).into(),
+        }
+    }
+
     /// Latest poll and files of the focused chat, for the widgets column.
     fn refresh_widgets(&self) {
         let focused = self.window.get_focused_pane().max(0) as usize;
@@ -1724,13 +1743,30 @@ fn fill_file(item: &mut MessageItem, file: &FileRef) {
     item.file_ext = extension(&file.name).into();
 }
 
+/// "Anna", "Anna e Luca", "Anna, Luca e Sara".
+fn list_of(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} e {last}", first.join(", ")),
+    }
+}
+
 /// Replaces the rows that changed and appends new ones, so that existing
 /// bubbles keep their state and only new ones play the entry animation.
 fn sync_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
+    sync_model_by(model, rows, |a, b| a == b);
+}
+
+fn sync_model_by<T: Clone + 'static>(
+    model: &VecModel<T>,
+    rows: Vec<T>,
+    same: impl Fn(&T, &T) -> bool,
+) {
     let old = model.row_count();
     let keep = old.min(rows.len());
     for (i, row) in rows.iter().enumerate().take(keep) {
-        if model.row_data(i).as_ref() != Some(row) {
+        if !model.row_data(i).is_some_and(|shown| same(&shown, row)) {
             model.set_row_data(i, row.clone());
         }
     }
@@ -1743,6 +1779,27 @@ fn sync_model<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>)
             model.remove(i);
         }
     }
+}
+
+/// Whether two message rows show the same. The lists inside a row
+/// (reactions, poll options, sound bars) are new objects at every refresh
+/// and Slint compares them by identity: here they count by what they hold,
+/// so a bubble is redrawn only when something in it changed.
+fn same_message(shown: &MessageItem, new: &MessageItem) -> bool {
+    fn same_rows<T: PartialEq + 'static>(a: &ModelRc<T>, b: &ModelRc<T>) -> bool {
+        a.row_count() == b.row_count() && a.iter().zip(b.iter()).all(|(x, y)| x == y)
+    }
+    let mut new = new.clone();
+    if same_rows(&shown.reactions, &new.reactions) {
+        new.reactions = shown.reactions.clone();
+    }
+    if same_rows(&shown.poll_options, &new.poll_options) {
+        new.poll_options = shown.poll_options.clone();
+    }
+    if same_rows(&shown.waveform, &new.waveform) {
+        new.waveform = shown.waveform.clone();
+    }
+    *shown == new
 }
 
 pub fn initials(name: &str) -> String {
@@ -1857,6 +1914,37 @@ mod tests {
     fn hue_is_stable_and_bounded() {
         assert_eq!(hue("u_1"), hue("u_1"));
         assert!((0..6).contains(&hue("whatever")));
+    }
+
+    #[test]
+    fn names_are_listed_the_italian_way() {
+        let n = |names: &[&str]| list_of(&names.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(n(&[]), "");
+        assert_eq!(n(&["Tu"]), "Tu");
+        assert_eq!(n(&["Tu", "Anna"]), "Tu e Anna");
+        assert_eq!(n(&["Tu", "Anna", "Luca"]), "Tu, Anna e Luca");
+    }
+
+    #[test]
+    fn message_rows_compare_by_what_they_show() {
+        let row = |emoji: &str, count: i32| MessageItem {
+            id: "m1".into(),
+            text: "ciao".into(),
+            reactions: ModelRc::new(VecModel::from(vec![Reaction {
+                emoji: emoji.into(),
+                count,
+                mine: true,
+                who: "Tu".into(),
+            }])),
+            ..Default::default()
+        };
+        assert!(same_message(&row("👍", 1), &row("👍", 1)));
+        assert!(!same_message(&row("👍", 1), &row("👍", 2)));
+        assert!(!same_message(&row("👍", 1), &row("❤️", 1)));
+        assert!(!same_message(&row("👍", 1), &MessageItem::default()));
+        let mut edited = row("👍", 1);
+        edited.text = "ciao!".into();
+        assert!(!same_message(&row("👍", 1), &edited));
     }
 
     #[test]

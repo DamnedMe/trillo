@@ -15,5 +15,6 @@ In breve:
 - **Hosting**: server su Cloudflare Workers, chiamate su LiveKit Cloud (ADR 006).
 - **Installer** Slint per utente, senza amministratore, uguale su Windows e Linux (`trillo-installer`, ADR 009).
 - **Aggiornamenti automatici** firmati dalla CI e distribuiti dal server del team (`trillo-update`, ADR 010).
+- **Emoji** a colori con un font incluso nell'app, selettore con ricerca in italiano e reazioni (ADR 011).
 
 Le decisioni principali sono in [`adr/`](adr/).
