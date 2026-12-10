@@ -9,15 +9,26 @@
 //! - `LIVEKIT_URL` (plain variable): e.g. `wss://trillo-abc123.livekit.cloud`
 //! - `TRILLO_TEAM_SECRET`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` (secrets)
 //!
-//! Phase 3 adds the chat mailbox on Durable Objects and files on R2.
+//! The chat (phase 3) lives in the `Team` Durable Object, see `team.rs`.
 
 #![cfg(target_arch = "wasm32")]
+
+mod team;
 
 use trillo_protocol::{CALL_TOKEN_PATH, CallTokenRequest, TEAM_SECRET_HEADER};
 use worker::{Context, Date, Env, Request, Response, Result, RouteContext, Router, event};
 
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
+    let path = req.path();
+    if path.starts_with("/api/v1/") && path != CALL_TOKEN_PATH {
+        // Accounts, chats, events and files live in the team's Durable Object.
+        return env
+            .durable_object("TEAM")?
+            .get_by_name("team")?
+            .fetch_with_request(req)
+            .await;
+    }
     Router::new()
         .get("/health", |_, _| Response::ok("ok"))
         .post_async(CALL_TOKEN_PATH, call_token)

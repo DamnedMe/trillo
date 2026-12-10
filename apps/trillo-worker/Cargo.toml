@@ -16,3 +16,7 @@ crate-type = ["cdylib", "rlib"]
 trillo-protocol.workspace = true
 trillo-tokens.workspace = true
 worker = "0.9"
+wasm-bindgen = "0.2"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

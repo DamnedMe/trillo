@@ -5,8 +5,10 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod api;
+
 /// Version of the client/server protocol. Bump it on any breaking change.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// HTTP header that carries the team secret while accounts do not exist yet.
 pub const TEAM_SECRET_HEADER: &str = "x-trillo-team-secret";

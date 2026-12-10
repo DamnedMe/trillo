@@ -6768,6 +6768,7 @@ dependencies = [
 name = "trillo-protocol"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "serde",
  "serde_json",
 ]
@@ -6806,8 +6807,12 @@ dependencies = [
 name = "trillo-worker"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
  "trillo-protocol",
  "trillo-tokens",
+ "wasm-bindgen",
  "worker",
 ]
 

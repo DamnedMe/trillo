@@ -9,6 +9,15 @@ workers_dev = true
 [build]
 command = "cargo install -q \"worker-build@^0.9\" && worker-build --release"
 
+# The team's accounts, chats, event log and encrypted files (see src/team.rs).
+[[durable_objects.bindings]]
+name = "TEAM"
+class_name = "Team"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Team"]
+
 [vars]
 # Replaced at deploy time with the URL of your LiveKit Cloud project.
 LIVEKIT_URL = "wss://example.livekit.cloud"
