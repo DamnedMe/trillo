@@ -7,13 +7,17 @@
 //!     cargo test -p trillo-core --test server -- --nocapture
 //! ```
 
-use std::sync::mpsc;
+use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
-use trillo_core::client::{Client, Update};
+use trillo_core::client::{Client, LinkEnd, LinkProgress, LinkRequest, Update};
 use trillo_core::content::{Body, EventInfo, Rsvp};
 use trillo_core::live::{Live, Signal};
+use trillo_crypto::link::{LinkCode, LinkSecret};
 use trillo_protocol::api::ChatKind;
+
+/// One test at a time: each counts the people on the server.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -35,6 +39,7 @@ fn three_colleagues_chat_end_to_end() {
         eprintln!("TRILLO_TEST_SERVER non impostato: salto");
         return;
     };
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
     let mut anna = Client::register(dirs[0].path(), &url, &secret, "Anna", "PC").unwrap();
     let mut bruno = Client::register(dirs[1].path(), &url, &secret, "Bruno", "PC").unwrap();
@@ -382,4 +387,238 @@ fn three_colleagues_chat_end_to_end() {
     let anna = Client::open(dirs[0].path()).unwrap().unwrap();
     assert!(anna.messages(&direct, None, 50).unwrap().len() >= 3);
     eprintln!("ok: {} chat per Anna", anna.chats().unwrap().len());
+}
+
+fn texts(client: &Client, chat: &str) -> Vec<String> {
+    client
+        .messages(chat, None, 50)
+        .unwrap()
+        .into_iter()
+        .filter_map(|m| match m.content.body {
+            Body::Text { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The words the chat itself says ("X ha aggiunto Y").
+fn notices(client: &Client, chat: &str) -> usize {
+    client
+        .messages(chat, None, 50)
+        .unwrap()
+        .iter()
+        .filter(|m| m.sender.is_empty())
+        .count()
+}
+
+#[test]
+fn a_phone_is_linked_then_signed_out() {
+    let Some((url, secret)) = server() else {
+        eprintln!("TRILLO_TEST_SERVER non impostato: salto");
+        return;
+    };
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let dirs: Vec<_> = (0..4).map(|_| tempfile::tempdir().unwrap()).collect();
+    let mut elisa = Client::register(dirs[0].path(), &url, &secret, "Elisa", "PC").unwrap();
+    let mut fabio = Client::register(dirs[1].path(), &url, &secret, "Fabio", "PC").unwrap();
+    for c in [&mut elisa, &mut fabio] {
+        c.sync().unwrap();
+    }
+    let direct = elisa.open_direct(fabio.me()).unwrap();
+    elisa.send_text(&direct, "prima del telefono").unwrap();
+    let group = elisa
+        .create_chat(ChatKind::Group, &[fabio.me().to_string()], Some("Progetto"))
+        .unwrap();
+    fabio.sync().unwrap();
+    let fabio_notices = notices(&fabio, &direct);
+
+    // Somebody who knows the request but did not read the QR code: the
+    // server cannot tell, Elisa's computer can.
+    let offer = elisa.offer_link().unwrap();
+    assert_eq!(elisa.link_progress(&offer).unwrap(), LinkProgress::Waiting);
+    assert!(LinkRequest::begin(&url, "non-un-codice", "Telefono").is_err());
+    let guess = LinkCode {
+        link_id: offer.link_id.clone(),
+        secret: LinkSecret::generate(),
+    }
+    .encode();
+    let intruder = LinkRequest::begin(&url, &guess, "iPhone di Elisa").unwrap();
+    assert_eq!(elisa.link_progress(&offer).unwrap(), LinkProgress::Forged);
+    assert!(elisa.answer_link(&offer, true).is_err());
+    assert!(matches!(
+        intruder.collect(dirs[3].path()).unwrap(),
+        LinkEnd::Waiting
+    ));
+    assert_eq!(elisa.answer_link(&offer, false).unwrap(), None);
+    assert!(matches!(
+        intruder.collect(dirs[3].path()).unwrap(),
+        LinkEnd::Refused
+    ));
+
+    // The real phone, with a new code (the old one is spent).
+    assert!(LinkRequest::begin(&url, &offer.code(), "iPhone di Elisa").is_err());
+    let offer = elisa.offer_link().unwrap();
+    assert!(
+        offer
+            .address(&url)
+            .starts_with(&format!("{}/#collega=l_", url.trim_end_matches('/')))
+    );
+    let request = LinkRequest::begin(&url, &offer.code(), "iPhone di Elisa").unwrap();
+    assert!(
+        LinkRequest::begin(&url, &offer.code(), "Un altro").is_err(),
+        "un codice vale per un dispositivo solo"
+    );
+    match elisa.link_progress(&offer).unwrap() {
+        LinkProgress::Asked { device_name, code } => {
+            assert_eq!(device_name, "iPhone di Elisa");
+            assert_eq!(code, request.code());
+            assert_eq!(code.len(), 7, "{code}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(matches!(
+        request.collect(dirs[2].path()).unwrap(),
+        LinkEnd::Waiting
+    ));
+    let new_device = elisa.answer_link(&offer, true).unwrap().unwrap();
+    let LinkEnd::Linked(mut phone) = request.collect(dirs[2].path()).unwrap() else {
+        panic!("il telefono doveva essere collegato");
+    };
+    assert_eq!(phone.me(), elisa.me());
+    assert_eq!(phone.account().device_id, new_device);
+    assert_ne!(phone.account().token, elisa.account().token);
+    // The request is gone: nobody collects a second token with it.
+    assert!(request.collect(dirs[3].path()).is_err());
+
+    // Elisa's computer lets the phone into her conversations by itself.
+    assert!(elisa.sync().unwrap().contains(&Update::Chats));
+    phone.sync().unwrap();
+    let chats = phone.chats().unwrap();
+    assert_eq!(
+        chats.iter().find(|c| c.id == direct).unwrap().title,
+        "Fabio"
+    );
+    assert_eq!(
+        chats.iter().find(|c| c.id == group).unwrap().title,
+        "Progetto"
+    );
+    // What was said before stays on the computer (it comes over with the
+    // history, not from the server), and the chat does not announce a phone.
+    assert!(!texts(&phone, &direct).contains(&"prima del telefono".to_string()));
+    assert_eq!(notices(&phone, &direct), 0);
+    fabio.sync().unwrap();
+    assert_eq!(notices(&fabio, &direct), fabio_notices);
+    assert_eq!(
+        phone.call_key(&direct).unwrap(),
+        fabio.call_key(&direct).unwrap()
+    );
+    assert_eq!(
+        elisa.call_key(&group).unwrap(),
+        phone.call_key(&group).unwrap()
+    );
+
+    // Both devices get what Fabio writes; read on one, read on the other.
+    fabio.send_text(&direct, "dopo il telefono").unwrap();
+    for c in [&mut elisa, &mut phone] {
+        c.sync().unwrap();
+        assert!(texts(c, &direct).contains(&"dopo il telefono".to_string()));
+        assert_eq!(c.chat(&direct).unwrap().unwrap().unread, 1);
+    }
+    elisa.mark_read(&direct).unwrap();
+    phone.sync().unwrap();
+    assert_eq!(phone.chat(&direct).unwrap().unwrap().unread, 0);
+
+    // What the phone writes is Elisa's, on her computer too.
+    phone.send_text(&direct, "dal telefono").unwrap();
+    phone.send(&direct, Body::Trillo).unwrap();
+    let updates = elisa.sync().unwrap();
+    assert!(!updates.iter().any(|u| matches!(u, Update::Trillo { .. })));
+    let mine = elisa.messages(&direct, None, 5).unwrap();
+    assert!(mine.iter().any(|m| m.sender == elisa.me()
+        && matches!(&m.content.body, Body::Text { text, .. } if text == "dal telefono")));
+    assert_eq!(elisa.chat(&direct).unwrap().unwrap().unread, 0);
+    let updates = fabio.sync().unwrap();
+    assert!(
+        updates
+            .iter()
+            .any(|u| matches!(u, Update::Trillo { from, .. } if from.as_str() == elisa.me()))
+    );
+
+    // New conversations reach both devices, whoever starts them.
+    let from_fabio = fabio
+        .create_chat(ChatKind::Group, &[elisa.me().to_string()], Some("Da Fabio"))
+        .unwrap();
+    let from_phone = phone
+        .create_chat(
+            ChatKind::Group,
+            &[fabio.me().to_string()],
+            Some("Dal telefono"),
+        )
+        .unwrap();
+    for c in [&mut elisa, &mut phone, &mut fabio] {
+        c.sync().unwrap();
+    }
+    for c in [&elisa, &phone, &fabio] {
+        let titles: Vec<String> = c.chats().unwrap().into_iter().map(|c| c.title).collect();
+        assert!(titles.contains(&"Da Fabio".to_string()), "{titles:?}");
+        assert!(titles.contains(&"Dal telefono".to_string()), "{titles:?}");
+    }
+    assert_eq!(
+        elisa.call_key(&from_phone).unwrap(),
+        fabio.call_key(&from_phone).unwrap()
+    );
+    assert_eq!(
+        phone.call_key(&from_fabio).unwrap(),
+        fabio.call_key(&from_fabio).unwrap()
+    );
+
+    // The list of devices, then the phone is signed out from the computer.
+    let devices = elisa.devices().unwrap();
+    assert_eq!(devices.len(), 2, "{devices:?}");
+    assert_eq!(devices[0].name, "PC");
+    assert!(devices[0].current && !devices[1].current);
+    assert_eq!(devices[1].name, "iPhone di Elisa");
+    assert_eq!(devices[1].device_id, new_device);
+    assert!(fabio.api().remove_device(&new_device).is_err());
+
+    let key_before = fabio.call_key(&direct).unwrap();
+    elisa.remove_device(&new_device).unwrap();
+    assert_eq!(elisa.devices().unwrap().len(), 1);
+    let own = elisa.account().device_id.clone();
+    assert!(
+        elisa.remove_device(&own).is_err(),
+        "l'ultimo dispositivo resta"
+    );
+    let refused = phone.sync().unwrap_err();
+    assert!(
+        refused.to_string().contains("non riconosciuto"),
+        "{refused}"
+    );
+    // The conversations moved on to keys the phone never had.
+    fabio.sync().unwrap();
+    elisa.sync().unwrap();
+    let key_after = fabio.call_key(&direct).unwrap();
+    assert_ne!(key_after, key_before);
+    assert_eq!(elisa.call_key(&direct).unwrap(), key_after);
+    fabio.send_text(&direct, "senza il telefono").unwrap();
+    elisa.sync().unwrap();
+    assert!(texts(&elisa, &direct).contains(&"senza il telefono".to_string()));
+    assert_eq!(notices(&fabio, &direct), fabio_notices);
+
+    // A browser's live connection: a ticket instead of the token, once.
+    let ticket = elisa.api().socket_ticket().unwrap().ticket;
+    let address = format!("{}?ticket={ticket}", elisa.api().socket_url());
+    let (mut socket, _) = tungstenite::connect(&address).unwrap();
+    socket.send(tungstenite::Message::text("ping")).unwrap();
+    assert_eq!(socket.read().unwrap().to_text().unwrap(), "pong");
+    assert!(
+        tungstenite::connect(&address).is_err(),
+        "un biglietto, una volta"
+    );
+    let with_token = format!(
+        "{}?token={}",
+        elisa.api().socket_url(),
+        elisa.account().token
+    );
+    assert!(tungstenite::connect(&with_token).is_err());
 }

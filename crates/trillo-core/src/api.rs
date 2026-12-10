@@ -116,8 +116,76 @@ impl Api {
         self.get(KEY_PACKAGES_PATH)
     }
 
-    pub fn claim_key_packages(&self, user_ids: Vec<UserId>) -> ApiResult<ClaimedKeyPackages> {
-        self.post(CLAIM_KEY_PACKAGES_PATH, &ClaimKeyPackages { user_ids })
+    /// One key package for every device of `user_ids` (but the one asking)
+    /// and for each of `device_ids`.
+    pub fn claim_key_packages(
+        &self,
+        user_ids: Vec<UserId>,
+        device_ids: Vec<DeviceId>,
+    ) -> ApiResult<ClaimedKeyPackages> {
+        self.post(
+            CLAIM_KEY_PACKAGES_PATH,
+            &ClaimKeyPackages {
+                user_ids,
+                device_ids,
+            },
+        )
+    }
+
+    // ---- one more device for this account ----------------------------------
+
+    pub fn create_link(&self) -> ApiResult<LinkCreated> {
+        self.post(LINKS_PATH, &serde_json::json!({}))
+    }
+
+    pub fn link_state(&self, link: &str) -> ApiResult<LinkState> {
+        self.get(&link_path(link))
+    }
+
+    pub fn confirm_link(&self, link: &str, accept: bool) -> ApiResult<LinkAnswered> {
+        self.post(&link_confirm_path(link), &ConfirmLink { accept })
+    }
+
+    /// Asked by the device that wants in: it has no token yet.
+    pub fn claim_link(&self, link: &str, claim: &ClaimLink) -> ApiResult<()> {
+        let body = encode(claim)?;
+        self.call(
+            Method::Post,
+            &link_claim_path(link),
+            &[],
+            Some((JSON, &body)),
+            JSON_LIMIT,
+        )?;
+        Ok(())
+    }
+
+    /// Asked by the device that wants in: it has no token yet.
+    pub fn collect_link(&self, link: &str, claim_secret: &[u8]) -> ApiResult<LinkOutcome> {
+        let body = encode(&CollectLink {
+            claim_secret: claim_secret.to_vec(),
+        })?;
+        decode(&self.call(
+            Method::Post,
+            &link_result_path(link),
+            &[],
+            Some((JSON, &body)),
+            JSON_LIMIT,
+        )?)
+    }
+
+    pub fn devices(&self) -> ApiResult<Vec<DeviceInfo>> {
+        self.get(DEVICES_PATH)
+    }
+
+    pub fn remove_device(&self, device: &str) -> ApiResult<()> {
+        self.authed(Method::Delete, &device_path(device), None, JSON_LIMIT)?;
+        Ok(())
+    }
+
+    /// A one-time ticket for [`Api::socket_url`], for where a WebSocket
+    /// cannot carry the token in a header.
+    pub fn socket_ticket(&self) -> ApiResult<SocketTicket> {
+        self.post(SOCKET_TICKET_PATH, &serde_json::json!({}))
     }
 
     pub fn create_chat(&self, kind: ChatKind) -> ApiResult<ChatInfo> {

@@ -8,13 +8,15 @@ use std::path::{Path, PathBuf};
 use trillo_crypto::{
     CALL_KEY_LEN,
     files::{decrypt_file, encrypt_file},
+    link::{LinkCode, LinkSecret, claim_hash, new_claim_secret},
     mls::{ClaimedKeyPackage, Commit, Identity, Incoming, Mls, MlsError},
 };
 use trillo_protocol::{
     Presence,
     api::{
-        ChatId, ChatKind, DeviceId, Event, EventBody, MAX_BLOB_SIZE, MessageKind, RegisterRequest,
-        SendMessage, UpdateMe, UploadKeyPackages, UserId,
+        ChatId, ChatKind, ClaimLink, DeviceId, DeviceInfo, Event, EventBody, LinkOutcome,
+        LinkStatus, MAX_BLOB_SIZE, MessageKind, RegisterRequest, SendMessage, UpdateMe,
+        UploadKeyPackages, UserId,
     },
 };
 
@@ -80,6 +82,131 @@ pub struct Client {
     /// Updates found while catching up inside a commit retry, handed out
     /// by the next [`Client::sync`].
     deferred: Vec<Update>,
+    /// My list of devices may have changed since the conversations were
+    /// last checked against it: see [`Client::sync_devices`].
+    devices_changed: bool,
+}
+
+/// A request to link one more device, as the device that opened it keeps
+/// it while its QR code is on screen.
+pub struct LinkOffer {
+    pub link_id: String,
+    /// Milliseconds since 1970: after this the code is no good.
+    pub expires_at: i64,
+    secret: LinkSecret,
+}
+
+impl LinkOffer {
+    /// What the QR code carries after `#collega=`.
+    pub fn code(&self) -> String {
+        LinkCode {
+            link_id: self.link_id.clone(),
+            secret: self.secret.clone(),
+        }
+        .encode()
+    }
+
+    /// The address the QR code opens on `server`. The part after `#` stays
+    /// in the phone's browser: the server never sees the secret.
+    pub fn address(&self, server: &str) -> String {
+        format!("{}/#collega={}", server.trim_end_matches('/'), self.code())
+    }
+}
+
+impl std::fmt::Debug for LinkOffer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LinkOffer")
+            .field("link_id", &self.link_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Where a [`LinkOffer`] stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkProgress {
+    /// Nobody scanned the code yet.
+    Waiting,
+    /// A device that read the code asks to come in. Both screens show
+    /// `code`: the person checks they match before saying yes.
+    Asked {
+        device_name: String,
+        code: String,
+    },
+    /// Somebody asks without having read the code: not to be accepted.
+    Forged,
+    Confirmed,
+    Refused,
+}
+
+/// The other side: a device asking to be linked, from the moment it read
+/// the code to the moment it has its account.
+pub struct LinkRequest {
+    api: Api,
+    link_id: String,
+    claim_secret: Vec<u8>,
+    code: String,
+}
+
+/// What [`LinkRequest::collect`] found.
+pub enum LinkEnd {
+    /// Not answered yet: ask again in a moment.
+    Waiting,
+    Refused,
+    Linked(Box<Client>),
+}
+
+impl LinkRequest {
+    /// Claims the request of a code read from the QR (the text after
+    /// `#collega=`) on `server`.
+    pub fn begin(server: &str, code: &str, device_name: &str) -> ClientResult<Self> {
+        let parsed = LinkCode::parse(code)
+            .ok_or_else(|| ClientError::Other("codice non valido: inquadralo di nuovo".into()))?;
+        let device_name = device_name.trim();
+        let claim_secret = new_claim_secret().to_vec();
+        let hash = claim_hash(&claim_secret);
+        let api = Api::new(server, None);
+        api.claim_link(
+            &parsed.link_id,
+            &ClaimLink {
+                device_name: device_name.to_string(),
+                proof: parsed.secret.proof(&parsed.link_id, &hash, device_name),
+                claim_hash: hash.clone(),
+            },
+        )?;
+        Ok(Self {
+            api,
+            code: parsed.secret.code(&parsed.link_id, &hash),
+            link_id: parsed.link_id,
+            claim_secret,
+        })
+    }
+
+    /// The six digits to compare with the ones on the computer.
+    pub fn code(&self) -> &str {
+        &self.code
+    }
+
+    /// Asks whether the computer said yes; if so, sets this device up in
+    /// `dir`, which must not hold another account.
+    pub fn collect(&self, dir: &Path) -> ClientResult<LinkEnd> {
+        match self.api.collect_link(&self.link_id, &self.claim_secret)? {
+            LinkOutcome::Pending => Ok(LinkEnd::Waiting),
+            LinkOutcome::Refused => Ok(LinkEnd::Refused),
+            LinkOutcome::Ready {
+                user_id,
+                device_id,
+                token,
+            } => {
+                let account = Account {
+                    server: self.api.base().to_string(),
+                    user_id,
+                    device_id,
+                    token,
+                };
+                Ok(LinkEnd::Linked(Box::new(Client::set_up(dir, account)?)))
+            }
+        }
+    }
 }
 
 impl Client {
@@ -104,6 +231,8 @@ impl Client {
             mls,
             account,
             deferred: vec![],
+            // Something may have been left half done at the last exit.
+            devices_changed: true,
         }))
     }
 
@@ -116,11 +245,7 @@ impl Client {
         display_name: &str,
         device_name: &str,
     ) -> ClientResult<Self> {
-        #[cfg(not(target_arch = "wasm32"))]
-        std::fs::create_dir_all(dir).map_err(|e| ClientError::Other(e.to_string()))?;
-        let (store_path, mls_path) = paths(dir);
-        let store = Store::open(&store_path)?;
-        if store.account()?.is_some() {
+        if Self::has_account(dir)? {
             return Err(ClientError::Other(
                 "questo dispositivo ha già un account".into(),
             ));
@@ -133,20 +258,42 @@ impl Client {
                 device_name: device_name.to_string(),
             },
         )?;
-        let account = Account {
-            server: api.base().to_string(),
-            user_id: reg.user_id,
-            device_id: reg.device_id,
-            token: reg.token,
-        };
+        Self::set_up(
+            dir,
+            Account {
+                server: api.base().to_string(),
+                user_id: reg.user_id,
+                device_id: reg.device_id,
+                token: reg.token,
+            },
+        )
+    }
+
+    fn has_account(dir: &Path) -> ClientResult<bool> {
+        #[cfg(not(target_arch = "wasm32"))]
+        std::fs::create_dir_all(dir).map_err(|e| ClientError::Other(e.to_string()))?;
+        Ok(Store::open(&paths(dir).0)?.account()?.is_some())
+    }
+
+    /// Saves an account the server just gave to this device and uploads
+    /// its key packages, so that it can be added to conversations.
+    fn set_up(dir: &Path, account: Account) -> ClientResult<Self> {
+        if Self::has_account(dir)? {
+            return Err(ClientError::Other(
+                "questo dispositivo ha già un account".into(),
+            ));
+        }
+        let (store_path, mls_path) = paths(dir);
+        let store = Store::open(&store_path)?;
         let mls = Mls::open(&mls_path, identity(&account))?;
         store.save_account(&account)?;
         let client = Self {
-            api,
+            api: Api::new(&account.server, Some(account.token.clone())),
             store,
             mls,
             account,
             deferred: vec![],
+            devices_changed: false,
         };
         client.upload_key_packages(KEY_PACKAGE_TARGET, true)?;
         Ok(client)
@@ -204,6 +351,26 @@ impl Client {
     /// Fetches and applies every event since the last sync.
     pub fn sync(&mut self) -> ClientResult<Vec<Update>> {
         let mut updates = std::mem::take(&mut self.deferred);
+        updates.extend(self.pull()?);
+        if std::mem::take(&mut self.devices_changed) {
+            match self.sync_devices() {
+                Ok(true) => updates.push(Update::Chats),
+                Ok(false) => {}
+                Err(e) => {
+                    tracing::warn!("dispositivi non allineati: {e}");
+                    self.devices_changed = true;
+                }
+            }
+            updates.append(&mut self.deferred);
+        }
+        updates.dedup();
+        Ok(updates)
+    }
+
+    /// The events since the last time, applied; nothing is sent besides
+    /// fresh key packages.
+    fn pull(&mut self) -> ClientResult<Vec<Update>> {
+        let mut updates = vec![];
         let mut consumed_key_package = false;
         loop {
             let page = self.api.events(self.store.cursor()?, EVENTS_PAGE)?;
@@ -220,7 +387,6 @@ impl Client {
         if consumed_key_package {
             self.refresh_key_packages()?;
         }
-        updates.dedup();
         Ok(updates)
     }
 
@@ -233,6 +399,12 @@ impl Client {
         let from_me = event.sender_device == self.account.device_id;
         match &event.body {
             EventBody::User { user } => {
+                if user.user_id == self.account.user_id
+                    && self.store.user(&user.user_id)?.map(|u| u.devices)
+                        != Some(user.devices.clone())
+                {
+                    self.devices_changed = true;
+                }
                 self.store.save_user(user)?;
                 updates.push(Update::Users);
                 updates.push(Update::Chats);
@@ -255,14 +427,18 @@ impl Client {
                 }
                 self.store.save_chat(chat_id, *kind, event.at)?;
                 self.sync_members(chat_id)?;
-                let who = self.store.user_name(&event.sender_user);
-                let text = if *kind == ChatKind::Team {
-                    "Sei entrato nel gruppo di tutto il team".to_string()
-                } else {
-                    format!("{who} ti ha aggiunto")
-                };
-                self.store
-                    .system_message(chat_id, event.seq, event.at, &text)?;
+                // Let in by another device of mine: I was in this chat
+                // already, there is nothing to tell.
+                if event.sender_user != self.account.user_id {
+                    let who = self.store.user_name(&event.sender_user);
+                    let text = if *kind == ChatKind::Team {
+                        "Sei entrato nel gruppo di tutto il team".to_string()
+                    } else {
+                        format!("{who} ti ha aggiunto")
+                    };
+                    self.store
+                        .system_message(chat_id, event.seq, event.at, &text)?;
+                }
                 updates.push(Update::Chats);
             }
             EventBody::Message {
@@ -283,18 +459,24 @@ impl Client {
                             id: format!("bad-{}", event.seq),
                             body: Body::Unsupported,
                         });
+                        // Sent from another device of mine: it is mine here too.
+                        let mine = sender.user_id == self.account.user_id;
                         let new = self.store.apply(
                             chat_id,
                             &content,
                             event.seq,
                             &sender.user_id,
                             event.at,
-                            false,
+                            mine,
                         )?;
+                        if mine && matches!(content.body, Body::Read { .. }) {
+                            // Read there, read here.
+                            self.store.mark_read(chat_id)?;
+                        }
                         if content.is_calendar() {
                             updates.push(Update::Calendar);
                         }
-                        if matches!(content.body, Body::Trillo) {
+                        if matches!(content.body, Body::Trillo) && !mine {
                             updates.push(Update::Trillo {
                                 chat_id: chat_id.clone(),
                                 from: sender.user_id.clone(),
@@ -321,25 +503,40 @@ impl Client {
                         ..
                     } => {
                         let who = self.store.user_name(&sender.user_id);
-                        let names = |ids: &[Identity]| {
-                            let mut users: Vec<String> = ids
-                                .iter()
-                                .map(|i| self.store.user_name(&i.user_id))
-                                .collect();
-                            users.dedup();
-                            users.join(", ")
+                        // A commit moves devices; the chat tells of people.
+                        // One more phone of somebody who was there, or one
+                        // less of somebody who stays, is not news.
+                        let before = self.store.members(chat_id)?;
+                        let after: Vec<UserId> = if removed_me {
+                            vec![]
+                        } else {
+                            self.mls
+                                .members(chat_id)?
+                                .into_iter()
+                                .map(|i| i.user_id)
+                                .collect()
                         };
+                        let people = |ids: &[Identity], skip: &[UserId]| {
+                            let mut users: Vec<&UserId> = ids
+                                .iter()
+                                .map(|i| &i.user_id)
+                                .filter(|u| !skip.contains(u))
+                                .collect();
+                            users.sort();
+                            users.dedup();
+                            users
+                                .into_iter()
+                                .map(|u| self.store.user_name(u))
+                                .collect::<Vec<String>>()
+                        };
+                        let added = people(&added, &before);
+                        let removed = people(&removed, &after);
                         if !added.is_empty() {
                             let team = self.store.chat_kind(chat_id)? == Some(ChatKind::Team);
                             let text = if team {
-                                let mut users: Vec<String> = added
-                                    .iter()
-                                    .map(|i| self.store.user_name(&i.user_id))
-                                    .collect();
-                                users.dedup();
-                                joined_team(&users)
+                                joined_team(&added)
                             } else {
-                                format!("{who} ha aggiunto {}", names(&added))
+                                format!("{who} ha aggiunto {}", added.join(", "))
                             };
                             self.store
                                 .system_message(chat_id, event.seq, event.at, &text)?;
@@ -359,7 +556,7 @@ impl Client {
                                     chat_id,
                                     event.seq,
                                     event.at,
-                                    &format!("{who} ha tolto {}", names(&removed)),
+                                    &format!("{who} ha tolto {}", removed.join(", ")),
                                 )?;
                             }
                             self.sync_members(chat_id)?;
@@ -434,7 +631,10 @@ impl Client {
         self.mls.create_group(&chat)?;
         self.store.save_chat(&chat, kind, now_ms())?;
         self.sync_members(&chat)?;
-        if !members.is_empty() {
+        if members.is_empty() {
+            // Only me: my other devices all the same.
+            self.bring_in(&chat, &[])?;
+        } else {
             self.add_members(&chat, members)?;
         }
         if let Some(title) = title.filter(|t| !t.trim().is_empty()) {
@@ -459,25 +659,64 @@ impl Client {
         if users.is_empty() {
             return Ok(());
         }
+        let before = self.store.members(chat)?;
+        let Some(seq) = self.bring_in(chat, &users)? else {
+            return Ok(());
+        };
+        let present = self.store.members(chat)?;
+        let wanted: Vec<&UserId> = users.iter().filter(|u| !before.contains(u)).collect();
+        let names: Vec<String> = wanted
+            .iter()
+            .filter(|u| present.contains(u))
+            .map(|u| self.store.user_name(u))
+            .collect();
+        if names.is_empty() {
+            // Only devices of mine came in. If colleagues were asked for,
+            // none of them was ready.
+            return if wanted.is_empty() {
+                Ok(())
+            } else {
+                Err(ClientError::NotReady)
+            };
+        }
+        let team = self.store.chat_kind(chat)? == Some(ChatKind::Team);
+        let text = if team {
+            joined_team(&names)
+        } else {
+            format!("Hai aggiunto {}", names.join(", "))
+        };
+        self.store.system_message(chat, seq, now_ms(), &text)?;
+        Ok(())
+    }
+
+    /// One commit that lets into a chat the colleagues in `users` who are
+    /// not there (all their devices) and any device of mine that is
+    /// missing. Gives the commit's place in the log, or `None` if there was
+    /// nobody to let in.
+    fn bring_in(&mut self, chat: &str, users: &[UserId]) -> ClientResult<Option<u64>> {
+        let me = self.account.user_id.clone();
         let seq = self.commit(chat, |client| {
             // After a retry somebody else may have added them already.
-            let present: Vec<UserId> = client
-                .mls
-                .members(chat)?
-                .into_iter()
-                .map(|i| i.user_id)
-                .collect();
+            let leaves = client.mls.members(chat)?;
             let missing: Vec<UserId> = users
                 .iter()
-                .filter(|u| !present.contains(u))
+                .filter(|u| !leaves.iter().any(|i| &i.user_id == *u))
                 .cloned()
                 .collect();
-            if missing.is_empty() {
+            let mine = client.my_devices_missing(&leaves)?;
+            if missing.is_empty() && mine.is_empty() {
                 return Ok(None);
             }
-            let claimed = client.api.claim_key_packages(missing)?;
+            let asked_for_people = !missing.is_empty();
+            let claimed = client.api.claim_key_packages(missing, mine)?;
             if claimed.packages.is_empty() {
-                return Err(ClientError::NotReady);
+                // Registered or linked, but not started yet: their first
+                // start announces them again.
+                return if asked_for_people {
+                    Err(ClientError::NotReady)
+                } else {
+                    Ok(None)
+                };
             }
             let packages: Vec<ClaimedKeyPackage> = claimed
                 .packages
@@ -493,30 +732,17 @@ impl Client {
                 .iter()
                 .map(|p| p.device_id.clone())
                 .collect();
-            let mut added: Vec<UserId> =
-                claimed.packages.iter().map(|p| p.user_id.clone()).collect();
+            let mut added: Vec<UserId> = claimed
+                .packages
+                .iter()
+                .map(|p| p.user_id.clone())
+                .filter(|u| u != &me)
+                .collect();
+            added.sort();
             added.dedup();
             Ok(Some((commit, welcome_to, added, vec![])))
         })?;
-        if let Some(seq) = seq {
-            let present: Vec<UserId> = self
-                .mls
-                .members(chat)?
-                .into_iter()
-                .map(|i| i.user_id)
-                .collect();
-            let names: Vec<String> = users
-                .iter()
-                .filter(|u| present.contains(u))
-                .map(|u| self.store.user_name(u))
-                .collect();
-            let team = self.store.chat_kind(chat)? == Some(ChatKind::Team);
-            let text = if team {
-                joined_team(&names)
-            } else {
-                format!("Hai aggiunto {}", names.join(", "))
-            };
-            self.store.system_message(chat, seq, now_ms(), &text)?;
+        if seq.is_some() {
             // Whoever joins late never saw the group's name: say it again
             // (the archive ignores a name it already has).
             let title = self.store.raw_title(chat)?;
@@ -530,6 +756,137 @@ impl Client {
                 )?;
             }
         }
+        Ok(seq)
+    }
+
+    // ---- my other devices ----------------------------------------------------
+
+    /// The devices of my account, as the server last told: `None` until it
+    /// has (nothing is decided on a list this device never saw).
+    fn my_devices(&self) -> ClientResult<Option<Vec<DeviceId>>> {
+        Ok(self
+            .store
+            .user(self.me())?
+            .map(|u| u.devices)
+            .filter(|d| !d.is_empty()))
+    }
+
+    /// My devices that are not among these members of a chat.
+    fn my_devices_missing(&self, leaves: &[Identity]) -> ClientResult<Vec<DeviceId>> {
+        let me = self.me();
+        Ok(self
+            .my_devices()?
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|d| {
+                d != &self.account.device_id
+                    && !leaves.iter().any(|i| i.user_id == me && &i.device_id == d)
+            })
+            .collect())
+    }
+
+    /// Brings every conversation in line with the devices of my account:
+    /// lets in the ones linked since, takes out the ones signed out. Each
+    /// of my devices does this for the others, so nobody else has to trust
+    /// the server about whose a new device is. Runs by itself after a sync
+    /// that brought news of my devices. Returns whether anything changed.
+    pub fn sync_devices(&mut self) -> ClientResult<bool> {
+        let Some(known) = self.my_devices()? else {
+            return Ok(false);
+        };
+        let me = self.account.user_id.clone();
+        let this = self.account.device_id.clone();
+        let signed_out =
+            |i: &Identity| i.user_id == me && i.device_id != this && !known.contains(&i.device_id);
+        let mut changed = false;
+        for chat in self.store.chats(&me)? {
+            if !chat.active || !self.mls.has_group(&chat.id)? {
+                continue;
+            }
+            // Most of the time there is nothing to do: look before
+            // building anything.
+            let leaves = self.mls.members(&chat.id)?;
+            if !self.my_devices_missing(&leaves)?.is_empty() {
+                changed |= self.bring_in(&chat.id, &[])?.is_some();
+            }
+            if leaves.iter().any(signed_out) {
+                let out = self.commit(&chat.id, |client| {
+                    let gone: Vec<Identity> = client
+                        .mls
+                        .members(&chat.id)?
+                        .into_iter()
+                        .filter(signed_out)
+                        .collect();
+                    Ok(client
+                        .mls
+                        .remove_members(&chat.id, &gone)?
+                        .map(|c| (c, vec![], vec![], vec![])))
+                })?;
+                changed |= out.is_some();
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Opens a request to link one more device to this account: its code
+    /// goes into a QR for the new device to read.
+    pub fn offer_link(&self) -> ClientResult<LinkOffer> {
+        let created = self.api.create_link()?;
+        Ok(LinkOffer {
+            link_id: created.link_id,
+            expires_at: created.expires_at,
+            secret: LinkSecret::generate(),
+        })
+    }
+
+    pub fn link_progress(&self, offer: &LinkOffer) -> ClientResult<LinkProgress> {
+        let state = self.api.link_state(&offer.link_id)?;
+        Ok(match (state.status, state.claim) {
+            (LinkStatus::Open, _) | (_, None) => LinkProgress::Waiting,
+            (LinkStatus::Refused, _) => LinkProgress::Refused,
+            (status, Some(claim)) => {
+                let genuine = offer.secret.verify(
+                    &offer.link_id,
+                    &claim.claim_hash,
+                    &claim.device_name,
+                    &claim.proof,
+                );
+                match (genuine, status) {
+                    (false, _) => LinkProgress::Forged,
+                    (true, LinkStatus::Confirmed) => LinkProgress::Confirmed,
+                    (true, _) => LinkProgress::Asked {
+                        code: offer.secret.code(&offer.link_id, &claim.claim_hash),
+                        device_name: claim.device_name,
+                    },
+                }
+            }
+        })
+    }
+
+    /// The person's answer to the device that asks. A yes is given only to
+    /// a device that read the code, whatever the caller says. Gives the id
+    /// the new device will have.
+    pub fn answer_link(&self, offer: &LinkOffer, accept: bool) -> ClientResult<Option<DeviceId>> {
+        let genuine = matches!(self.link_progress(offer)?, LinkProgress::Asked { .. });
+        if accept && !genuine {
+            return Err(ClientError::Other(
+                "nessun dispositivo che ha letto il codice è in attesa".into(),
+            ));
+        }
+        Ok(self.api.confirm_link(&offer.link_id, accept)?.device_id)
+    }
+
+    /// The devices of my account.
+    pub fn devices(&self) -> ClientResult<Vec<DeviceInfo>> {
+        Ok(self.api.devices()?)
+    }
+
+    /// Signs another device of mine out for good and takes it out of every
+    /// conversation, so it cannot read what is said from now on.
+    pub fn remove_device(&mut self, device: &str) -> ClientResult<()> {
+        self.api.remove_device(device)?;
+        self.refresh_users()?;
+        self.sync_devices()?;
         Ok(())
     }
 
@@ -631,7 +988,7 @@ impl Client {
                 }
                 Err(e) if e.status() == Some(409) && attempt + 1 < COMMIT_ATTEMPTS => {
                     self.mls.discard_pending(chat)?;
-                    let caught_up = self.sync()?;
+                    let caught_up = self.pull()?;
                     self.deferred.extend(caught_up);
                 }
                 Err(e) => {

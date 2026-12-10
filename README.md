@@ -117,7 +117,8 @@ La CI in `.github/workflows/ci.yml` mostra i pacchetti necessari.
 ### La web app per telefono
 
 Servono Node 22 e `rustup target add wasm32-unknown-unknown`. Il motore è lo stesso del computer, compilato
-per il browser: vedi [ADR 013](docs/adr/013-telefono.md).
+per il browser: vedi [ADR 013](docs/adr/013-telefono.md). Come un telefono entra nell'account di chi ha già
+Trillo sul computer: [ADR 014](docs/adr/014-piu-dispositivi.md).
 
 ```sh
 cd web

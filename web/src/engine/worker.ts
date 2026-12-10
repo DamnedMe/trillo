@@ -82,7 +82,15 @@ function sync(): void {
 
 function connect(): void {
   if (socket || !engine) return;
-  const url = engine.socket_url();
+  let url: string | undefined;
+  try {
+    url = engine.socket_url();
+  } catch {
+    // No ticket without the server: same patience as for a dropped line.
+    setTimeout(connect, retryMs);
+    retryMs = Math.min(retryMs * 2, RETRY_MAX_MS);
+    return;
+  }
   if (!url) return;
   const ws = new WebSocket(url);
   socket = ws;
@@ -124,7 +132,7 @@ self.onmessage = async (e: MessageEvent<Request>) => {
           | { ok: false; error: string; status?: number };
         post({ id: request.id, ...answer });
         // With an account in hand, listen for what is new.
-        if (answer.ok && (request.command.cmd === 'open' || request.command.cmd === 'register')) {
+        if (answer.ok && ['open', 'register', 'link_collect'].includes(request.command.cmd)) {
           connect();
         }
         break;

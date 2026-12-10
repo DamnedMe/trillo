@@ -29,6 +29,7 @@ pub(crate) enum Method {
     Get,
     Post,
     Put,
+    Delete,
 }
 
 pub(crate) struct Response {
@@ -62,8 +63,11 @@ mod imp {
 
         pub fn send(&self, req: Request<'_>) -> Result<Response, HttpError> {
             let res = match (req.method, req.body) {
-                (Method::Get, _) => {
-                    let mut call = self.agent.get(req.url);
+                (Method::Get | Method::Delete, _) => {
+                    let mut call = match req.method {
+                        Method::Delete => self.agent.delete(req.url),
+                        _ => self.agent.get(req.url),
+                    };
                     for (name, value) in req.headers {
                         call = call.header(*name, *value);
                     }
@@ -122,6 +126,7 @@ mod imp {
                 Method::Get => "GET",
                 Method::Post => "POST",
                 Method::Put => "PUT",
+                Method::Delete => "DELETE",
             };
             let xhr = XmlHttpRequest::new().map_err(network)?;
             // `false` makes the request synchronous: allowed in a worker only.

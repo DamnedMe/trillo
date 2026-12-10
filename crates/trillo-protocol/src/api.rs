@@ -4,8 +4,10 @@
 //! The server is a delivery service: it orders and stores MLS messages it
 //! cannot read, and knows only who is in which conversation (to route them).
 //!
-//! Every endpoint except [`REGISTER_PATH`] takes `Authorization: Bearer TOKEN`
-//! with the token returned at registration. Binary fields travel as base64.
+//! Every endpoint except [`REGISTER_PATH`] and the two a device not yet
+//! linked uses ([`link_claim_path`], [`link_result_path`]) takes
+//! `Authorization: Bearer TOKEN` with the token returned at registration.
+//! Binary fields travel as base64.
 
 use serde::{Deserialize, Serialize};
 
@@ -31,9 +33,25 @@ pub const CHATS_PATH: &str = "/api/v1/chats";
 /// `GET ?after=SEQ&limit=N`: events after a cursor, see [`EventsPage`].
 pub const EVENTS_PATH: &str = "/api/v1/events";
 /// WebSocket: the server pushes every new [`Event`] for you as JSON text.
+/// A program sends its token in the `Authorization` header; a browser, which
+/// cannot set headers on a WebSocket, adds `?ticket=` from
+/// [`SOCKET_TICKET_PATH`].
 pub const SOCKET_PATH: &str = "/api/v1/socket";
+/// `POST`: a [`SocketTicket`], good for one connection made within
+/// [`SOCKET_TICKET_LIFETIME_MS`]. So the token never travels in an address.
+pub const SOCKET_TICKET_PATH: &str = "/api/v1/socket/ticket";
+pub const SOCKET_TICKET_LIFETIME_MS: i64 = 60 * 1000;
 /// `POST` raw encrypted bytes, `GET /api/v1/blobs/{id}` to download.
 pub const BLOBS_PATH: &str = "/api/v1/blobs";
+
+/// `POST` (signed in): asks to link one more device to your account, see
+/// [`LinkCreated`]. The steps that follow are under `/api/v1/links/{id}`.
+pub const LINKS_PATH: &str = "/api/v1/links";
+/// `GET`: the devices of your account, see [`DeviceInfo`].
+/// `DELETE /api/v1/devices/{id}` signs one out for good.
+pub const DEVICES_PATH: &str = "/api/v1/devices";
+/// How long a link request stays open, in milliseconds.
+pub const LINK_LIFETIME_MS: i64 = 5 * 60 * 1000;
 
 /// Largest encrypted file the server accepts, in bytes.
 pub const MAX_BLOB_SIZE: usize = 50 * 1024 * 1024;
@@ -50,6 +68,31 @@ pub fn chat_call_path(chat: &str) -> String {
 
 pub fn blob_path(blob: &str) -> String {
     format!("{BLOBS_PATH}/{blob}")
+}
+
+/// `GET` (signed in, the account that opened it): a [`LinkState`].
+pub fn link_path(link: &str) -> String {
+    format!("{LINKS_PATH}/{link}")
+}
+
+/// `POST` [`ClaimLink`], without a token: the new device says "it is me".
+pub fn link_claim_path(link: &str) -> String {
+    format!("{LINKS_PATH}/{link}/claim")
+}
+
+/// `POST` [`ConfirmLink`] (signed in, the account that opened it).
+pub fn link_confirm_path(link: &str) -> String {
+    format!("{LINKS_PATH}/{link}/confirm")
+}
+
+/// `POST` [`CollectLink`], without a token: the new device collects its
+/// account once the link is confirmed, see [`LinkOutcome`].
+pub fn link_result_path(link: &str) -> String {
+    format!("{LINKS_PATH}/{link}/result")
+}
+
+pub fn device_path(device: &str) -> String {
+    format!("{DEVICES_PATH}/{device}")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,7 +154,13 @@ pub struct KeyPackageCount {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClaimKeyPackages {
+    /// One key package for every device of these people, except the
+    /// device that asks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub user_ids: Vec<UserId>,
+    /// One key package for each of these devices.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub device_ids: Vec<DeviceId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +192,108 @@ pub enum ChatKind {
 
 /// Creates an empty conversation with only you in it. The others join
 /// through the first MLS commit (see [`SendMessage::add_members`]).
+// ---- linking one more device to an account ------------------------------
+//
+// The device already signed in opens a request and shows its id in a QR
+// code, with a secret the server never sees. The new device claims the
+// request and proves it knows that secret; the first device checks the
+// proof, the person confirms, and the new device collects its token.
+// The secret and its proofs are in `trillo_crypto::link`.
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkCreated {
+    pub link_id: String,
+    /// Milliseconds since 1970: after this the request is gone.
+    pub expires_at: i64,
+}
+
+/// The new device's claim on a link request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClaimLink {
+    /// E.g. "iPhone di Luca", shown before confirming and in the device list.
+    pub device_name: String,
+    /// SHA-256 of a secret only the new device knows: with that secret it
+    /// collects the account afterwards.
+    #[serde(with = "b64")]
+    pub claim_hash: Vec<u8>,
+    /// Shows that the claimer read the QR code. Only the device that opened
+    /// the request can check it; the server stores and forwards it.
+    #[serde(with = "b64")]
+    pub proof: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkStatus {
+    /// Nobody scanned the code yet.
+    Open,
+    /// A device claimed it and waits for the answer.
+    Claimed,
+    Confirmed,
+    Refused,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkState {
+    pub status: LinkStatus,
+    pub expires_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claim: Option<ClaimLink>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfirmLink {
+    pub accept: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SocketTicket {
+    pub ticket: String,
+}
+
+/// The answer to [`ConfirmLink`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkAnswered {
+    /// The id the new device will have, when the link was accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_id: Option<DeviceId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CollectLink {
+    /// The secret whose hash was in the claim.
+    #[serde(with = "b64")]
+    pub claim_secret: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum LinkOutcome {
+    /// Not answered yet: ask again in a moment.
+    Pending,
+    Refused,
+    /// Confirmed. The token is given this once; the request is then gone.
+    Ready {
+        user_id: UserId,
+        device_id: DeviceId,
+        token: String,
+    },
+}
+
+/// The most devices one account can have.
+pub const MAX_DEVICES: usize = 8;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceInfo {
+    pub device_id: DeviceId,
+    pub name: String,
+    pub created_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen: Option<i64>,
+    /// The device that is asking.
+    pub current: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateChat {
     pub kind: ChatKind,

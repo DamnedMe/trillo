@@ -1,35 +1,11 @@
-import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
-
 import { expect, test } from '@playwright/test';
 
 import type { EngineClient } from '../src/engine/client';
-
-const secret = process.env.TRILLO_TEST_SECRET;
-const root = fileURLToPath(new URL('../..', import.meta.url));
+import { secret, startComputer } from './computer';
 
 declare global {
   // Set by the page when its address has `?prova` (see src/main.tsx).
   var trilloProva: EngineClient;
-}
-
-/** Starts the computer of the test and waits for its user id. */
-function startComputer(server: string): { ready: Promise<string>; done: Promise<number | null> } {
-  const peer = spawn('cargo', ['run', '-q', '-p', 'trillo-core', '--example', 'peer', '--', server, secret!], {
-    cwd: root,
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  let out = '';
-  const ready = new Promise<string>((resolve, reject) => {
-    peer.stdout.on('data', (chunk: Buffer) => {
-      out += chunk.toString();
-      const found = /^pronto (\S+)$/m.exec(out);
-      if (found) resolve(found[1]!);
-    });
-    peer.on('exit', (code) => reject(new Error(`il computer di prova è uscito (${code}) prima di essere pronto`)));
-  });
-  const done = new Promise<number | null>((resolve) => peer.on('exit', resolve));
-  return { ready, done };
 }
 
 test('a browser signs up and chats, encrypted, with a computer', async ({ page, baseURL }) => {
@@ -38,7 +14,7 @@ test('a browser signs up and chats, encrypted, with a computer', async ({ page, 
   test.setTimeout(600_000);
 
   const computer = startComputer(baseURL!);
-  const computerId = await computer.ready;
+  const computerId = await computer.said('pronto');
 
   await page.goto('/?prova');
   await page.waitForFunction(() => 'trilloProva' in globalThis);

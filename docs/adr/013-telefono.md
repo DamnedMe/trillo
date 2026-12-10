@@ -53,12 +53,11 @@ dall'app per computer, che collega il telefono all'account e gli passa la cronol
 - Il codice di una web app arriva dal server a ogni apertura: chi controllasse il server potrebbe servirne uno
   alterato. L'app per computer, con gli aggiornamenti firmati (ADR 010), non ha questo rischio. È il prezzo
   per avere Trillo su iPhone senza App Store, ed è stato detto al team.
-- Il WebSocket di un browser non può portare intestazioni: il token del dispositivo viaggia nell'indirizzo
-  (`?token=`), che il server già accettava. Resta nel Worker e non viene scritto nei log della pagina; nella
-  tappa 1 verrà sostituito da un biglietto a breve scadenza.
+- Il WebSocket di un browser non può portare intestazioni: il motore chiede al server un biglietto valido per
+  una sola connessione entro un minuto (`POST /api/v1/socket/ticket`) e lo mette nell'indirizzo (`?ticket=`).
+  Il token del dispositivo non viaggia mai in un indirizzo; `?token=` non è più accettato.
 - Navigazione privata e browser vecchi non offrono lo spazio privato: la verifica lo dice.
 - Provato finora solo in Chromium. Safari su iPhone va verificato su un telefono vero: la pagina di verifica
   serve a questo.
-- Non c'è ancora il collegamento come secondo dispositivo dello stesso utente (tappa 1): nelle prove il browser
-  si registra come un collega nuovo.
+- Il collegamento come secondo dispositivo dello stesso utente è nell'ADR 014.
 - Per sviluppare la web app servono Node 22 e il target `wasm32-unknown-unknown`: vedi `README.md`.

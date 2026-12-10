@@ -89,6 +89,17 @@ struct Caller {
     device: DeviceId,
 }
 
+/// A request to link one more device, as stored.
+struct LinkRow {
+    user: UserId,
+    expires_at: i64,
+    status: String,
+    device_name: String,
+    claim_hash: Vec<u8>,
+    proof: Vec<u8>,
+    new_device: DeviceId,
+}
+
 impl Team {
     fn sql(&self) -> SqlStorage {
         self.state.storage().sql()
@@ -118,8 +129,19 @@ impl Team {
         }
 
         // Releases come from CI, which proves itself with the update key
-        // instead of a device token.
+        // instead of a device token; a device being linked has no token yet
+        // and proves itself with the secret of its claim.
         match (&method, parts.as_slice()) {
+            (Method::Post, ["api", "v1", "links", link, "claim"]) => {
+                let link = link.to_string();
+                let body: ClaimLink = json_body(&mut req).await?;
+                return self.claim_link(&link, body);
+            }
+            (Method::Post, ["api", "v1", "links", link, "result"]) => {
+                let link = link.to_string();
+                let body: CollectLink = json_body(&mut req).await?;
+                return self.collect_link(&link, body);
+            }
             (Method::Put, ["api", "v1", "updates", "files", sha]) => {
                 let sha = sha.to_string();
                 return self.upload_update_file(&mut req, &sha).await;
@@ -131,8 +153,24 @@ impl Team {
             _ => {}
         }
 
-        let caller = self.authenticate(&req)?;
+        let caller = if path == SOCKET_PATH {
+            self.authenticate_socket(&req)?
+        } else {
+            self.authenticate(&req)?
+        };
         match (method, parts.as_slice()) {
+            (Method::Post, ["api", "v1", "links"]) => self.create_link(&caller),
+            (Method::Get, ["api", "v1", "links", link]) => self.link_state(&caller, link),
+            (Method::Post, ["api", "v1", "links", link, "confirm"]) => {
+                let link = link.to_string();
+                let body: ConfirmLink = json_body(&mut req).await?;
+                self.confirm_link(&caller, &link, body)
+            }
+            (Method::Get, ["api", "v1", "devices"]) => ok_json(&self.devices(&caller)?),
+            (Method::Delete, ["api", "v1", "devices", device]) => {
+                self.remove_device(&caller, device)
+            }
+            (Method::Post, ["api", "v1", "socket", "ticket"]) => self.socket_ticket(&caller),
             (Method::Get, ["api", "v1", "users"]) => ok_json(&self.users()?),
             (Method::Put, ["api", "v1", "me"]) => {
                 let body: UpdateMe = json_body(&mut req).await?;
@@ -147,7 +185,7 @@ impl Team {
             }),
             (Method::Post, ["api", "v1", "key-packages", "claim"]) => {
                 let body: ClaimKeyPackages = json_body(&mut req).await?;
-                self.claim_key_packages(body)
+                self.claim_key_packages(&caller, body)
             }
             (Method::Post, ["api", "v1", "chats"]) => {
                 let body: CreateChat = json_body(&mut req).await?;
@@ -233,37 +271,350 @@ impl Team {
 
     fn authenticate(&self, req: &Request) -> ApiResult<Caller> {
         let header = req.headers().get("authorization")?.unwrap_or_default();
-        // Browsers cannot set headers on WebSockets; the desktop client can,
-        // but accept `?token=` too for tools like websocat.
-        let token = match header.strip_prefix("Bearer ") {
-            Some(t) => t.to_string(),
-            None => req
-                .url()?
-                .query_pairs()
-                .find(|(k, _)| k == "token")
-                .map(|(_, v)| v.into_owned())
-                .unwrap_or_default(),
-        };
+        let token = header.strip_prefix("Bearer ").unwrap_or_default();
         if token.is_empty() {
             return Err(ApiError(401, "accesso richiesto"));
         }
         let rows = query(
             &self.sql(),
             "SELECT id, user_id FROM devices WHERE token_hash = ?",
-            vec![token_hash(&token).into()],
+            vec![token_hash(token).into()],
         )?;
         let row = rows
             .first()
             .ok_or(ApiError(401, "dispositivo non riconosciuto"))?;
-        let caller = Caller {
+        self.seen(Caller {
             device: text(row, 0),
             user: text(row, 1),
-        };
+        })
+    }
+
+    fn seen(&self, caller: Caller) -> ApiResult<Caller> {
         self.sql().exec(
             "UPDATE devices SET last_seen = ? WHERE id = ?",
             vec![now_ms().into(), caller.device.clone().into()],
         )?;
         Ok(caller)
+    }
+
+    /// A browser cannot set headers on a WebSocket: it asks for a ticket
+    /// with its token, then connects with `?ticket=`. A ticket opens one
+    /// connection and soon expires, so an address that ends up in a log
+    /// gives nothing away.
+    fn authenticate_socket(&self, req: &Request) -> ApiResult<Caller> {
+        let ticket = req
+            .url()?
+            .query_pairs()
+            .find(|(k, _)| k == "ticket")
+            .map(|(_, v)| v.into_owned());
+        let Some(ticket) = ticket else {
+            return self.authenticate(req);
+        };
+        let sql = self.sql();
+        let hash = token_hash(&ticket);
+        let rows = query(
+            &sql,
+            "SELECT t.device_id, d.user_id FROM socket_tickets t \
+             JOIN devices d ON d.id = t.device_id WHERE t.hash = ? AND t.expires_at > ?",
+            vec![hash.clone().into(), now_ms().into()],
+        )?;
+        sql.exec(
+            "DELETE FROM socket_tickets WHERE hash = ?",
+            vec![hash.into()],
+        )?;
+        let row = rows
+            .first()
+            .ok_or(ApiError(401, "biglietto scaduto: riprova"))?;
+        self.seen(Caller {
+            device: text(row, 0),
+            user: text(row, 1),
+        })
+    }
+
+    fn socket_ticket(&self, caller: &Caller) -> ApiResult<Response> {
+        let sql = self.sql();
+        let now = now_ms();
+        sql.exec(
+            "DELETE FROM socket_tickets WHERE expires_at <= ?",
+            vec![now.into()],
+        )?;
+        let ticket = hex(&random_bytes(32));
+        sql.exec(
+            "INSERT INTO socket_tickets(hash, device_id, expires_at) VALUES (?, ?, ?)",
+            vec![
+                token_hash(&ticket).into(),
+                caller.device.clone().into(),
+                (now + SOCKET_TICKET_LIFETIME_MS).into(),
+            ],
+        )?;
+        ok_json(&SocketTicket { ticket })
+    }
+
+    // ---- one more device for an account ----------------------------------
+    //
+    // The device already signed in opens a request; the new one claims it
+    // with a proof only the first can check (see `trillo_crypto::link`); the
+    // person confirms on the first device; the new one collects its token.
+    // The server creates the device only at that last step and never keeps
+    // a token in the clear.
+
+    fn create_link(&self, caller: &Caller) -> ApiResult<Response> {
+        let sql = self.sql();
+        let now = now_ms();
+        if self.device_count(&caller.user)? >= MAX_DEVICES {
+            return Err(ApiError(
+                409,
+                "hai già il massimo dei dispositivi: scollegane uno",
+            ));
+        }
+        // One request at a time for each person, and no stale ones around.
+        sql.exec(
+            "DELETE FROM links WHERE user_id = ? OR expires_at <= ?",
+            vec![caller.user.clone().into(), now.into()],
+        )?;
+        let link = format!("l_{}", hex(&random_bytes(16)));
+        let expires_at = now + LINK_LIFETIME_MS;
+        sql.exec(
+            "INSERT INTO links(id, user_id, expires_at, status) VALUES (?, ?, ?, 'open')",
+            vec![
+                link.clone().into(),
+                caller.user.clone().into(),
+                expires_at.into(),
+            ],
+        )?;
+        ok_json(&LinkCreated {
+            link_id: link,
+            expires_at,
+        })
+    }
+
+    /// The row of a link request that has not expired.
+    fn link(&self, link: &str) -> ApiResult<LinkRow> {
+        let rows = query(
+            &self.sql(),
+            "SELECT user_id, expires_at, status, device_name, claim_hash, proof, new_device \
+             FROM links WHERE id = ? AND expires_at > ?",
+            vec![link.into(), now_ms().into()],
+        )?;
+        let row = rows.first().ok_or(ApiError(
+            404,
+            "codice scaduto: generane un altro dal computer",
+        ))?;
+        Ok(LinkRow {
+            user: text(row, 0),
+            expires_at: int(row, 1),
+            status: text(row, 2),
+            device_name: text(row, 3),
+            claim_hash: blob(row, 4),
+            proof: blob(row, 5),
+            new_device: text(row, 6),
+        })
+    }
+
+    fn claim_link(&self, link: &str, body: ClaimLink) -> ApiResult<Response> {
+        let row = self.link(link)?;
+        if row.status != "open" {
+            return Err(ApiError(
+                409,
+                "codice già usato: generane un altro dal computer",
+            ));
+        }
+        let name =
+            clean_name(&body.device_name, 80).ok_or(bad("nome del dispositivo non valido"))?;
+        // The name is part of what the proof covers: store it as sent.
+        if name != body.device_name || body.claim_hash.len() != 32 || body.proof.len() != 32 {
+            return Err(bad("richiesta non valida"));
+        }
+        self.sql().exec(
+            "UPDATE links SET status = 'claimed', device_name = ?, claim_hash = ?, proof = ? \
+             WHERE id = ?",
+            vec![
+                name.into(),
+                body.claim_hash.into(),
+                body.proof.into(),
+                link.into(),
+            ],
+        )?;
+        Ok(Response::empty()?)
+    }
+
+    fn link_state(&self, caller: &Caller, link: &str) -> ApiResult<Response> {
+        let row = self.link(link)?;
+        if row.user != caller.user {
+            return Err(ApiError(404, "codice sconosciuto"));
+        }
+        let status = match row.status.as_str() {
+            "open" => LinkStatus::Open,
+            "claimed" => LinkStatus::Claimed,
+            "confirmed" => LinkStatus::Confirmed,
+            _ => LinkStatus::Refused,
+        };
+        ok_json(&LinkState {
+            status,
+            expires_at: row.expires_at,
+            claim: (status != LinkStatus::Open).then_some(ClaimLink {
+                device_name: row.device_name,
+                claim_hash: row.claim_hash,
+                proof: row.proof,
+            }),
+        })
+    }
+
+    fn confirm_link(&self, caller: &Caller, link: &str, body: ConfirmLink) -> ApiResult<Response> {
+        let row = self.link(link)?;
+        if row.user != caller.user {
+            return Err(ApiError(404, "codice sconosciuto"));
+        }
+        if row.status != "claimed" {
+            return Err(ApiError(409, "nessun dispositivo in attesa di conferma"));
+        }
+        let sql = self.sql();
+        if !body.accept {
+            sql.exec(
+                "UPDATE links SET status = 'refused' WHERE id = ?",
+                vec![link.into()],
+            )?;
+            return ok_json(&LinkAnswered { device_id: None });
+        }
+        let device = format!("d_{}", hex(&random_bytes(8)));
+        sql.exec(
+            "UPDATE links SET status = 'confirmed', new_device = ? WHERE id = ?",
+            vec![device.clone().into(), link.into()],
+        )?;
+        ok_json(&LinkAnswered {
+            device_id: Some(device),
+        })
+    }
+
+    fn collect_link(&self, link: &str, body: CollectLink) -> ApiResult<Response> {
+        let row = self.link(link)?;
+        let hash = Sha256::digest(&body.claim_secret);
+        if row.claim_hash.is_empty() || !constant_time_eq(&hash, &row.claim_hash) {
+            return Err(ApiError(403, "questo codice è di un altro dispositivo"));
+        }
+        let sql = self.sql();
+        match row.status.as_str() {
+            "claimed" => ok_json(&LinkOutcome::Pending),
+            "confirmed" => {
+                if self.device_count(&row.user)? >= MAX_DEVICES {
+                    return Err(ApiError(
+                        409,
+                        "hai già il massimo dei dispositivi: scollegane uno",
+                    ));
+                }
+                let token = hex(&random_bytes(32));
+                let now = now_ms();
+                sql.exec(
+                    "INSERT INTO devices(id, user_id, name, token_hash, created_at) \
+                     VALUES (?, ?, ?, ?, ?)",
+                    vec![
+                        row.new_device.clone().into(),
+                        row.user.clone().into(),
+                        row.device_name.into(),
+                        token_hash(&token).into(),
+                        now.into(),
+                    ],
+                )?;
+                // What was said before today reaches this device from the
+                // person's other device, not from the log: it could not
+                // read it anyway.
+                let last = query(&sql, "SELECT COALESCE(MAX(seq), 0) FROM events", vec![])?;
+                sql.exec(
+                    "INSERT INTO device_start(device_id, seq) VALUES (?, ?)",
+                    vec![
+                        row.new_device.clone().into(),
+                        last.first().map(|r| int(r, 0)).unwrap_or(0).into(),
+                    ],
+                )?;
+                sql.exec("DELETE FROM links WHERE id = ?", vec![link.into()])?;
+                ok_json(&LinkOutcome::Ready {
+                    user_id: row.user,
+                    device_id: row.new_device,
+                    token,
+                })
+            }
+            _ => {
+                sql.exec("DELETE FROM links WHERE id = ?", vec![link.into()])?;
+                ok_json(&LinkOutcome::Refused)
+            }
+        }
+    }
+
+    fn device_count(&self, user: &str) -> ApiResult<usize> {
+        let rows = query(
+            &self.sql(),
+            "SELECT COUNT(*) FROM devices WHERE user_id = ?",
+            vec![user.into()],
+        )?;
+        Ok(rows.first().map(|r| int(r, 0)).unwrap_or(0) as usize)
+    }
+
+    fn devices(&self, caller: &Caller) -> ApiResult<Vec<DeviceInfo>> {
+        Ok(query(
+            &self.sql(),
+            "SELECT id, name, created_at, last_seen FROM devices WHERE user_id = ? \
+             ORDER BY created_at, id",
+            vec![caller.user.clone().into()],
+        )?
+        .iter()
+        .map(|r| DeviceInfo {
+            device_id: text(r, 0),
+            name: text(r, 1),
+            created_at: int(r, 2),
+            last_seen: matches!(r.get(3), Some(SqlStorageValue::Integer(_))).then(|| int(r, 3)),
+            current: text(r, 0) == caller.device,
+        })
+        .collect())
+    }
+
+    /// Signs a device of the caller's account out for good. Its place in the
+    /// encrypted conversations is taken away by the person's other devices.
+    fn remove_device(&self, caller: &Caller, device: &str) -> ApiResult<Response> {
+        let sql = self.sql();
+        let mine = query(
+            &sql,
+            "SELECT 1 FROM devices WHERE id = ? AND user_id = ?",
+            vec![device.into(), caller.user.clone().into()],
+        )?;
+        if mine.is_empty() {
+            return Err(ApiError(404, "dispositivo sconosciuto"));
+        }
+        if self.device_count(&caller.user)? <= 1 {
+            return Err(ApiError(
+                409,
+                "è il tuo unico dispositivo: non puoi scollegarlo",
+            ));
+        }
+        for table in ["key_packages", "device_start", "socket_tickets"] {
+            sql.exec(
+                &format!("DELETE FROM {table} WHERE device_id = ?"),
+                vec![device.into()],
+            )?;
+        }
+        sql.exec("DELETE FROM devices WHERE id = ?", vec![device.into()])?;
+        for ws in self.state.get_websockets_with_tag(&format!("d:{device}")) {
+            let _ = ws.close(Some(4001), Some("dispositivo scollegato"));
+        }
+        // From a device that stays, so that the one removed is not named
+        // as the sender of anything.
+        let announcer = if caller.device == device {
+            let rows = query(
+                &sql,
+                "SELECT id FROM devices WHERE user_id = ? ORDER BY created_at, id LIMIT 1",
+                vec![caller.user.clone().into()],
+            )?;
+            Caller {
+                user: caller.user.clone(),
+                device: rows.first().map(|r| text(r, 0)).unwrap_or_default(),
+            }
+        } else {
+            Caller {
+                user: caller.user.clone(),
+                device: caller.device.clone(),
+            }
+        };
+        self.announce_user(&announcer)?;
+        Ok(Response::empty()?)
     }
 
     fn user_info(&self, user: &str) -> ApiResult<Option<UserInfo>> {
@@ -401,41 +752,61 @@ impl Team {
         Ok(rows.first().map(|r| int(r, 0)).unwrap_or(0) as u32)
     }
 
-    fn claim_key_packages(&self, body: ClaimKeyPackages) -> ApiResult<Response> {
+    fn claim_key_packages(&self, caller: &Caller, body: ClaimKeyPackages) -> ApiResult<Response> {
         let sql = self.sql();
-        let mut packages = vec![];
-        let mut missing = vec![];
+        // (user, device) of everything asked for, each device once.
+        let mut wanted: Vec<(UserId, DeviceId)> = vec![];
         for user in body.user_ids.iter().take(50) {
             let devices = query(
                 &sql,
-                "SELECT id FROM devices WHERE user_id = ?",
+                "SELECT id FROM devices WHERE user_id = ? ORDER BY created_at, id",
                 vec![user.clone().into()],
             )?;
             for d in devices {
-                let device = text(&d, 0);
-                // A one-time package if there is one, else the last-resort one.
-                let rows = query(
-                    &sql,
-                    "SELECT id, data, last_resort FROM key_packages WHERE device_id = ? \
-                     ORDER BY last_resort ASC, id ASC LIMIT 1",
-                    vec![device.clone().into()],
-                )?;
-                match rows.first() {
-                    Some(row) => {
-                        if int(row, 2) == 0 {
-                            sql.exec(
-                                "DELETE FROM key_packages WHERE id = ?",
-                                vec![int(row, 0).into()],
-                            )?;
-                        }
-                        packages.push(DeviceKeyPackage {
-                            user_id: user.clone(),
-                            device_id: device,
-                            key_package: blob(row, 1),
-                        });
+                wanted.push((user.clone(), text(&d, 0)));
+            }
+        }
+        for device in body.device_ids.iter().take(50) {
+            let rows = query(
+                &sql,
+                "SELECT user_id FROM devices WHERE id = ?",
+                vec![device.clone().into()],
+            )?;
+            if let Some(row) = rows.first() {
+                wanted.push((text(row, 0), device.clone()));
+            }
+        }
+        let mut packages = vec![];
+        let mut missing = vec![];
+        let mut done: Vec<DeviceId> = vec![];
+        for (user, device) in wanted {
+            // Nobody needs a key package of the device they are using.
+            if device == caller.device || done.contains(&device) {
+                continue;
+            }
+            done.push(device.clone());
+            // A one-time package if there is one, else the last-resort one.
+            let rows = query(
+                &sql,
+                "SELECT id, data, last_resort FROM key_packages WHERE device_id = ? \
+                 ORDER BY last_resort ASC, id ASC LIMIT 1",
+                vec![device.clone().into()],
+            )?;
+            match rows.first() {
+                Some(row) => {
+                    if int(row, 2) == 0 {
+                        sql.exec(
+                            "DELETE FROM key_packages WHERE id = ?",
+                            vec![int(row, 0).into()],
+                        )?;
                     }
-                    None => missing.push(device),
+                    packages.push(DeviceKeyPackage {
+                        user_id: user,
+                        device_id: device,
+                        key_package: blob(row, 1),
+                    });
                 }
+                None => missing.push(device),
             }
         }
         ok_json(&ClaimedKeyPackages { packages, missing })
@@ -695,7 +1066,9 @@ impl Team {
              WHERE e.seq > ?1 AND ( \
                e.target_device = ?2 \
                OR (e.target_device IS NULL AND e.chat_id IS NULL) \
-               OR (e.target_device IS NULL AND EXISTS ( \
+               OR (e.target_device IS NULL \
+                 AND e.seq > COALESCE((SELECT seq FROM device_start WHERE device_id = ?2), 0) \
+                 AND EXISTS ( \
                  SELECT 1 FROM chat_members m WHERE m.chat_id = e.chat_id AND m.user_id = ?3 \
                  AND m.joined_seq <= e.seq AND (m.left_seq IS NULL OR e.seq <= m.left_seq))) \
              ) ORDER BY e.seq LIMIT ?4",
@@ -820,6 +1193,13 @@ CREATE TABLE IF NOT EXISTS blobs(
   id TEXT PRIMARY KEY, size INTEGER NOT NULL, uploader TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS blob_chunks(
   blob_id TEXT NOT NULL, idx INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(blob_id, idx));
+CREATE TABLE IF NOT EXISTS links(
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL,
+  status TEXT NOT NULL, device_name TEXT, claim_hash BLOB, proof BLOB, new_device TEXT);
+CREATE TABLE IF NOT EXISTS device_start(
+  device_id TEXT PRIMARY KEY, seq INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS socket_tickets(
+  hash BLOB PRIMARY KEY, device_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
 ";
 
 // ---- small helpers -------------------------------------------------------

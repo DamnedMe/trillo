@@ -4,7 +4,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use trillo_core::client::{Client, ClientError, ClientResult};
+use trillo_core::client::{Client, ClientError, ClientResult, LinkEnd, LinkRequest};
 use wasm_bindgen::prelude::*;
 
 use crate::view::{AccountView, ChatView, MessageView, UpdateView, UserView};
@@ -27,6 +27,24 @@ pub enum Command {
         team_secret: String,
         display_name: String,
         device_name: String,
+    },
+    /// First step of joining an account that lives on a computer: `code`
+    /// is what its QR carries after `#collega=`. Answer: the six digits to
+    /// compare with the ones the computer shows.
+    LinkBegin {
+        server: String,
+        code: String,
+        device_name: String,
+    },
+    /// Asks whether the computer said yes. Answer: `{"state": "waiting"}`,
+    /// `{"state": "refused"}` or `{"state": "linked", "account": …}`.
+    LinkCollect,
+    /// The devices of the account. Answer: a list with `device_id`, `name`,
+    /// `created_at`, `last_seen` and `current`.
+    Devices,
+    /// Signs another device of the account out for good.
+    RemoveDevice {
+        device: String,
     },
     /// The account in use, or `null`.
     Account,
@@ -76,6 +94,8 @@ struct Answer {
 #[wasm_bindgen]
 pub struct Engine {
     client: Option<Client>,
+    /// A request to be linked that waits for the computer's answer.
+    link: Option<LinkRequest>,
 }
 
 impl Default for Engine {
@@ -88,7 +108,10 @@ impl Default for Engine {
 impl Engine {
     #[wasm_bindgen(constructor)]
     pub fn new() -> Self {
-        Self { client: None }
+        Self {
+            client: None,
+            link: None,
+        }
     }
 
     /// Runs one [`Command`] given as JSON and gives back JSON:
@@ -124,19 +147,26 @@ impl Engine {
             .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"risposta non scrivibile\"}".into())
     }
 
-    /// The address of the live connection, token included: for the worker's
-    /// own WebSocket only. `undefined` without an account.
+    /// The address of the live connection, for the worker's own WebSocket.
+    /// `undefined` without an account; throws if the server cannot be
+    /// reached, so the caller tries again later.
     ///
-    /// A browser cannot put a header on a WebSocket, so the token travels
-    /// in the address; that is why this is not a [`Command`] and its answer
-    /// must not be handed to the page or logged.
-    pub fn socket_url(&self) -> Option<String> {
-        let client = self.client.as_ref()?;
-        Some(format!(
-            "{}?token={}",
-            client.api().socket_url(),
-            client.account().token
-        ))
+    /// A browser cannot put a header on a WebSocket, so the address carries
+    /// a ticket the server gives for one connection in the next minute: the
+    /// token itself never travels in an address.
+    pub fn socket_url(&self) -> Result<Option<String>, JsError> {
+        let Some(client) = self.client.as_ref() else {
+            return Ok(None);
+        };
+        let ticket = client
+            .api()
+            .socket_ticket()
+            .map_err(|e| JsError::new(&e.to_string()))?
+            .ticket;
+        Ok(Some(format!(
+            "{}?ticket={ticket}",
+            client.api().socket_url()
+        )))
     }
 }
 
@@ -168,6 +198,45 @@ impl Engine {
                     &device_name,
                 )?);
                 Ok(self.account())
+            }
+            Command::LinkBegin {
+                server,
+                code,
+                device_name,
+            } => {
+                if self.client.is_some() {
+                    return Err(ClientError::Other(
+                        "questo browser ha già un account".into(),
+                    ));
+                }
+                let request = LinkRequest::begin(&server, &code, &device_name)?;
+                let digits = request.code().to_string();
+                self.link = Some(request);
+                Ok(json!({ "code": digits }))
+            }
+            Command::LinkCollect => {
+                let request = self.link.as_ref().ok_or_else(|| {
+                    ClientError::Other(
+                        "nessun collegamento in corso: inquadra di nuovo il codice".into(),
+                    )
+                })?;
+                match request.collect(Path::new(DATA_DIR))? {
+                    LinkEnd::Waiting => Ok(json!({ "state": "waiting" })),
+                    LinkEnd::Refused => {
+                        self.link = None;
+                        Ok(json!({ "state": "refused" }))
+                    }
+                    LinkEnd::Linked(client) => {
+                        self.link = None;
+                        self.client = Some(*client);
+                        Ok(json!({ "state": "linked", "account": self.account() }))
+                    }
+                }
+            }
+            Command::Devices => Ok(json!(self.client()?.devices()?)),
+            Command::RemoveDevice { device } => {
+                self.client()?.remove_device(&device)?;
+                Ok(Value::Null)
             }
             Command::Account => Ok(self.account()),
             Command::Sync => {

@@ -2,10 +2,12 @@
 //!
 //! - [`mls`]: the MLS groups (OpenMLS) that encrypt every conversation.
 //! - [`files`]: per-file keys for shared files.
+//! - [`link`]: the secret that links a second device to an account.
 //! - [`derive_call_key`]: the frame key of a call. Every participant derives
 //!   the same key, so the media server forwards frames it cannot read.
 
 pub mod files;
+pub mod link;
 pub mod mls;
 
 use hkdf::Hkdf;

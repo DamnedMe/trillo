@@ -12,6 +12,15 @@ export interface Account {
   device_id: string;
 }
 
+/** One device of the account; `current` is this browser. */
+export interface Device {
+  device_id: string;
+  name: string;
+  created_at: number;
+  last_seen?: number;
+  current: boolean;
+}
+
 export interface User {
   id: string;
   name: string;
@@ -70,6 +79,13 @@ export interface Commands {
     args: { server: string; team_secret: string; display_name: string; device_name: string };
     value: Account;
   };
+  link_begin: { args: { server: string; code: string; device_name: string }; value: { code: string } };
+  link_collect: {
+    args: object;
+    value: { state: 'waiting' } | { state: 'refused' } | { state: 'linked'; account: Account };
+  };
+  devices: { args: object; value: Device[] };
+  remove_device: { args: { device: string }; value: null };
   account: { args: object; value: Account | null };
   sync: { args: object; value: Update[] };
   refresh_users: { args: object; value: null };

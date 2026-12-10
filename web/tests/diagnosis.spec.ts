@@ -11,9 +11,18 @@ test('the phone check passes and the archive survives a reload', async ({ page }
 
   await page.goto('/');
   await expect(page.locator('.verdict')).toHaveAttribute('data-done', 'yes', { timeout: 60_000 });
-  for (const id of NEEDED) {
-    await expect(page.locator(`.row[data-id="${id}"]`), id).toHaveAttribute('data-state', 'ok');
-  }
+  // Each row with what it says, so that a failure tells why.
+  const rows = await page
+    .locator('.row')
+    .evaluateAll((all) =>
+      all.map((row) => ({
+        id: (row as HTMLElement).dataset.id!,
+        state: (row as HTMLElement).dataset.state!,
+        says: (row as HTMLElement).innerText.replace(/\s+/g, ' '),
+      })),
+    );
+  const failed = rows.filter((row) => NEEDED.includes(row.id) && row.state !== 'ok');
+  expect(failed, 'le righe che servono sono tutte verdi').toEqual([]);
   await expect(page.locator('.verdict h2')).toHaveText('Questo telefono può far girare Trillo');
 
   // The counter turns green once the archive is found again.

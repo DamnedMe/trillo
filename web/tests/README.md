@@ -14,6 +14,8 @@ cd web && TRILLO_TEST_SECRET=<codice del team di prova> npm test
 - `diagnosis.spec.ts`: la pagina "Verifica del telefono" passa tutti i controlli e l'archivio resta dopo aver ricaricato.
 - `chat.spec.ts`: un browser si registra e scambia messaggi cifrati con un "computer" vero
   (`crates/trillo-core/examples/peer.rs`). Senza `TRILLO_TEST_SECRET` viene saltata.
+- `link.spec.ts`: un browser si collega, con il codice del QR, all'account di quel "computer" e scrive come la
+  stessa persona (ADR 014). Senza `TRILLO_TEST_SECRET` viene saltata.
 
 `TRILLO_CHROMIUM` indica un Chromium già installato, se non si vuole scaricare quello di Playwright
 (`npx playwright install chromium`).
