@@ -26,7 +26,7 @@ use crate::stickers::{self, Stickers};
 use crate::voice::{self, Voice};
 use crate::{
     Cal, ChatItem, Colleague, Dev, MainWindow, MessageItem, MessageMenu, PaneData, PollOption,
-    Reaction, Stk, WidgetFile,
+    PollVoter, Reaction, Stk, WidgetFile,
 };
 
 /// Most chats on screen at once.
@@ -1893,6 +1893,7 @@ impl Ui {
                     item.kind = 3;
                     item.text = question.clone().into();
                     let tally = m.tally.clone().unwrap_or_default();
+                    let lead = tally.counts.iter().copied().max().unwrap_or(0);
                     let opts: Vec<PollOption> = options
                         .iter()
                         .enumerate()
@@ -1907,19 +1908,44 @@ impl Ui {
                                     votes as f32 / tally.voters as f32
                                 },
                                 mine: tally.mine.contains(&(i as u16)),
+                                leader: lead > 0 && votes == lead,
                             }
                         })
                         .collect();
                     item.poll_options = ModelRc::new(VecModel::from(opts));
-                    let voters = match tally.voters {
-                        0 => "Nessun voto ancora".to_string(),
-                        1 => "1 persona ha votato".to_string(),
-                        n => format!("{n} persone hanno votato"),
-                    };
-                    item.poll_info = if *multiple {
-                        format!("{voters} · più risposte possibili")
+                    // The results show only once I have voted.
+                    let revealed = !tally.mine.is_empty();
+                    item.poll_revealed = revealed;
+                    item.poll_kind = if *multiple {
+                        "SONDAGGIO · PIÙ RISPOSTE"
                     } else {
-                        voters
+                        "SONDAGGIO · UNA RISPOSTA"
+                    }
+                    .into();
+                    let faces: Vec<PollVoter> = tally
+                        .who
+                        .iter()
+                        .take(6)
+                        .map(|id| {
+                            let name = if *id == self.me {
+                                "Tu".to_string()
+                            } else {
+                                self.name_of(id)
+                            };
+                            PollVoter {
+                                initials: initials(&name).into(),
+                                hue: hue(id),
+                            }
+                        })
+                        .collect();
+                    item.poll_voters = ModelRc::new(VecModel::from(faces));
+                    item.poll_info = if !revealed {
+                        "Vota per vedere i risultati".to_string()
+                    } else {
+                        match tally.voters {
+                            1 => "1 persona ha votato · clicca per cambiare".to_string(),
+                            n => format!("{n} persone hanno votato · clicca per cambiare"),
+                        }
                     }
                     .into();
                 }
@@ -2160,8 +2186,18 @@ fn same_message(shown: &MessageItem, new: &MessageItem) -> bool {
     if same_rows(&shown.reactions, &new.reactions) {
         new.reactions = shown.reactions.clone();
     }
-    if same_rows(&shown.poll_options, &new.poll_options) {
+    // A vote changes the options in place, so the bars grow from where
+    // they were instead of being drawn anew.
+    if shown.poll_options.row_count() == new.poll_options.row_count() {
+        for (i, row) in new.poll_options.iter().enumerate() {
+            if shown.poll_options.row_data(i).as_ref() != Some(&row) {
+                shown.poll_options.set_row_data(i, row);
+            }
+        }
         new.poll_options = shown.poll_options.clone();
+    }
+    if same_rows(&shown.poll_voters, &new.poll_voters) {
+        new.poll_voters = shown.poll_voters.clone();
     }
     if same_rows(&shown.waveform, &new.waveform) {
         new.waveform = shown.waveform.clone();

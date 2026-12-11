@@ -115,6 +115,7 @@ pub struct TallyView {
     pub counts: Vec<u32>,
     pub voters: u32,
     pub mine: Vec<u16>,
+    pub who: Vec<String>,
 }
 
 impl From<PollTally> for TallyView {
@@ -123,6 +124,7 @@ impl From<PollTally> for TallyView {
             counts: t.counts,
             voters: t.voters,
             mine: t.mine,
+            who: t.who,
         }
     }
 }
