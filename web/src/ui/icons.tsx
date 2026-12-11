@@ -226,15 +226,28 @@ export function Icon({ name, size = 22, stroke = 2 }: { name: IconName; size?: n
 const BUBBLE = 'M64 30c-21 0-36 13-36 30 0 9 4 16 11 22l-4 14 15-8c4 1 9 2 14 2 21 0 36-13 36-30S85 30 64 30Z';
 
 /** Trillo's speech bubble, without the name. */
-export function Logo({ size = 32 }: { size?: number }) {
+export function Logo({ size = 32, loading = false }: { size?: number; loading?: boolean }) {
   return (
-    <svg class="logo" width={size} height={size} viewBox="14 14 100 100" role="img" aria-label="Trillo">
-      <path d={BUBBLE} fill="#DB2777" opacity=".9" transform="translate(-8 6)" />
-      <path d={BUBBLE} fill="#F9A8D4" opacity=".55" transform="translate(8 -5)" />
-      <path class="ink" d={BUBBLE} />
-      <circle class="dot" cx="50" cy="60" r="5.5" />
-      <circle class="dot" cx="64" cy="60" r="5.5" />
-      <circle class="dot" cx="78" cy="60" r="5.5" />
+    <svg
+      class={loading ? 'logo loading' : 'logo'}
+      width={size}
+      height={size}
+      viewBox="14 14 100 100"
+      role="img"
+      aria-label="Trillo"
+    >
+      <g class="echo one">
+        <path d={BUBBLE} fill="#DB2777" opacity=".9" transform="translate(-8 6)" />
+      </g>
+      <g class="echo two">
+        <path d={BUBBLE} fill="#F9A8D4" opacity=".55" transform="translate(8 -5)" />
+      </g>
+      <g class="body">
+        <path class="ink" d={BUBBLE} />
+        <circle class="dot" cx="50" cy="60" r="5.5" />
+        <circle class="dot" cx="64" cy="60" r="5.5" />
+        <circle class="dot" cx="78" cy="60" r="5.5" />
+      </g>
     </svg>
   );
 }
