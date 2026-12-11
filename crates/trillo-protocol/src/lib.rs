@@ -13,6 +13,10 @@ pub const PROTOCOL_VERSION: u32 = 2;
 /// HTTP header that carries the team secret while accounts do not exist yet.
 pub const TEAM_SECRET_HEADER: &str = "x-trillo-team-secret";
 
+/// One trillo a minute per person in each chat: the app waits this long
+/// after one, and the server refuses another one sent sooner.
+pub const TRILLO_INTERVAL_MS: i64 = 60_000;
+
 /// Path of the endpoint that hands out call tokens.
 pub const CALL_TOKEN_PATH: &str = "/api/v1/call-token";
 

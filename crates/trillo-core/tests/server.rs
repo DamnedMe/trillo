@@ -389,6 +389,73 @@ fn three_colleagues_chat_end_to_end() {
     eprintln!("ok: {} chat per Anna", anna.chats().unwrap().len());
 }
 
+#[test]
+fn one_trillo_a_minute_per_person_and_chat() {
+    let Some((url, secret)) = server() else {
+        eprintln!("TRILLO_TEST_SERVER non impostato: salto");
+        return;
+    };
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let dirs: Vec<_> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();
+    let mut anna = Client::register(dirs[0].path(), &url, &secret, "Anna T", "PC").unwrap();
+    let mut bruno = Client::register(dirs[1].path(), &url, &secret, "Bruno T", "PC").unwrap();
+    anna.sync().unwrap();
+    bruno.sync().unwrap();
+    let direct = anna.open_direct(bruno.me()).unwrap();
+
+    // The first one goes, and Anna's button starts its minute.
+    assert_eq!(anna.trillo_wait_ms(&direct).unwrap(), 0);
+    anna.send(&direct, Body::Trillo).unwrap();
+    let wait = anna.trillo_wait_ms(&direct).unwrap();
+    assert!(wait > 50_000 && wait <= 60_000, "{wait}");
+    let chat = anna
+        .chats()
+        .unwrap()
+        .into_iter()
+        .find(|c| c.id == direct)
+        .unwrap();
+    assert!(chat.my_trillo_at.is_some());
+
+    // A second one inside the minute stays home.
+    assert!(matches!(
+        anna.send(&direct, Body::Trillo),
+        Err(trillo_core::client::ClientError::TrilloTooSoon(s)) if s > 50 && s <= 60
+    ));
+    // Messages are not limited.
+    anna.send_text(&direct, "scusa, era urgente").unwrap();
+
+    // An app that skips the wait is refused by the server.
+    let refused = anna
+        .api()
+        .send(
+            &direct,
+            &trillo_protocol::api::SendMessage {
+                kind: trillo_protocol::api::MessageKind::Application,
+                epoch: 0,
+                payload: vec![0; 16],
+                welcome: None,
+                welcome_to: vec![],
+                add_members: vec![],
+                remove_members: vec![],
+                notify: Some(trillo_protocol::api::Notify::Trillo),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(refused.status(), Some(429));
+
+    // Bruno rang once; his own trillo back is his, not limited by Anna's.
+    let updates = bruno.sync().unwrap();
+    assert_eq!(
+        updates
+            .iter()
+            .filter(|u| matches!(u, Update::Trillo { .. }))
+            .count(),
+        1
+    );
+    assert_eq!(bruno.trillo_wait_ms(&direct).unwrap(), 0);
+    bruno.send(&direct, Body::Trillo).unwrap();
+}
+
 fn texts(client: &Client, chat: &str) -> Vec<String> {
     client
         .messages(chat, None, 50)

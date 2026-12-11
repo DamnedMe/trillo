@@ -47,6 +47,9 @@ pub enum ClientError {
     /// Nobody of those chosen has opened Trillo yet, so they cannot be added.
     #[error("i colleghi scelti non hanno ancora aperto Trillo")]
     NotReady,
+    /// A trillo inside the minute after the last one in the same chat.
+    #[error("aspetta ancora {0} secondi prima del prossimo trillo")]
+    TrilloTooSoon(u32),
     #[error("{0}")]
     Other(String),
 }
@@ -358,6 +361,12 @@ impl Client {
         Ok(self.store.calls(limit)?)
     }
 
+    /// Milliseconds before I may send the next trillo in `chat` (0: now).
+    pub fn trillo_wait_ms(&self, chat: &str) -> ClientResult<i64> {
+        let last = self.store.last_trillo_at(chat, self.me())?;
+        Ok(crate::trillo::wait_left_ms(last, now_ms()))
+    }
+
     pub fn read_by(&self, chat: &str, seq: u64) -> ClientResult<u32> {
         Ok(self.store.read_by(chat, seq, self.me())?)
     }
@@ -524,6 +533,11 @@ impl Client {
                         }
                         // Sent from another device of mine: it is mine here too.
                         let mine = sender.user_id == self.account.user_id;
+                        let previous_trillo = if matches!(content.body, Body::Trillo) {
+                            self.store.last_trillo_at(chat_id, &sender.user_id)?
+                        } else {
+                            None
+                        };
                         let new = self.store.apply(
                             chat_id,
                             &content,
@@ -539,7 +553,10 @@ impl Client {
                         if content.is_calendar() {
                             updates.push(Update::Calendar);
                         }
-                        if matches!(content.body, Body::Trillo) && !mine {
+                        if matches!(content.body, Body::Trillo)
+                            && !mine
+                            && crate::trillo::rings_again(previous_trillo, event.at)
+                        {
                             updates.push(Update::Trillo {
                                 chat_id: chat_id.clone(),
                                 from: sender.user_id.clone(),
@@ -1170,6 +1187,14 @@ impl Client {
 
     /// Sends a message to a chat and stores it.
     pub fn send(&mut self, chat: &str, body: Body) -> ClientResult<Content> {
+        if matches!(body, Body::Trillo) {
+            let wait = self.trillo_wait_ms(chat)?;
+            if wait > 0 {
+                return Err(ClientError::TrilloTooSoon(
+                    (wait as u64).div_ceil(1000) as u32
+                ));
+            }
+        }
         let content = Content::new(body);
         let payload = self.mls.encrypt(chat, &content.to_bytes())?;
         let sent = self.api.send(

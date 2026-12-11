@@ -8,13 +8,14 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use chrono::{Datelike, Local, TimeZone};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use trillo_core::content::{Body, FileRef};
 use trillo_core::store::{ChatSummary, Message, User};
-use trillo_core::trillo::TrilloLimiter;
+use trillo_core::time::now_ms;
+use trillo_core::trillo::{TRILLO_INTERVAL_MS, wait_left_ms};
 use trillo_protocol::{Presence, api::ChatKind};
 
 use crate::calendar::{self, Calendar, Ctx};
@@ -62,7 +63,10 @@ struct Ui {
     colleague_model: Rc<VecModel<Colleague>>,
     voice: Voice,
     selected: HashSet<String>,
-    limiters: HashMap<String, TrilloLimiter>,
+    trillo_wait_model: Rc<VecModel<f32>>,
+    trillo_left_model: Rc<VecModel<i32>>,
+    /// Redraws the trillo buttons while one is recharging.
+    trillo_timer: slint::Timer,
     toast_timer: slint::Timer,
     /// Chat whose call is being prepared (token and key).
     pending_call: Option<String>,
@@ -113,6 +117,10 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
     let reply_model = Rc::new(VecModel::<SharedString>::default());
     let editing_model = Rc::new(VecModel::<bool>::default());
     let colleague_model = Rc::new(VecModel::<Colleague>::default());
+    let trillo_wait_model = Rc::new(VecModel::<f32>::default());
+    let trillo_left_model = Rc::new(VecModel::<i32>::default());
+    window.set_trillo_waits(ModelRc::from(trillo_wait_model.clone()));
+    window.set_trillo_lefts(ModelRc::from(trillo_left_model.clone()));
     window.set_panes(ModelRc::from(pane_model.clone()));
     window.set_chats(ModelRc::from(chat_model.clone()));
     window.set_reply_texts(ModelRc::from(reply_model.clone()));
@@ -148,7 +156,9 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             colleague_model,
             voice,
             selected: HashSet::new(),
-            limiters: HashMap::new(),
+            trillo_wait_model,
+            trillo_left_model,
+            trillo_timer: slint::Timer::default(),
             calendar: Calendar::new()
                 .remember_reminders(settings::data_dir().join("promemoria.txt")),
             toast_timer: slint::Timer::default(),
@@ -886,6 +896,7 @@ impl Ui {
             }
             Event::Chats(chats) => {
                 self.chats = chats;
+                self.refresh_trillo();
                 self.refresh_chats();
                 self.refresh_pane_headers();
                 // Chats on screen are read as soon as something arrives.
@@ -1201,7 +1212,7 @@ impl Ui {
         }
     }
 
-    fn refresh_replies(&self) {
+    fn refresh_replies(&mut self) {
         let texts: Vec<SharedString> = self
             .panes
             .iter()
@@ -1216,13 +1227,54 @@ impl Ui {
         self.reply_model.set_vec(texts);
         self.editing_model
             .set_vec(self.panes.iter().map(|p| p.editing).collect::<Vec<_>>());
+        self.refresh_trillo();
+    }
+
+    /// How long the trillo button of each pane still recharges; while one
+    /// does, a timer redraws it ten times a second, then stops.
+    fn refresh_trillo(&mut self) {
+        let now = now_ms();
+        let left: Vec<i64> = self
+            .panes
+            .iter()
+            .map(|p| wait_left_ms(self.my_trillo_at(&p.chat), now))
+            .collect();
+        self.trillo_wait_model.set_vec(
+            left.iter()
+                .map(|&ms| ms as f32 / TRILLO_INTERVAL_MS as f32)
+                .collect::<Vec<_>>(),
+        );
+        self.trillo_left_model.set_vec(
+            left.iter()
+                .map(|&ms| (ms as u64).div_ceil(1000) as i32)
+                .collect::<Vec<_>>(),
+        );
+        let resting = left.iter().any(|&ms| ms > 0);
+        if !resting {
+            self.trillo_timer.stop();
+        } else if !self.trillo_timer.running() {
+            self.trillo_timer.start(
+                slint::TimerMode::Repeated,
+                Duration::from_millis(100),
+                || {
+                    with_ui(|ui| ui.refresh_trillo());
+                },
+            );
+        }
+    }
+
+    fn my_trillo_at(&self, chat: &str) -> Option<i64> {
+        self.chats
+            .iter()
+            .find(|c| c.id == chat)
+            .and_then(|c| c.my_trillo_at)
     }
 
     fn pane_chat(&self, pane: usize) -> Option<String> {
         self.panes.get(pane).map(|p| p.chat.clone())
     }
 
-    fn shown_changed(&self) {
+    fn shown_changed(&mut self) {
         self.command(Command::Show(
             self.panes.iter().map(|p| p.chat.clone()).collect(),
         ));
@@ -1482,18 +1534,26 @@ impl Ui {
     }
 
     fn send_trillo(&mut self, chat: &str) {
-        let limiter = self.limiters.entry(chat.to_string()).or_default();
-        let now = Instant::now();
-        if limiter.try_send(now) {
-            self.command(Command::Send {
-                chat: chat.to_string(),
-                body: Body::Trillo,
-            });
-            self.toast("Trillo inviato");
-        } else {
-            let wait = limiter.wait_left(now).as_secs().max(1);
-            self.toast(&format!("Aspetta {wait} secondi prima del prossimo trillo"));
+        let now = now_ms();
+        let wait = wait_left_ms(self.my_trillo_at(chat), now);
+        if wait > 0 {
+            let secs = (wait as u64).div_ceil(1000);
+            self.toast(&format!(
+                "Un trillo al minuto: il prossimo tra {secs} {}",
+                if secs == 1 { "secondo" } else { "secondi" }
+            ));
+            return;
         }
+        self.command(Command::Send {
+            chat: chat.to_string(),
+            body: Body::Trillo,
+        });
+        // The button starts recharging now, before the chat list comes back.
+        if let Some(c) = self.chats.iter_mut().find(|c| c.id == chat) {
+            c.my_trillo_at = Some(now);
+        }
+        self.refresh_trillo();
+        self.toast("Trillo inviato");
     }
 
     fn set_reply(&mut self, pane: usize, id: Option<&str>) {

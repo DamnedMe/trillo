@@ -61,6 +61,11 @@ CREATE TABLE IF NOT EXISTS reads (
 CREATE TABLE IF NOT EXISTS notes (key TEXT PRIMARY KEY, value NOT NULL);
 ";
 
+/// The note that remembers someone's last trillo in a chat.
+fn trillo_key(chat: &str, sender: &str) -> String {
+    format!("trillo:{chat}:{sender}")
+}
+
 /// The account of this device on its server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
@@ -94,6 +99,9 @@ pub struct ChatSummary {
     pub unread: u32,
     /// An unread trillo is waiting.
     pub trillo: bool,
+    /// When I (from any of my devices) last sent a trillo here, in
+    /// milliseconds since the epoch: the next one waits a minute from it.
+    pub my_trillo_at: Option<i64>,
     pub pinned: bool,
     pub muted: bool,
     /// False once this device left or was removed.
@@ -192,6 +200,11 @@ impl Store {
     pub fn clear_note(&self, key: &str) -> StoreResult<()> {
         self.db.execute("DELETE FROM notes WHERE key = ?1", [key])?;
         Ok(())
+    }
+
+    /// When `sender` last sent a trillo in `chat`, if ever.
+    pub fn last_trillo_at(&self, chat: &str, sender: &str) -> StoreResult<Option<i64>> {
+        self.note_number(&trillo_key(chat, sender))
     }
 
     // ---- account ---------------------------------------------------------
@@ -347,11 +360,12 @@ impl Store {
 
     pub fn chats(&self, me: &str) -> StoreResult<Vec<ChatSummary>> {
         let mut stmt = self.db.prepare(
-            "SELECT id, kind, title, last_at, last_preview, unread, trillo, pinned, muted, active \
+            "SELECT id, kind, title, last_at, last_preview, unread, trillo, pinned, muted, active, \
+             (SELECT value FROM notes WHERE key = 'trillo:' || chats.id || ':' || ?1) \
              FROM chats ORDER BY pinned DESC, trillo DESC, last_at DESC",
         )?;
         let rows: Vec<ChatSummary> = stmt
-            .query_map([], |r| {
+            .query_map([me], |r| {
                 Ok(ChatSummary {
                     id: r.get(0)?,
                     kind: kind_from(&r.get::<_, String>(1)?),
@@ -364,6 +378,7 @@ impl Store {
                     pinned: r.get::<_, i64>(7)? != 0,
                     muted: r.get::<_, i64>(8)? != 0,
                     active: r.get::<_, i64>(9)? != 0,
+                    my_trillo_at: r.get(10)?,
                 })
             })?
             .collect::<StoreResult<_>>()?;
@@ -632,6 +647,13 @@ impl Store {
                 }
                 if let Body::Event(info) = &content.body {
                     self.save_event(chat, &content.id, sender, info)?;
+                }
+                if matches!(content.body, Body::Trillo) {
+                    self.db.execute(
+                        "INSERT INTO notes (key, value) VALUES (?1, ?2) \
+                         ON CONFLICT (key) DO UPDATE SET value = MAX(value, excluded.value)",
+                        params![trillo_key(chat, sender), at],
+                    )?;
                 }
                 let trillo = matches!(content.body, Body::Trillo) && !mine;
                 self.db.execute(
@@ -1064,5 +1086,27 @@ mod tests {
         assert!(chats[0].trillo);
         s.mark_read("b").unwrap();
         assert_eq!(s.chats("me").unwrap()[0].id, "a");
+    }
+
+    #[test]
+    fn last_trillo_per_person_and_chat() {
+        let s = Store::in_memory().unwrap();
+        s.save_chat("a", ChatKind::Group, 1).unwrap();
+        s.save_chat("b", ChatKind::Group, 1).unwrap();
+        s.apply("a", &Content::new(Body::Trillo), 1, "me", 100, true)
+            .unwrap();
+        s.apply("a", &Content::new(Body::Trillo), 2, "anna", 200, false)
+            .unwrap();
+        // Replayed or late: the newest time stays.
+        s.apply("a", &Content::new(Body::Trillo), 3, "me", 50, true)
+            .unwrap();
+        assert_eq!(s.last_trillo_at("a", "me").unwrap(), Some(100));
+        assert_eq!(s.last_trillo_at("a", "anna").unwrap(), Some(200));
+        assert_eq!(s.last_trillo_at("b", "me").unwrap(), None);
+        let chats = s.chats("me").unwrap();
+        let a = chats.iter().find(|c| c.id == "a").unwrap();
+        let b = chats.iter().find(|c| c.id == "b").unwrap();
+        assert_eq!(a.my_trillo_at, Some(100));
+        assert_eq!(b.my_trillo_at, None);
     }
 }

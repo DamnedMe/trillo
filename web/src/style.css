@@ -1580,8 +1580,75 @@ a.button {
 }
 
 .nudge-button {
+  position: relative;
   background: var(--nudge-soft);
   color: var(--nudge-text);
+  transition:
+    background 0.25s ease,
+    color 0.25s ease;
+}
+
+.nudge-button svg:not(.nudge-ring) {
+  transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+/* Recharging: a quiet bell inside a magenta ring that fills clockwise. */
+.nudge-button.resting {
+  background: rgba(127, 127, 127, 0.12);
+  color: var(--muted);
+}
+
+.nudge-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+
+.nudge-ring circle {
+  fill: none;
+  stroke-width: 2.6;
+}
+
+.nudge-ring .track {
+  stroke: var(--nudge-soft);
+}
+
+.nudge-ring .charge {
+  stroke: var(--nudge);
+  stroke-linecap: round;
+  stroke-dasharray: 100 100;
+  animation: nudge-charge linear forwards;
+}
+
+@keyframes nudge-charge {
+  from {
+    stroke-dashoffset: var(--from);
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.nudge-button:not(.resting) svg {
+  animation: nudge-ready 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes nudge-ready {
+  from {
+    transform: scale(0.75);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nudge-button:not(.resting) svg {
+    animation: none;
+  }
 }
 
 .conversation .bar {

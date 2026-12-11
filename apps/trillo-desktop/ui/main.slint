@@ -260,6 +260,10 @@ component Pane inherits Card {
     in property <string> reply-text;
     // The banner above the composer is an edit, not a reply.
     in property <bool> editing;
+    // After a trillo the button recharges for a minute: the share still to
+    // wait (1 just sent, 0 ready) and the seconds left.
+    in property <float> trillo-wait;
+    in property <int> trillo-left;
     in property <bool> recording;
     // Text put into this composer from outside (editing a message).
     in property <int> fill-seq;
@@ -363,20 +367,65 @@ component Pane inherits Card {
                     IconButton { icon: Icons.phone; label: "Chiamata"; size: root.compact ? 36px : 40px; clicked => { root.call(false); } }
                     IconButton { icon: Icons.video; label: "Videochiamata"; size: root.compact ? 36px : 40px; clicked => { root.call(true); } }
                     trillo-btn := Rectangle {
+                        property <bool> resting: root.trillo-left > 0;
+                        // The charge drawn around the bell, 0 to 1 clockwise.
+                        property <float> charge: 1 - root.trillo-wait;
+                        property <angle> sweep: min(self.charge, 0.999) * 360deg;
                         width: root.compact ? 40px : 92px;
                         height: 40px;
                         border-radius: 20px;
-                        background: t.has-hover ? Theme.trillo : Theme.trillo-soft;
+                        background: self.resting ? (Theme.dark ? #FFFFFF0F : #18181B0A) : t.has-hover ? Theme.trillo : Theme.trillo-soft;
                         animate background { duration: Theme.quick; }
                         accessible-role: button;
-                        accessible-label: "Manda un trillo";
+                        accessible-label: self.resting ? "Trillo in ricarica, pronto tra \{root.trillo-left} secondi" : "Manda un trillo";
                         HorizontalLayout {
                             alignment: center;
-                            spacing: 6px;
-                            Icon { y: 11px; name: Icons.bell; width: 17px; height: 17px; stroke: t.has-hover ? #FFFFFF : Theme.trillo-text; }
-                            if !root.compact: Text { text: "Trillo"; color: t.has-hover ? #FFFFFF : Theme.trillo-text; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                            spacing: 5px;
+                            Rectangle {
+                                width: 26px;
+                                height: 26px;
+                                y: 7px;
+                                // The track and the charge filling it, then the bell.
+                                if trillo-btn.resting: Path {
+                                    width: 26px;
+                                    height: 26px;
+                                    viewbox-width: 26;
+                                    viewbox-height: 26;
+                                    commands: "M13 2a11 11 0 1 1 0 22a11 11 0 1 1 0-22";
+                                    stroke: Theme.trillo-soft;
+                                    stroke-width: 2.5px;
+                                    fill: transparent;
+                                }
+                                if trillo-btn.resting: Path {
+                                    width: 26px;
+                                    height: 26px;
+                                    viewbox-width: 26;
+                                    viewbox-height: 26;
+                                    commands: "M13 2A11 11 0 \{trillo-btn.sweep > 180deg ? 1 : 0} 1 \{13 + 11 * sin(trillo-btn.sweep)} \{13 - 11 * cos(trillo-btn.sweep)}";
+                                    stroke: Theme.trillo;
+                                    stroke-width: 2.5px;
+                                    stroke-line-cap: round;
+                                    fill: transparent;
+                                }
+                                Icon {
+                                    x: trillo-btn.resting ? 7px : 4.5px;
+                                    y: trillo-btn.resting ? 7px : 4.5px;
+                                    width: trillo-btn.resting ? 12px : 17px;
+                                    height: trillo-btn.resting ? 12px : 17px;
+                                    animate x, y, width, height { duration: Theme.quick; easing: ease-out-back; }
+                                    name: Icons.bell;
+                                    stroke: trillo-btn.resting ? Theme.muted : t.has-hover ? #FFFFFF : Theme.trillo-text;
+                                }
+                            }
+                            if !root.compact: Text {
+                                text: trillo-btn.resting ? "\{root.trillo-left} s" : "Trillo";
+                                color: trillo-btn.resting ? Theme.muted : t.has-hover ? #FFFFFF : Theme.trillo-text;
+                                font-size: 14px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
                         }
-                        t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.trillo(); } }
+                        t := TouchArea { mouse-cursor: trillo-btn.resting ? MouseCursor.default : MouseCursor.pointer; clicked => { root.trillo(); } }
                     }
                     if root.can-close: IconButton { icon: Icons.close; label: "Chiudi questa chat"; size: 32px; tint: Theme.muted; clicked => { root.close(); } }
                 }
@@ -573,6 +622,9 @@ export component MainWindow inherits Window {
     // Editing a message: the banner of these panes says "edit", and text
     // is put into one composer when fill-seq changes.
     in property <[bool]> editing-panes;
+    // Per pane: how much of the trillo's minute is left (see Pane).
+    in property <[float]> trillo-waits;
+    in property <[int]> trillo-lefts;
     in-out property <int> fill-seq;
     in-out property <int> fill-pane: -1;
     in-out property <string> fill-text;
@@ -929,6 +981,8 @@ export component MainWindow inherits Window {
                     focused: root.focused-pane == i;
                     reply-text: root.reply-texts[i];
                     editing: root.editing-panes[i];
+                    trillo-wait: root.trillo-waits[i];
+                    trillo-left: root.trillo-lefts[i];
                     recording: VoiceState.recording-pane == i;
                     fill-seq: root.fill-seq;
                     fill-mine: root.fill-pane == i;
