@@ -595,8 +595,10 @@ impl Engine {
             }
             Upload::SendVoice { chat } => {
                 let mut pcm: Vec<i16> = data
-                    .chunks_exact(2)
-                    .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|pair| i16::from_le_bytes(*pair))
                     .collect();
                 pcm.truncate((voice::RATE * voice::MAX_SECONDS) as usize);
                 let duration_ms = voice::duration_ms(&pcm);

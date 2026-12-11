@@ -350,7 +350,7 @@ jobs:
           rm -f "$RUNNER_TEMP/trillo.pk8"
           # What Android will see must be what the server vouches for.
           "$tools/apksigner" verify --print-certs Trillo.apk | tee certs.txt
-          signed=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' certs.txt | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//')
+          signed=$(sed -n 's/^.*certificate SHA-256 digest: //p' certs.txt | head -1 | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//')
           if [ "$signed" != "$fingerprint" ]; then
             echo "::error::L'APK è firmato con un certificato diverso da quello che il server dichiara."
             exit 1
