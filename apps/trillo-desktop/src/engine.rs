@@ -65,6 +65,10 @@ pub enum Command {
     },
     /// Downloads a sticker someone sent (answered with [`Event::Sticker`]).
     LoadSticker(trillo_core::content::FileRef),
+    /// Downloads a photo of a chat (answered with [`Event::ChatPhoto`]).
+    LoadChatPhoto(trillo_core::content::FileRef),
+    /// Downloads a video and opens it in the computer's player.
+    PlayVideo(trillo_core::content::FileRef),
     /// Writes a downloaded file to `to`.
     SaveFile {
         file: trillo_core::content::FileRef,
@@ -206,6 +210,12 @@ pub enum Event {
     Sticker {
         blob: String,
         png: Option<Vec<u8>>,
+    },
+    /// A photo of a chat, downloaded and decrypted (or just sent from
+    /// here); `None` when it could not be had.
+    ChatPhoto {
+        blob: String,
+        bytes: Option<Vec<u8>>,
     },
     /// A profile photo, ready for the screen; `None` when it could not be
     /// had (the initials stay).
@@ -459,6 +469,8 @@ impl Engine<'_> {
             Command::LoadSticker(_)
                 | Command::LoadPhoto(_)
                 | Command::LoadVoice(_)
+                | Command::LoadChatPhoto(_)
+                | Command::PlayVideo(_)
                 | Command::Devices
                 | Command::LinkStart
                 | Command::LinkTick
@@ -528,6 +540,26 @@ impl Engine<'_> {
                 });
                 Ok(())
             }
+            Command::LoadChatPhoto(file) => {
+                let bytes = self.client.download(&file);
+                if let Err(e) = &bytes {
+                    tracing::warn!("foto non scaricata: {e}");
+                }
+                (self.emit)(Event::ChatPhoto {
+                    blob: file.blob,
+                    bytes: bytes.ok(),
+                });
+                Ok(())
+            }
+            Command::PlayVideo(file) => match crate::media::video_path(&file) {
+                None => Err("questo video non si può aprire qui: salvalo".into()),
+                Some(path) if path.is_file() => crate::media::play(&path, &[]).map_err(no_player),
+                Some(path) => self
+                    .client
+                    .download(&file)
+                    .map_err(|e| format!("video non scaricato: {e}"))
+                    .and_then(|bytes| crate::media::play(&path, &bytes).map_err(no_player)),
+            },
             Command::SaveFile { file, to } => self
                 .client
                 .download(&file)
@@ -823,6 +855,13 @@ impl Engine<'_> {
             .client
             .upload(&name, mime, &bytes)
             .map_err(|e| format!("file non inviato: {e}"))?;
+        // My own photo shows at once, without downloading it back.
+        if crate::media::kind(&file) == crate::media::Kind::Photo {
+            (self.emit)(Event::ChatPhoto {
+                blob: file.blob.clone(),
+                bytes: Some(bytes),
+            });
+        }
         self.client
             .send(
                 chat,
@@ -908,6 +947,12 @@ impl Engine<'_> {
     }
 }
 
+/// Why a video did not open, for the person.
+fn no_player(e: std::io::Error) -> String {
+    tracing::warn!("video non aperto: {e}");
+    "Nessun programma ha aperto il video: salvalo con il clic destro".into()
+}
+
 /// A MIME type from the file name, for previews on the other side.
 pub fn mime_for(name: &str) -> &'static str {
     let ext = name
@@ -926,6 +971,12 @@ pub fn mime_for(name: &str) -> &'static str {
         "ogg" | "opus" => "audio/ogg",
         "wav" => "audio/wav",
         "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        "m4v" => "video/x-m4v",
+        "webm" => "video/webm",
+        "mkv" => "video/x-matroska",
+        "avi" => "video/x-msvideo",
+        "3gp" => "video/3gpp",
         "zip" => "application/zip",
         "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",

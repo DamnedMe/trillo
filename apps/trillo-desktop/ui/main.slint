@@ -23,6 +23,8 @@ export struct MessageMenu {
     forwardable: bool,
     // A sticker that is not among mine yet.
     keepable: bool,
+    // A photo or a video, which a click opens instead of saving.
+    saveable: bool,
 }
 
 export { ChatItem, MessageItem, Reaction, PaneData, Colleague, PollOption, PollVoter }
@@ -720,6 +722,14 @@ export component MainWindow inherits Window {
     // A newer Trillo downloaded and ready ("" when none).
     in property <string> update-version;
     callback apply-update();
+    // A photo opened large over the window (blob empty: none).
+    in-out property <bool> viewer-open;
+    in-out property <string> viewer-blob;
+    in property <string> viewer-title;
+    in property <image> viewer-picture;
+    in property <string> viewer-note;
+    callback viewer-close();
+    callback viewer-save();
 
     callback search(string);
     callback open-chat(string, bool);
@@ -1391,6 +1401,7 @@ export component MainWindow inherits Window {
                 if root.msg-menu.forwardable: MenuRow { icon: Icons.forward; label: "Inoltra"; clicked => { root.forwarding = root.msg-menu; root.msg-menu.id = ""; } }
                 if root.msg-menu.copyable: MenuRow { icon: Icons.copy; label: "Copia il testo"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "copy"); root.msg-menu.id = ""; } }
                 if root.msg-menu.editable: MenuRow { icon: Icons.pencil; label: "Modifica"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "edit"); root.msg-menu.id = ""; } }
+                if root.msg-menu.saveable: MenuRow { icon: Icons.download; label: "Salva con nome"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "save"); root.msg-menu.id = ""; } }
                 if root.msg-menu.keepable: MenuRow { icon: Icons.plus; label: "Aggiungi ai miei adesivi"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "keep-sticker"); root.msg-menu.id = ""; } }
                 if root.msg-menu.mine: MenuRow { icon: Icons.trash; label: "Elimina per tutti"; danger: true; clicked => { root.deleting = root.msg-menu; root.msg-menu.id = ""; } }
             }
@@ -1797,6 +1808,68 @@ export component MainWindow inherits Window {
                     root.removing-sticker = "";
                 }
             }
+        }
+    }
+
+    // A photo, large over the window
+    if root.viewer-open: Rectangle {
+        background: #000000EB;
+        init => { vkeys.focus(); }
+        TouchArea { clicked => { root.viewer-close(); } }
+        vkeys := FocusScope {
+            key-pressed(e) => {
+                if (e.text == Key.Escape) {
+                    root.viewer-close();
+                    return accept;
+                }
+                reject
+            }
+        }
+        Image {
+            x: 40px;
+            y: 72px;
+            width: parent.width - 80px;
+            height: parent.height - 112px;
+            source: root.viewer-picture;
+            image-fit: contain;
+            accessible-role: image;
+            accessible-label: root.viewer-title;
+        }
+        HorizontalLayout {
+            y: 16px;
+            height: 40px;
+            padding-left: 24px;
+            padding-right: 24px;
+            spacing: 8px;
+            Text { text: root.viewer-title; color: #FFFFFF; font-size: 14px; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            for b in [
+                { id: "save", icon: Icons.download, label: "Salva" },
+                { id: "close", icon: Icons.close, label: "Chiudi" },
+            ]: Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: vb.has-hover ? #FFFFFF33 : #FFFFFF1A;
+                animate background { duration: Theme.quick; }
+                accessible-role: button;
+                accessible-label: b.label;
+                Icon { name: b.icon; width: 18px; height: 18px; stroke: #FFFFFF; }
+                vb := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        if (b.id == "save") { root.viewer-save(); } else { root.viewer-close(); }
+                    }
+                }
+            }
+        }
+        if root.viewer-note != "": Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - 64px;
+            width: vn.preferred-width + 32px;
+            height: 36px;
+            border-radius: 18px;
+            background: #FFFFFF26;
+            vn := Text { text: root.viewer-note; color: #FFFFFF; font-size: 13px; }
         }
     }
 
