@@ -11,7 +11,13 @@ const mediaServer = process.env.TRILLO_TEST_LIVEKIT;
 
 /** A phone of its own, with a camera and a microphone that ask nobody, signed up as `name`. */
 async function phone(browser: Browser, baseURL: string, name: string): Promise<Page> {
-  const context = await browser.newContext({ baseURL, permissions: ['microphone', 'camera'] });
+  // Chromium asks the person before a page talks to another server on the
+  // same machine or network, and a context given some permissions refuses
+  // the rest: the media server of this test, on this machine, needs its own.
+  const context = await browser.newContext({
+    baseURL,
+    permissions: ['microphone', 'camera', ...(mediaServer ? ['local-network-access'] : [])],
+  });
   const page = await context.newPage();
   if (mediaServer) {
     // The page may talk to its own server and to secure media servers
@@ -126,7 +132,16 @@ test('two phones call each other, encrypted, with video', async ({ browser, base
   await anna.getByRole('button', { name: 'Chiama', exact: true }).click();
   await anna.getByRole('button', { name: 'Videochiamata', exact: true }).click();
   const annaCall = anna.getByRole('region', { name: `Chiamata: ${brunoName}` });
-  await expect(annaCall.getByText('Per ora ci sei solo tu')).toBeVisible({ timeout: 60_000 });
+  // Either she is in, or her phone says why not: that, and what the
+  // console held, is all a failed run leaves to read.
+  const alone = annaCall.getByText('Per ora ci sei solo tu');
+  await expect(alone.or(annaCall.getByRole('alert')).first()).toBeVisible({ timeout: 60_000 });
+  if (!(await alone.isVisible())) {
+    const said = (await annaCall.getByRole('alert').allInnerTexts()).join(' / ');
+    // (An address of the media server carries the ticket: left out.)
+    const seen = errors.map((line) => line.replace(/\?[^\s'"]*/g, '?…')).join('\n');
+    throw new Error(`Anna non entra nella chiamata. Sullo schermo: «${said}». Nella console:\n${seen}`);
+  }
   await expect(annaCall.getByText('cifrata end-to-end')).toBeVisible();
   await expect(annaCall.getByRole('button', { name: 'Chiudi il microfono' })).toBeVisible({ timeout: 30_000 });
   await expect(annaCall.getByRole('button', { name: 'Spegni la fotocamera' })).toBeVisible({ timeout: 30_000 });

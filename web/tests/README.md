@@ -29,6 +29,8 @@ cd web && TRILLO_TEST_SECRET=<codice del team di prova> npm test
   (`docker run --network host livekit/livekit-server --dev`) e il server di Trillo avviato con
   `LIVEKIT_API_KEY=devkey`, `LIVEKIT_API_SECRET=secret` e `--var LIVEKIT_URL:ws://127.0.0.1:7880`: due telefoni
   con la fotocamera finta di Chromium si chiamano con il video, cifrati, e ognuno deve vedere l'altro.
+  (Chromium chiede un permesso prima che una pagina parli con un altro server sulla stessa macchina: la prova
+  lo dà, `local-network-access`. Un telefono vero parla con un server pubblico e non lo incontra.)
 - `link.spec.ts`: un browser si collega, con il codice del QR, all'account di quel "computer" e scrive come la
   stessa persona (ADR 014). Senza `TRILLO_TEST_SECRET` viene saltata.
 - `push.spec.ts`: le notifiche (ADR 015). La prova fa da servizio di notifiche: un telefono attiva le notifiche

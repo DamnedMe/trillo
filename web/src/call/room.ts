@@ -53,6 +53,17 @@ function deviceWords(error: unknown, what: 'microfono' | 'fotocamera'): string {
   }
 }
 
+const UNREACHABLE = 'Non riesco a raggiungere il server delle chiamate. Controlla la connessione e riprova.';
+
+/**
+ * How long entering may take. The calls library gives up by itself on a
+ * server that does not answer, but tries again without end one that
+ * answers and is not a media server (a wrong address, a project that is
+ * gone): the person would look at "Entro nella chiamata…" forever, and the
+ * phone would go on knocking after they left the screen.
+ */
+const ENTER_WITHIN = 40_000;
+
 function enterWords(error: unknown): string {
   if (error instanceof ConnectionError) {
     switch (error.reason) {
@@ -61,7 +72,7 @@ function enterWords(error: unknown): string {
       case ConnectionErrorReason.Cancelled:
         return 'Chiamata annullata.';
       default:
-        return 'Non riesco a raggiungere il server delle chiamate. Controlla la connessione e riprova.';
+        return UNREACHABLE;
     }
   }
   return 'Non riesco a entrare nella chiamata.';
@@ -238,6 +249,12 @@ export async function enter(
       redraw();
     });
 
+  let late = false;
+  const giveUp = setTimeout(() => {
+    late = true;
+    // Stops the library's attempts: `connect` below then fails as cancelled.
+    void room.disconnect().catch(() => {});
+  }, ENTER_WITHIN);
   try {
     await keys.setKey(keyBytes(ticket.key));
     await room.setE2EEEnabled(true);
@@ -245,7 +262,9 @@ export async function enter(
   } catch (error) {
     tidy();
     await room.disconnect().catch(() => {});
-    throw new CallError(enterWords(error));
+    throw new CallError(late ? UNREACHABLE : enterWords(error));
+  } finally {
+    clearTimeout(giveUp);
   }
   entered = true;
   since = Date.now();

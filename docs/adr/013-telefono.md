@@ -112,6 +112,10 @@ dall'app per computer, che collega il telefono all'account e gli passa la cronol
     - **Chi chiama avvisa dopo essere entrato.** Il computer annuncia la chiamata e poi entra; il telefono entra
       e poi annuncia (`announce_call`): se il server delle chiamate non risponde, nessuno viene chiamato in una
       stanza vuota. L'annuncio è lo stesso messaggio `call` del computer.
+    - **Quaranta secondi per entrare.** La libreria rinuncia da sola davanti a un server che non risponde, ma
+      riprova senza fine uno che risponde e non è un server delle chiamate (un indirizzo sbagliato, un progetto
+      che non c'è più). Passati 40 secondi il telefono smette (`ENTER_WITHIN` in `room.ts`) e dice che il
+      server non si raggiunge, con "Riprova".
     - **Squillo.** Un messaggio `call` arrivato da meno di 40 secondi fa comparire in alto, su qualunque
       schermata, chi chiama con "Rispondi" e "Non ora" (e una vibrazione dove il telefono lo permette). Come sul
       computer, "Non disturbare" lo zittisce e una chat silenziata no. Con la pagina chiusa non squilla niente:
