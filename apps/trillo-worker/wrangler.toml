@@ -15,7 +15,7 @@ command = "cargo install -q \"worker-build@^0.9\" && worker-build --release"
 # does.
 [assets]
 directory = "../../web/dist"
-run_worker_first = ["/api/*", "/health"]
+run_worker_first = ["/api/*", "/health", "/.well-known/*"]
 
 # The team's accounts, chats, event log and encrypted files (see src/team.rs).
 [[durable_objects.bindings]]
@@ -32,6 +32,9 @@ LIVEKIT_URL = "wss://example.livekit.cloud"
 # Public key that checks releases (ADR 010); CI sets it from TRILLO_UPDATE_SECRET.
 # Empty: no automatic updates.
 TRILLO_UPDATE_PUBKEY = ""
+# Fingerprint of the certificate that signs the Android app (ADR 016); CI
+# sets it from the same secret. Empty: the server vouches for no app.
+TRILLO_APK_FINGERPRINT = ""
 
 # Secrets (set once, never in this file):
 #   npx wrangler secret put TRILLO_TEAM_SECRET

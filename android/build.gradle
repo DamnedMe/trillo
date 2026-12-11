@@ -1,0 +1,4 @@
+// Trillo for Android: a shell that opens the web app full screen (ADR 016).
+plugins {
+    id 'com.android.application' version '8.7.3' apply false
+}

@@ -2,12 +2,16 @@
 //!
 //! ```text
 //! trillo-release pubkey
+//! trillo-release apk-fingerprint
+//! trillo-release apk-key KEY.pk8 CERT.pem
 //! trillo-release publish --server URL --version 0.2.0 [--notes TEXT]
 //!     --file windows-x86_64=Trillo-Setup.exe --file linux-x86_64=Trillo-Setup
 //! ```
 //!
 //! `pubkey` prints the public key to build into the app and the server;
-//! `publish` uploads the installers, then the signed manifest.
+//! `publish` uploads the installers, then the signed manifest. `apk-key`
+//! writes the Android app's signing key and certificate, `apk-fingerprint`
+//! prints the certificate's fingerprint for the server (see `apk.rs`).
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -30,8 +34,27 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some("publish") => publish(&key, &args[1..]),
+        Some("apk-fingerprint") => {
+            let app =
+                trillo_update::apk::apk_identity(secret.trim()).map_err(anyhow::Error::msg)?;
+            println!("{}", app.fingerprint);
+            Ok(())
+        }
+        Some("apk-key") => {
+            // apk-key KEY.pk8 CERT.pem: what `apksigner sign --key … --cert …` takes.
+            let (Some(key_file), Some(cert_file)) = (args.get(1), args.get(2)) else {
+                bail!("uso: trillo-release apk-key CHIAVE.pk8 CERTIFICATO.pem");
+            };
+            let app =
+                trillo_update::apk::apk_identity(secret.trim()).map_err(anyhow::Error::msg)?;
+            write_private(key_file, &app.key_pkcs8)?;
+            std::fs::write(cert_file, &app.cert_pem)
+                .with_context(|| format!("{cert_file} non scrivibile"))?;
+            println!("{}", app.fingerprint);
+            Ok(())
+        }
         _ => bail!(
-            "uso: trillo-release pubkey | publish --server URL --version X.Y.Z --file PIATTAFORMA=FILE…"
+            "uso: trillo-release pubkey | apk-fingerprint | apk-key CHIAVE.pk8 CERTIFICATO.pem | publish --server URL --version X.Y.Z --file PIATTAFORMA=FILE…"
         ),
     }
 }
@@ -123,6 +146,22 @@ fn publish(key: &ed25519_dalek::SigningKey, args: &[String]) -> Result<()> {
     }
     println!("Versione {ver} pubblicata: le app la scaricano entro qualche ora.");
     Ok(())
+}
+
+/// Writes a private key so that only this user can read it.
+fn write_private(path: &str, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
+        .open(path)
+        .and_then(|mut file| file.write_all(bytes))
+        .with_context(|| format!("{path} non scrivibile"))
 }
 
 fn reason(res: &mut ureq::http::Response<ureq::Body>) -> String {

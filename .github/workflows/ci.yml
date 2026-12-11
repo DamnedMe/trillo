@@ -78,8 +78,12 @@ jobs:
               exit 1
             fi
             echo "TRILLO_UPDATE_PUBKEY=$key" >> "$GITHUB_ENV"
+            # The Android app is signed with a key from the same secret: the
+            # server vouches for it by its certificate (ADR 016).
+            echo "TRILLO_APK_FINGERPRINT=$(cargo run -q -p trillo-update --features cli --bin trillo-release -- apk-fingerprint)" >> "$GITHUB_ENV"
           else
             echo "TRILLO_UPDATE_PUBKEY=none" >> "$GITHUB_ENV"
+            echo "TRILLO_APK_FINGERPRINT=none" >> "$GITHUB_ENV"
             echo "::notice::Manca il segreto TRILLO_UPDATE_SECRET: build senza aggiornamenti automatici."
           fi
       - run: cargo clippy -p trillo-worker --target wasm32-unknown-unknown --release -- -D warnings
@@ -114,8 +118,12 @@ jobs:
           release() { cargo run -q -p trillo-update --features cli --bin trillo-release -- "$@"; }
           export TRILLO_UPDATE_SECRET=prova-ci-aggiornamenti-0123456789
           npx --yes wrangler@4 dev --port 8787 --var "TRILLO_UPDATE_PUBKEY:$(release pubkey)" \
+            --var "TRILLO_APK_FINGERPRINT:$(release apk-fingerprint)" \
             --var "LIVEKIT_URL:ws://127.0.0.1:7880" --var "TRILLO_PUSH_LOCAL:1" > wrangler.log 2>&1 &
           for i in $(seq 1 90); do curl -sf http://127.0.0.1:8787/health && break; sleep 2; done
+          # The server vouches for the Android app, and has none to hand out yet.
+          curl -sf http://127.0.0.1:8787/.well-known/assetlinks.json | grep -q '"app.trillo.android"'
+          curl -sf http://127.0.0.1:8787/api/v1/app | grep -q '"android":null'
           TRILLO_TEST_SERVER=http://127.0.0.1:8787 TRILLO_TEST_SECRET=prova-ci \
             cargo test -p trillo-core --test server -- --nocapture || { cat wrangler.log; exit 1; }
           # Releases: CI's key publishes, any other key is refused.
@@ -156,6 +164,7 @@ jobs:
         env:
           LIVEKIT_URL: ${{ vars.LIVEKIT_URL }}
           TRILLO_UPDATE_PUBKEY: ${{ env.TRILLO_UPDATE_PUBKEY }}
+          TRILLO_APK_FINGERPRINT: ${{ env.TRILLO_APK_FINGERPRINT }}
           TRILLO_TEAM_SECRET: ${{ secrets.TRILLO_TEAM_SECRET }}
           LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
           LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
@@ -167,6 +176,7 @@ jobs:
           vars: |
             LIVEKIT_URL
             TRILLO_UPDATE_PUBKEY
+            TRILLO_APK_FINGERPRINT
           secrets: |
             TRILLO_TEAM_SECRET
             LIVEKIT_API_KEY
@@ -296,12 +306,68 @@ jobs:
           name: Trillo-Setup-Windows
           path: Trillo-Setup.exe
 
+  # Trillo for Android: a shell around the web app (ADR 016). It has no code
+  # of its own, so a build is quick; CI signs it with a key derived from the
+  # release secret, the same at every build.
+  android:
+    name: Android (APK)
+    needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-tool
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Compila l'APK
+        env:
+          TRILLO_SERVER_URL: ${{ vars.TRILLO_SERVER_URL || 'https://trillo.damiantateo.workers.dev' }}
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          gradle -p android --no-daemon assembleRelease \
+            -PtrilloServer="$TRILLO_SERVER_URL" -PtrilloVersion="$version"
+      - name: Firma l'APK
+        env:
+          TRILLO_UPDATE_SECRET: ${{ secrets.TRILLO_UPDATE_SECRET }}
+        run: |
+          if [ -z "$TRILLO_UPDATE_SECRET" ]; then
+            echo "::notice::Manca il segreto TRILLO_UPDATE_SECRET: APK compilato ma non firmato, quindi non pubblicato."
+            exit 0
+          fi
+          release() { cargo run -q -p trillo-update --features cli --bin trillo-release -- "$@"; }
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          fingerprint=$(release apk-key "$RUNNER_TEMP/trillo.pk8" "$RUNNER_TEMP/trillo.pem")
+          "$tools/zipalign" -f -p 4 android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          "$tools/apksigner" sign --key "$RUNNER_TEMP/trillo.pk8" --cert "$RUNNER_TEMP/trillo.pem" \
+            --out Trillo.apk "$RUNNER_TEMP/aligned.apk"
+          rm -f "$RUNNER_TEMP/trillo.pk8"
+          # What Android will see must be what the server vouches for.
+          "$tools/apksigner" verify --print-certs Trillo.apk | tee certs.txt
+          signed=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' certs.txt | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//')
+          if [ "$signed" != "$fingerprint" ]; then
+            echo "::error::L'APK è firmato con un certificato diverso da quello che il server dichiara."
+            exit 1
+          fi
+          ls -l Trillo.apk
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Trillo-Setup-Android
+          path: Trillo.apk
+          if-no-files-found: ignore
+
   # A tag like v0.2.0 publishes the release: the installers go to the team's
   # server, signed, and every installed Trillo updates itself (ADR 010).
   release:
     name: Rilascio
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows]
+    needs: [linux, windows, android]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -328,9 +394,11 @@ jobs:
           cargo run -q -p trillo-update --features cli --bin trillo-release -- publish \
             --server "$TRILLO_SERVER_URL" --version "${GITHUB_REF_NAME#v}" \
             --notes "$(tr '\n' ' ' < NOVITA.txt | sed 's/ *$//')" \
-            --file windows-x86_64=Trillo-Setup.exe --file linux-x86_64=Trillo-Setup
+            --file windows-x86_64=Trillo-Setup.exe --file linux-x86_64=Trillo-Setup \
+            --file android=Trillo.apk
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             Trillo-Setup.exe
             Trillo-Setup-Linux.tar.gz
+            Trillo.apk

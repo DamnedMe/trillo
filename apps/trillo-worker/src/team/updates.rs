@@ -7,8 +7,8 @@
 //! as `u_{sha256}`; a new release removes the files of the previous one.
 
 use trillo_update::{
-    MAX_FILE_SIZE, PUBLISH_HEADER, Signed, check_upload_proof, is_newer, is_sha256,
-    parse_public_key, sha256_hex, verify,
+    ANDROID_PLATFORM, MAX_FILE_SIZE, Manifest, PUBLISH_HEADER, Signed, UpdateFile,
+    check_upload_proof, is_newer, is_sha256, parse_public_key, sha256_hex, verify,
 };
 use worker::{Request, Response};
 
@@ -153,6 +153,53 @@ impl Team {
         let signed: Signed = serde_json::from_str(&text(row, 0))
             .map_err(|_| ApiError(500, "aggiornamento rovinato"))?;
         ok_json(&signed)
+    }
+
+    /// The Android app of the latest release, if it has one. The manifest
+    /// is checked again: what a phone downloads is what CI signed.
+    fn android_file(&self) -> ApiResult<Option<(Manifest, UpdateFile)>> {
+        let rows = query(
+            &self.sql(),
+            "SELECT signed FROM update_latest WHERE id = 1",
+            vec![],
+        )?;
+        let Some(row) = rows.first() else {
+            return Ok(None);
+        };
+        let Ok(signed) = serde_json::from_str::<Signed>(&text(row, 0)) else {
+            return Ok(None);
+        };
+        let Ok(manifest) = verify(&signed, &self.update_key()?) else {
+            return Ok(None);
+        };
+        let file = manifest.file_for(ANDROID_PLATFORM).cloned();
+        Ok(file.map(|file| (manifest, file)))
+    }
+
+    /// `GET /api/v1/app`: what the web app may offer to download. Public.
+    pub(super) fn app_info(&self) -> ApiResult<Response> {
+        let android = match self.android_file() {
+            Ok(Some((manifest, file))) => Some(serde_json::json!({
+                "version": manifest.version,
+                "size": file.size,
+            })),
+            // No release yet, or no updates on this server: nothing to offer.
+            _ => None,
+        };
+        ok_json(&serde_json::json!({ "android": android }))
+    }
+
+    /// `GET /api/v1/app/android`: the Android app, as a download. Public.
+    pub(super) fn android_app(&self) -> ApiResult<Response> {
+        let Some((_, file)) = self.android_file()? else {
+            return Err(ApiError(404, "nessuna app per Android pubblicata"));
+        };
+        let mut res = self.update_file(&file.sha256)?;
+        let headers = res.headers_mut();
+        headers.set("content-type", "application/vnd.android.package-archive")?;
+        headers.set("content-disposition", "attachment; filename=\"Trillo.apk\"")?;
+        headers.set("cache-control", "no-store")?;
+        Ok(res)
     }
 
     /// `GET /api/v1/updates/files/{sha256}`: an installer, for devices.

@@ -66,7 +66,8 @@ solo a un'app aggiunta alla schermata Home.
     pagina quando può essere installata; la pagina lo propone da sé (`web/src/install.ts`): un widget in cima
     alla home, una volta sistemate le notifiche, e una voce in "Tu e impostazioni". Il telefono costruisce
     un'app vera attorno alla pagina, con icona e notifiche, e la tiene aggiornata: niente file da scaricare,
-    niente chiave di firma. Un no al widget viene ricordato; la voce nelle impostazioni resta.
+    niente chiave di firma. Un no al widget viene ricordato; la voce nelle impostazioni resta. Per chi
+    preferisce un file da installare c'è anche un APK: [ADR 016](016-android.md).
 
 **Limiti noti.**
 

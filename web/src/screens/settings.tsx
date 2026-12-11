@@ -3,7 +3,8 @@
 import { useEffect, useState } from 'preact/hooks';
 
 import type { Device, Presence } from '../engine/protocol';
-import { install, useInstall } from '../install';
+import { install, useApk, useInstall } from '../install';
+import { sizeLabel } from '../media';
 import { words, type Session, type State } from '../session';
 import { currentTheme, setTheme, type Theme } from '../theme';
 import { Avatar } from '../ui/avatar';
@@ -43,6 +44,7 @@ export function Settings({ session, state, back }: { session: Session; state: St
   const [pushTrouble, setPushTrouble] = useState('');
   const push = pushLine(state);
   const app = useInstall();
+  const apk = useApk();
   const stopPush = () => {
     setPushTrouble('');
     session.disablePush().catch((failure: unknown) => setPushTrouble(`Non riesco a spegnerle: ${words(failure)}`));
@@ -211,7 +213,7 @@ export function Settings({ session, state, back }: { session: Session; state: St
           )}
         </section>
 
-        {app.can && (
+        {(app.can || apk) && (
           <section class="card block" aria-label="App">
             <h2 class="label">App</h2>
             <div class="fact-row">
@@ -223,9 +225,23 @@ export function Settings({ session, state, back }: { session: Session; state: St
                 <span>Con la sua icona, a tutto schermo</span>
               </span>
             </div>
-            <button type="button" class="wide soft press" onClick={() => void install()}>
-              Installa Trillo su questo telefono
-            </button>
+            {app.can && (
+              <button type="button" class="wide soft press" onClick={() => void install()}>
+                Installa Trillo su questo telefono
+              </button>
+            )}
+            {apk && (
+              <>
+                <a class={`wide ${app.can ? 'quiet' : 'soft'} press`} href="/api/v1/app/android" download="Trillo.apk">
+                  Scarica l'APK ({apk.version}, {sizeLabel(apk.size)})
+                </a>
+                <p class="hint">
+                  {app.can ? 'In alternativa, il file da installare a mano. ' : ''}
+                  Android ti chiederà di consentire l'installazione da questo browser. L'app si apre con il browser
+                  predefinito del telefono: se non è questo, lì Trillo andrà collegato di nuovo.
+                </p>
+              </>
+            )}
           </section>
         )}
 

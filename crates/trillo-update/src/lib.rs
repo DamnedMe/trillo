@@ -6,6 +6,9 @@
 //! `TRILLO_UPDATE_PUBKEY`: a server that is taken over can refuse updates,
 //! but cannot hand out a forged one.
 
+#[cfg(feature = "cli")]
+pub mod apk;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
@@ -22,6 +25,16 @@ pub const PUBLISH_HEADER: &str = "x-trillo-publish";
 pub const MAX_FILE_SIZE: usize = 90 * 1024 * 1024;
 /// How far a publish signature may be from the server's clock.
 pub const PUBLISH_WINDOW_MS: i64 = 10 * 60 * 1000;
+/// The Android app's name in a manifest's files.
+pub const ANDROID_PLATFORM: &str = "android";
+/// The Android app's package (the same as `applicationId` in `android/app/build.gradle`).
+pub const ANDROID_PACKAGE: &str = "app.trillo.android";
+/// What is public about the phone apps, for the web app.
+pub const APP_PATH: &str = "/api/v1/app";
+/// The Android app itself, for a phone's browser to download.
+pub const APP_ANDROID_PATH: &str = "/api/v1/app/android";
+/// Where Android looks for a site's word on its apps.
+pub const ASSET_LINKS_PATH: &str = "/.well-known/assetlinks.json";
 
 /// What a release contains.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,7 +51,7 @@ pub struct Manifest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateFile {
-    /// "windows-x86_64" or "linux-x86_64".
+    /// "windows-x86_64", "linux-x86_64" or "android".
     pub platform: String,
     /// Hex SHA-256 of the installer: also its name on the server.
     pub sha256: String,
@@ -183,6 +196,33 @@ pub fn this_platform() -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Whether a text is a certificate fingerprint as Android writes it:
+/// 32 bytes in capital hex, with colons.
+pub fn is_fingerprint(text: &str) -> bool {
+    text.len() == 95
+        && text.split(':').count() == 32
+        && text.split(':').all(|pair| {
+            pair.len() == 2
+                && pair
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
+        })
+}
+
+/// The site's word on the Android app (Digital Asset Links): the app
+/// with this name and this signature may show the site as its own, and
+/// open its links. Without it, Android shows Trillo inside a browser tab.
+pub fn asset_links(fingerprint: &str) -> serde_json::Value {
+    serde_json::json!([{
+        "relation": ["delegate_permission/common.handle_all_urls"],
+        "target": {
+            "namespace": "android_app",
+            "package_name": ANDROID_PACKAGE,
+            "sha256_cert_fingerprints": [fingerprint],
+        },
+    }])
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {

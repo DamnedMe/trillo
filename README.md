@@ -33,6 +33,7 @@ Scritta in Rust, interfaccia in [Slint](https://slint.dev). Gira su Windows 11 e
 | `crates/trillo-push` | Notifiche web: cifratura per il browser del telefono (RFC 8291), lasciapassare del server (RFC 8292), testo della notifica |
 | `crates/trillo-web` | Il motore per il browser: `trillo-core` compilato in WebAssembly, per la web app del telefono |
 | `web/` | La web app per telefono (TypeScript, Preact, Vite): chat con file, vocali, sondaggi e riunioni, chiamate audio e video, calendario, stato, dispositivi, notifiche, icona sulla Home; "Verifica del telefono" a `/?verifica` |
+| `android/` | Trillo per Android: un APK senza codice che apre la web app a tutto schermo ([ADR 016](docs/adr/016-android.md)) |
 | `apps/trillo-desktop` | L'app (binario `trillo`) |
 | `apps/trillo-installer` | L'installer per Windows e Linux (binario `trillo-setup`) |
 | `apps/trillo-server` | Server per lo sviluppo locale (binario `trillo-server`) |
@@ -120,7 +121,8 @@ La CI in `.github/workflows/ci.yml` mostra i pacchetti necessari.
 Servono Node 22 e `rustup target add wasm32-unknown-unknown`. Il motore è lo stesso del computer, compilato
 per il browser: vedi [ADR 013](docs/adr/013-telefono.md). Come un telefono entra nell'account di chi ha già
 Trillo sul computer: [ADR 014](docs/adr/014-piu-dispositivi.md). Notifiche a telefono chiuso e icona sulla
-Home: [ADR 015](docs/adr/015-notifiche.md). Sul computer si parte dal menu del profilo,
+Home: [ADR 015](docs/adr/015-notifiche.md). Android (installazione dal browser e APK):
+[ADR 016](docs/adr/016-android.md). Sul computer si parte dal menu del profilo,
 «Telefono e dispositivi». Senza un telefono si prova con
 `cargo run -p trillo-core --example phone -- 'INDIRIZZO'`, dove l'indirizzo è quello che la finestra del codice
 copia con «Copia il link».

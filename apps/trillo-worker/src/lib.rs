@@ -29,11 +29,30 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
             .fetch_with_request(req)
             .await;
     }
+    if path == trillo_update::ASSET_LINKS_PATH {
+        return asset_links(&env);
+    }
     Router::new()
         .get("/health", |_, _| Response::ok("ok"))
         .post_async(CALL_TOKEN_PATH, call_token)
         .run(req, env)
         .await
+}
+
+/// `GET /.well-known/assetlinks.json`: the Android app this server vouches
+/// for, by the fingerprint of the certificate CI signs it with
+/// (`TRILLO_APK_FINGERPRINT`, set at deploy). Without one there is no app
+/// to vouch for.
+fn asset_links(env: &Env) -> Result<Response> {
+    let fingerprint = env
+        .var("TRILLO_APK_FINGERPRINT")
+        .map(|v| v.to_string())
+        .unwrap_or_default();
+    let fingerprint = fingerprint.trim();
+    if !trillo_update::is_fingerprint(fingerprint) {
+        return Response::error("nessuna app per Android su questo server", 404);
+    }
+    Response::from_json(&trillo_update::asset_links(fingerprint))
 }
 
 async fn call_token(mut req: Request, ctx: RouteContext<()>) -> Result<Response> {

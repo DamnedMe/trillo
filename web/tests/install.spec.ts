@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { devices, expect, test } from '@playwright/test';
 
 import { secret } from './computer';
 
@@ -9,8 +9,12 @@ test('a phone that can install Trillo is offered it once, and again from the set
   test.skip(!secret, 'TRILLO_TEST_SECRET non impostato');
   // Granting one permission refuses the others: notifications are "blocked"
   // here, so the home has nothing else to ask.
-  const context = await browser.newContext({ baseURL, permissions: ['clipboard-read'] });
+  const context = await browser.newContext({ ...devices['Pixel 7'], baseURL, permissions: ['clipboard-read'] });
   const page = await context.newPage();
+  // The server of this test has an Android app to hand out.
+  await page.route('**/api/v1/app', (route) =>
+    route.fulfill({ json: { android: { version: '9.8.7', size: 1_250_000 } } }),
+  );
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
 
@@ -52,11 +56,15 @@ test('a phone that can install Trillo is offered it once, and again from the set
 
   // The settings still have the way.
   await page.getByRole('button', { name: /Apri profilo e impostazioni/ }).click();
+  // The file to install by hand is there too, for who prefers it.
+  const apk = page.getByRole('link', { name: /Scarica l'APK \(9\.8\.7, 1,3 MB\)/ });
+  await expect(apk).toHaveAttribute('href', '/api/v1/app/android');
   const button = page.getByRole('button', { name: 'Installa Trillo su questo telefono' });
   await button.click();
   expect(await asked()).toBe(1);
   // An offer is good for one question: the button goes with it.
   await expect(button).toHaveCount(0);
+  await expect(apk).toBeVisible();
 
   expect(errors).toEqual([]);
   await context.close();

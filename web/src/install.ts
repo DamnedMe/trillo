@@ -9,6 +9,8 @@
 
 import { useEffect, useState } from 'preact/hooks';
 
+import { isStandalone } from './push';
+
 /** What the browser hands over when the page can be installed. */
 interface Offer extends Event {
   prompt(): Promise<unknown>;
@@ -74,7 +76,8 @@ function saidLater(): boolean {
 
 /** Whether this phone can install Trillo now, and whether the home may say so. */
 export function useInstall(): { can: boolean; later: boolean } {
-  const read = () => ({ can: offer !== null, later: saidLater() });
+  // Already opened as an app: there is nothing to install.
+  const read = () => ({ can: offer !== null && !isStandalone(), later: saidLater() });
   const [now, setNow] = useState(read);
   useEffect(() => {
     const watcher = () => setNow(read());
@@ -86,4 +89,35 @@ export function useInstall(): { can: boolean; later: boolean } {
     };
   }, []);
   return now;
+}
+
+/** The Android app the server hands out, for who prefers a file to install. */
+export interface Apk {
+  version: string;
+  size: number;
+}
+
+/**
+ * Asks the server whether it has an Android app to download: only on an
+ * Android phone that has Trillo in a browser tab. Null until known, and
+ * when there is none.
+ */
+export function useApk(): Apk | null {
+  const [apk, setApk] = useState<Apk | null>(null);
+  useEffect(() => {
+    if (!/Android/.test(navigator.userAgent) || isStandalone()) return;
+    let gone = false;
+    fetch('/api/v1/app')
+      .then((res) => (res.ok ? (res.json() as Promise<{ android?: Apk | null }>) : null))
+      .then((info) => {
+        if (!gone && info?.android) setApk(info.android);
+      })
+      .catch(() => {
+        // Offline, or an older server: no download to offer.
+      });
+    return () => {
+      gone = true;
+    };
+  }, []);
+  return apk;
 }

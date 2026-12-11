@@ -154,6 +154,10 @@ impl Team {
                 let signed = json_body(&mut req).await?;
                 return self.publish_update(signed);
             }
+            // The Android app is public: it holds nothing but the address
+            // of this server, and a phone downloads it before it has an account.
+            (Method::Get, ["api", "v1", "app"]) => return self.app_info(),
+            (Method::Get, ["api", "v1", "app", "android"]) => return self.android_app(),
             _ => {}
         }
 

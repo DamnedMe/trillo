@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The page's own background (web/src/style.css), so the bars of the phone match it. -->
+    <color name="background">#E9ECF5</color>
+</resources>

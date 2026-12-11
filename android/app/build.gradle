@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.application'
+}
+
+// The server whose web app this shell opens, and the version: CI passes
+// both (-PtrilloServer=… -PtrilloVersion=…). The app has no code of its
+// own: everything it shows comes from that server, in the phone's browser.
+def server = (project.findProperty('trilloServer') ?: 'https://trillo.damiantateo.workers.dev').toString().replaceAll('/+$', '')
+def host = new URI(server).host
+def versionText = (project.findProperty('trilloVersion') ?: '0.0.0').toString()
+def numbers = versionText.tokenize('.').collect { it.toInteger() }
+
+android {
+    namespace 'app.trillo.android'
+    compileSdk 35
+
+    defaultConfig {
+        // The same name as ANDROID_PACKAGE in crates/trillo-update: the
+        // server vouches for this app by name and signature.
+        applicationId 'app.trillo.android'
+        minSdk 23
+        targetSdk 35
+        versionCode numbers[0] * 10000 + numbers[1] * 100 + numbers[2]
+        versionName versionText
+
+        resValue 'string', 'launchUrl', server + '/'
+        resValue 'string', 'hostName', host
+        // What the app says of itself: "I belong to that site". The site
+        // says the same of the app in /.well-known/assetlinks.json, and
+        // only then does the browser drop its address bar.
+        resValue 'string', 'assetStatements',
+                '[{ \\"relation\\": [\\"delegate_permission/common.handle_all_urls\\"],' +
+                        '\\"target\\": {\\"namespace\\": \\"web\\", \\"site\\": \\"' + server + '\\"}}]'
+    }
+
+    buildTypes {
+        release {
+            // Signed afterwards by CI, with the key derived from the
+            // release secret (crates/trillo-update/src/apk.rs).
+            minifyEnabled false
+        }
+    }
+
+    lint {
+        // Nothing here is code of ours to check: the release build does not stop for it.
+        checkReleaseBuilds = false
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.5.0'
+}

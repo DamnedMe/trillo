@@ -1,6 +1,6 @@
 # ADR 013 · Trillo sul telefono: lo stesso motore, dentro il browser
 
-**Stato:** accettata (dicembre 2026). Descrive le tappe 2, 3, 5 e 6 della fase 7. La tappa 7 (notifiche e icona sulla Home) è nell'[ADR 015](015-notifiche.md); resta la tappa 8, l'APK per Android.
+**Stato:** accettata (dicembre 2026). Descrive le tappe 2, 3, 5 e 6 della fase 7. La tappa 7 (notifiche e icona sulla Home) è nell'[ADR 015](015-notifiche.md), la tappa 8 (Android) nell'[ADR 016](016-android.md).
 
 **Contesto.** Il team vuole Trillo anche sul telefono, iPhone e Android. Su iPhone non esiste un file da
 installare come l'APK: fuori dall'App Store resta solo la web app. Si è deciso quindi di fare una **web app**
