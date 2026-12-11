@@ -178,7 +178,7 @@ export function Settings({ session, state, back }: { session: Session; state: St
             </div>
           ))}
           <p class="hint">
-            Per aggiungere un altro telefono apri Trillo sul computer: Impostazioni, poi «Collega un telefono».
+            Per aggiungere un altro telefono apri Trillo sul computer: dal menu del tuo profilo, «Telefono e dispositivi».
           </p>
           {devices && devices.length > 1 && (
             <>

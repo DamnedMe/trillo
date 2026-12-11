@@ -82,7 +82,7 @@ export function Welcome({ session, linkCode }: { session: Session; linkCode: str
       (error: unknown) =>
         setStep({
           name: 'intro',
-          note: `Il codice inquadrato non vale più (${words(error)}). Sul computer apri di nuovo «Collega un telefono» e inquadra il codice nuovo.`,
+          note: `Il codice inquadrato non vale più (${words(error)}). Sul computer chiedi un «Nuovo codice» e inquadralo.`,
         }),
     );
   }, [linkCode, session]);
@@ -121,8 +121,8 @@ export function Welcome({ session, linkCode }: { session: Session; linkCode: str
           <Logo size={56} />
           <h1>Trillo sul telefono</h1>
           <p>
-            Per avere qui le tue chat, apri Trillo sul computer, vai in Impostazioni, scegli «Collega un telefono» e
-            inquadra il codice con la fotocamera.
+            Per avere qui le tue chat, apri Trillo sul computer, clicca sul tuo profilo in alto a destra, scegli
+            «Telefono e dispositivi» e inquadra il codice con la fotocamera.
           </p>
           {step.note && (
             <p class="warning" role="alert">

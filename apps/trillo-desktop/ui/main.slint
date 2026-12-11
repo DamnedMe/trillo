@@ -8,6 +8,7 @@ import { WidgetTitle, Dialog, MenuRow, PillButton, LineInput } from "kit.slint";
 import { Cal, CalendarTab, EventDialog, PlanDialog, NextMeeting } from "calendar.slint";
 import { Emo, EmojiTarget, EmojiPicker, ReactionBar } from "emoji.slint";
 import { Stk, StickerSetup, StickerMaker } from "stickers.slint";
+import { Dev, DevicesDialog } from "devices.slint";
 
 export { VoiceState }
 
@@ -1415,6 +1416,27 @@ export component MainWindow inherits Window {
                 Rectangle {
                     height: 38px;
                     border-radius: 12px;
+                    background: dt.has-hover ? Theme.card2-hover : transparent;
+                    accessible-role: button;
+                    accessible-label: "Telefono e dispositivi";
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        spacing: 10px;
+                        Icon { y: 10px; name: Icons.smartphone; width: 18px; height: 18px; stroke: Theme.text; }
+                        Text { text: "Telefono e dispositivi"; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                    }
+                    dt := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            root.presence-open = false;
+                            Dev.step = 0;
+                            Dev.open = true;
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 38px;
+                    border-radius: 12px;
                     background: st.has-hover ? Theme.card2-hover : transparent;
                     HorizontalLayout {
                         padding-left: 12px;
@@ -1582,6 +1604,7 @@ export component MainWindow inherits Window {
     if Cal.plan-open: PlanDialog {}
 
     // Stickers: the key for Google, a new sticker, and throwing one away.
+    if Dev.open: DevicesDialog {}
     if Stk.setup-open: StickerSetup {}
     if Stk.maker-open: StickerMaker {}
     if root.removing-sticker != "": Dialog {

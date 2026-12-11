@@ -118,7 +118,10 @@ La CI in `.github/workflows/ci.yml` mostra i pacchetti necessari.
 
 Servono Node 22 e `rustup target add wasm32-unknown-unknown`. Il motore è lo stesso del computer, compilato
 per il browser: vedi [ADR 013](docs/adr/013-telefono.md). Come un telefono entra nell'account di chi ha già
-Trillo sul computer: [ADR 014](docs/adr/014-piu-dispositivi.md).
+Trillo sul computer: [ADR 014](docs/adr/014-piu-dispositivi.md). Sul computer si parte dal menu del profilo,
+«Telefono e dispositivi». Senza un telefono si prova con
+`cargo run -p trillo-core --example phone -- 'INDIRIZZO'`, dove l'indirizzo è quello che la finestra del codice
+copia con «Copia il link».
 
 ```sh
 cd web
@@ -136,8 +139,8 @@ Documentazione in italiano, codice e commenti in inglese.
 ## Pubblicare una versione
 
 1. Aggiorna `version` in `Cargo.toml` e scrivi le novità in una riga in `NOVITA.txt`.
-2. `git tag v0.2.0 && git push origin v0.2.0` (il tag deve corrispondere alla versione). In alternativa, dalla
-   pagina "Releases" di GitHub: "Draft a new release", tag `v0.2.0` su `main`, "Publish release".
+2. `git tag v0.3.0 && git push origin v0.3.0` (il tag deve corrispondere alla versione). In alternativa, dalla
+   pagina "Releases" di GitHub: "Draft a new release", tag `v0.3.0` su `main`, "Publish release".
 
 La CI compila gli installer, li firma e li carica sul server del team: le app installate si aggiornano entro
 qualche ora. Serve il segreto GitHub `TRILLO_UPDATE_SECRET` (una frase di almeno 20 caratteri, scelta una volta sola):

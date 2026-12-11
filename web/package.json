@@ -2,7 +2,7 @@
   "name": "trillo-web-app",
   "description": "Trillo per telefono: la web app (iPhone e Android).",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "scripts": {
     "engine": "bash scripts/engine.sh",

@@ -12,13 +12,17 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant};
 
 use trillo_core::calendar::CalendarEvent;
-use trillo_core::client::{Client, Update};
+use trillo_core::client::{Client, LinkOffer, LinkProgress, Update};
 use trillo_core::content::{Body, EventInfo, Rsvp};
 use trillo_core::live::{Live, Signal};
 use trillo_core::store::{ChatSummary, Message, User};
-use trillo_protocol::{Presence, api::ChatKind};
+use trillo_protocol::{
+    Presence,
+    api::{ChatKind, DeviceInfo},
+};
 
 /// Messages kept on screen per chat (older ones load on demand).
 const PAGE: u32 = 120;
@@ -122,6 +126,19 @@ pub enum Command {
         event: String,
         answer: Rsvp,
     },
+    /// The devices of the account (answered with [`Event::Devices`]).
+    Devices,
+    /// Signs another device of the account out for good.
+    RemoveDevice(String),
+    /// Opens a request to link a phone (answered with [`Event::Link`]).
+    LinkStart,
+    /// Looks how the request is going; the window asks every second while
+    /// its dialog is open (answered with [`Event::Link`] when it moved).
+    LinkTick,
+    /// The person's answer to the phone that read the code.
+    LinkAnswer(bool),
+    /// The dialog was closed: a request still open is given up.
+    LinkStop,
     Sync,
     /// The updater downloaded a release (from its own thread).
     UpdateReady(crate::update::Ready),
@@ -192,6 +209,10 @@ pub enum Event {
         events: Vec<CalendarEvent>,
         upcoming: Vec<CalendarEvent>,
     },
+    /// The devices of the account.
+    Devices(Vec<DeviceInfo>),
+    /// Where the link of a phone stands.
+    Link(LinkStep),
     /// Something went wrong; a short sentence for the user.
     Error(String),
     /// Something worked; a short sentence for the user.
@@ -199,6 +220,37 @@ pub enum Event {
     /// A newer Trillo is downloaded and checked.
     UpdateReady(crate::update::Ready),
 }
+
+/// The steps of linking a phone, as the window shows them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkStep {
+    /// The address to put in the QR code, and when it stops being good
+    /// (milliseconds since 1970).
+    Code { address: String, expires_at: i64 },
+    /// A phone read the code: it shows these same digits.
+    Asked { code: String, device_name: String },
+    /// Said yes: the chats so far are being handed to the phone.
+    Sending,
+    Done {
+        device_name: String,
+        chats: u32,
+        messages: u32,
+    },
+    /// Over without a phone linked: why, in words.
+    Ended(String),
+}
+
+/// A request to link a phone, while its dialog is open.
+struct Linking {
+    offer: LinkOffer,
+    /// The phone that read the code, once it has.
+    device_name: Option<String>,
+    /// The device the phone became, and since when it is awaited.
+    phone: Option<(String, Instant)>,
+}
+
+/// How long the phone may take, after the yes, to come in with its keys.
+const PHONE_PATIENCE: Duration = Duration::from_secs(90);
 
 /// How to get an account.
 pub struct Start {
@@ -273,6 +325,7 @@ fn run(start: Start, rx: Receiver<Command>, tx: Sender<Command>, emit: &dyn Fn(E
         emit,
         shown: vec![],
         online: false,
+        link: None,
         calendar: {
             let now = now_ms();
             (now - 7 * DAY_MS, now + 42 * DAY_MS)
@@ -314,13 +367,14 @@ struct Engine<'a> {
     emit: &'a dyn Fn(Event),
     shown: Vec<String>,
     online: bool,
+    link: Option<Linking>,
     /// The days the calendar shows.
     calendar: (i64, i64),
 }
 
 const DAY_MS: i64 = 24 * 3600 * 1000;
 
-fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
@@ -390,7 +444,15 @@ impl Engine<'_> {
 
     fn handle(&mut self, cmd: Command) {
         // A download changes nothing in the chats: no need to send them again.
-        let changes = !matches!(cmd, Command::LoadSticker(_) | Command::LoadVoice(_));
+        let changes = !matches!(
+            cmd,
+            Command::LoadSticker(_)
+                | Command::LoadVoice(_)
+                | Command::Devices
+                | Command::LinkStart
+                | Command::LinkTick
+                | Command::LinkStop
+        );
         let result: Result<(), String> = match cmd {
             Command::Show(chats) => {
                 self.shown = chats;
@@ -553,6 +615,44 @@ impl Engine<'_> {
                 (self.emit)(Event::UpdateReady(ready));
                 Ok(())
             }
+            Command::Devices => self.devices(),
+            Command::RemoveDevice(device) => self
+                .client
+                .remove_device(&device)
+                .map_err(|e| format!("dispositivo non scollegato: {e}"))
+                .and_then(|()| self.devices()),
+            Command::LinkStart => {
+                self.link_stop();
+                match self.client.offer_link() {
+                    Ok(offer) => {
+                        (self.emit)(Event::Link(LinkStep::Code {
+                            address: offer.address(&self.client.account().server),
+                            expires_at: offer.expires_at,
+                        }));
+                        self.link = Some(Linking {
+                            offer,
+                            device_name: None,
+                            phone: None,
+                        });
+                    }
+                    Err(e) => (self.emit)(Event::Link(LinkStep::Ended(format!(
+                        "Non riesco a preparare il codice: {e}"
+                    )))),
+                }
+                Ok(())
+            }
+            Command::LinkTick => {
+                self.link_tick();
+                Ok(())
+            }
+            Command::LinkAnswer(accept) => {
+                self.link_answer(accept);
+                Ok(())
+            }
+            Command::LinkStop => {
+                self.link_stop();
+                Ok(())
+            }
             Command::Sync | Command::Quit => Ok(()),
         };
         if let Err(e) = result {
@@ -560,6 +660,107 @@ impl Engine<'_> {
         }
         if changes {
             self.publish(false);
+        }
+    }
+
+    fn devices(&mut self) -> Result<(), String> {
+        let list = self
+            .client
+            .devices()
+            .map_err(|e| format!("elenco dei dispositivi non letto: {e}"))?;
+        (self.emit)(Event::Devices(list));
+        Ok(())
+    }
+
+    fn link_end(&mut self, why: &str) {
+        self.link = None;
+        (self.emit)(Event::Link(LinkStep::Ended(why.to_string())));
+    }
+
+    /// Gives up a request nobody was let in with. Once the yes is said the
+    /// phone is linked, dialog or no dialog.
+    fn link_stop(&mut self) {
+        if self.link.as_ref().is_some_and(|l| l.phone.is_some()) {
+            return;
+        }
+        if let Some(link) = self.link.take()
+            && link.device_name.is_some()
+        {
+            // A phone is waiting for the answer: it is a no.
+            let _ = self.client.answer_link(&link.offer, false);
+        }
+    }
+
+    fn link_answer(&mut self, accept: bool) {
+        let Some(link) = self.link.as_mut() else {
+            return;
+        };
+        match self.client.answer_link(&link.offer, accept) {
+            Ok(Some(device)) => {
+                link.phone = Some((device, Instant::now()));
+                (self.emit)(Event::Link(LinkStep::Sending));
+            }
+            Ok(None) if accept => {
+                self.link_end("Collegamento non riuscito: riprova con un codice nuovo.");
+            }
+            Ok(None) => self.link = None,
+            Err(e) => self.link_end(&format!("Collegamento non riuscito: {e}")),
+        }
+    }
+
+    fn link_tick(&mut self) {
+        let Some(link) = self.link.as_mut() else {
+            return;
+        };
+        if let Some((phone, since)) = link.phone.clone() {
+            let late = since.elapsed() > PHONE_PATIENCE;
+            match self.client.hand_history(&link.offer, &phone) {
+                Ok(Some(size)) => {
+                    let device_name = link.device_name.clone().unwrap_or_default();
+                    self.link = None;
+                    (self.emit)(Event::Link(LinkStep::Done {
+                        device_name,
+                        chats: size.chats,
+                        messages: size.messages,
+                    }));
+                    let _ = self.devices();
+                    // What came in meanwhile is shown now.
+                    self.sync();
+                }
+                Ok(None) if late => self.link_end(
+                    "Il telefono non ha finito di collegarsi. Riprova con un codice nuovo.",
+                ),
+                Ok(None) => {}
+                Err(e) if late => self.link_end(&format!(
+                    "Il telefono è collegato, ma le chat di prima non sono passate: {e}"
+                )),
+                Err(e) => tracing::warn!("cronologia non ancora passata: {e}"),
+            }
+            return;
+        }
+        match self.client.link_progress(&link.offer) {
+            Ok(LinkProgress::Waiting) => {
+                if link.device_name.is_none() && now_ms() > link.offer.expires_at {
+                    self.link_end("Il codice è scaduto.");
+                }
+            }
+            Ok(LinkProgress::Asked { code, device_name }) => {
+                if link.device_name.is_none() {
+                    link.device_name = Some(device_name.clone());
+                    (self.emit)(Event::Link(LinkStep::Asked { code, device_name }));
+                }
+            }
+            Ok(LinkProgress::Forged) => {
+                let _ = self.client.answer_link(&link.offer, false);
+                self.link_end(
+                    "Qualcuno ha usato il codice senza averlo letto da questo schermo: \
+                     l'ho annullato. Riprova con un codice nuovo.",
+                );
+            }
+            Ok(LinkProgress::Refused) => self.link_end("Collegamento annullato."),
+            Ok(LinkProgress::Confirmed) => {}
+            // No line just now: the next tick asks again.
+            Err(e) => tracing::debug!("collegamento: {e}"),
         }
     }
 

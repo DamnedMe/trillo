@@ -42,6 +42,7 @@ rfd = "0.18"
 notify-rust = "4"
 # Copy message text (Wayland and X11 on Linux).
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+qrcode = { version = "0.15", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # Groups the window with the Start menu shortcut, names its notifications

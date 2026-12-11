@@ -17,6 +17,7 @@ mod calendar;
 mod call;
 mod chat;
 mod config;
+mod devices;
 mod emoji;
 mod emoji_font;
 mod engine;

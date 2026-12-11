@@ -1,0 +1,379 @@
+// The devices of the account, and the steps that link a phone to it
+// (board "Collega il telefono" of the mobile design canvas).
+
+import { Theme } from "theme.slint";
+import { Icons, Icon } from "widgets.slint";
+import { Dialog, PillButton } from "kit.slint";
+
+export struct DeviceRow {
+    id: string,
+    name: string,
+    detail: string,
+    // This very computer.
+    current: bool,
+    phone: bool,
+}
+
+export global Dev {
+    in-out property <bool> open: false;
+    // 0 the devices, 1 the code to scan, 2 a phone asks to come in,
+    // 3 the chats are going over, 4 linked, 5 over without a phone linked.
+    in-out property <int> step: 0;
+    in property <[DeviceRow]> devices;
+    // The list was read at least once.
+    in property <bool> loaded;
+    // The QR code, one pixel per module, and how many modules it has on a
+    // side (quiet zone included).
+    in property <image> qr;
+    in property <int> qr-side: 1;
+    // Time left for the code, as "4:32".
+    in property <string> expires;
+    // The six digits, as "482 107".
+    in property <string> code;
+    in property <string> phone-name;
+    // What went over, in words.
+    in property <string> summary;
+    // Why it ended without a phone linked.
+    in property <string> message;
+    // The dialog is on screen: the list is wanted.
+    callback shown();
+    // A new code.
+    callback start();
+    callback answer(bool);
+    // The code is no longer on screen.
+    callback stop();
+    callback remove(string);
+    // For a phone that cannot scan: the address of the code, to the clipboard.
+    callback copy-link();
+}
+
+component Step inherits HorizontalLayout {
+    in property <string> n;
+    in property <string> title;
+    in property <string> text;
+    spacing: 12px;
+    VerticalLayout {
+        alignment: start;
+        Rectangle {
+            width: 28px;
+            height: 28px;
+            border-radius: 14px;
+            background: Theme.card2;
+            Text { text: root.n; color: Theme.text; font-size: 13px; font-weight: 700; }
+        }
+    }
+    VerticalLayout {
+        spacing: 3px;
+        Text { text: root.title; color: Theme.text; font-size: 14px; font-weight: 600; wrap: word-wrap; }
+        Text { text: root.text; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+    }
+}
+
+component Fact inherits HorizontalLayout {
+    in property <string> text;
+    spacing: 10px;
+    VerticalLayout {
+        alignment: start;
+        padding-top: 2px;
+        Icon { name: Icons.check; width: 14px; height: 14px; stroke: Theme.muted; }
+    }
+    Text { text: root.text; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+}
+
+export component DevicesDialog inherits Dialog {
+    // The device whose removal waits for a second click.
+    property <string> removing;
+    title: Dev.step == 0 ? "Telefono e dispositivi" : Dev.step == 1 ? "Collega il telefono" : Dev.step == 2 ? "È il tuo telefono?" : Dev.step == 3 ? "Mando le chat al telefono" : Dev.step == 4 ? "Telefono collegato" : "Telefono non collegato";
+    card-width: Dev.step == 1 ? 730px : 460px;
+    function close() {
+        // Once the yes is said the chats must finish going over.
+        if (Dev.step != 3) {
+            Dev.stop();
+            Dev.open = false;
+            Dev.step = 0;
+        }
+    }
+    dismiss => { root.close(); }
+    init => { Dev.shown(); }
+
+    // ---- the devices -----------------------------------------------------
+    if Dev.step == 0: VerticalLayout {
+        spacing: 14px;
+        Text {
+            text: "Con un telefono collegato leggi e scrivi le stesse chat anche da lì. Le chat di prima gli arrivano cifrate da questo computer.";
+            color: Theme.muted;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        if !Dev.loaded: Text { text: "Leggo l'elenco…"; color: Theme.muted; font-size: 13px; }
+        for device in Dev.devices: Rectangle {
+            height: row.preferred-height;
+            border-radius: 16px;
+            background: Theme.card2;
+            row := HorizontalLayout {
+                padding: 12px;
+                spacing: 12px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 38px;
+                        height: 38px;
+                        border-radius: 12px;
+                        background: device.current ? Theme.button-on : Theme.button;
+                        Icon { name: device.phone ? Icons.smartphone : Icons.computer; width: 19px; height: 19px; stroke: device.current ? Theme.button-on-text : Theme.text; }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    horizontal-stretch: 1;
+                    Text { text: device.current ? "Questo computer" : device.name; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
+                    Text {
+                        text: root.removing == device.id ? "Non potrà più leggere né scrivere le tue chat." : device.detail;
+                        color: Theme.muted;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                }
+                if !device.current && root.removing != device.id: VerticalLayout {
+                    alignment: center;
+                    PillButton { height: 34px; text: "Scollega"; clicked => { root.removing = device.id; } }
+                }
+                if root.removing == device.id: VerticalLayout {
+                    alignment: center;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        PillButton { height: 34px; text: "Annulla"; clicked => { root.removing = ""; } }
+                        PillButton {
+                            height: 34px;
+                            text: "Scollega";
+                            primary: true;
+                            clicked => {
+                                Dev.remove(device.id);
+                                root.removing = "";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 10px;
+            PillButton { text: "Chiudi"; clicked => { root.close(); } }
+            PillButton {
+                text: "Collega un telefono";
+                primary: true;
+                clicked => {
+                    Dev.step = 1;
+                    Dev.start();
+                }
+            }
+        }
+    }
+
+    // ---- the code --------------------------------------------------------
+    if Dev.step == 1: VerticalLayout {
+        spacing: 16px;
+        Text {
+            text: "Inquadra il codice con la fotocamera del telefono. Funziona con iPhone e Android.";
+            color: Theme.muted;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 24px;
+            VerticalLayout {
+                spacing: 10px;
+                alignment: start;
+                // Always white: a camera reads dark on light.
+                Rectangle {
+                    width: 296px;
+                    height: 296px;
+                    border-radius: 22px;
+                    background: white;
+                    if Dev.qr-side > 1: Image {
+                        // A whole number of pixels per module keeps it sharp.
+                        property <int> each: max(1, floor(272 / Dev.qr-side));
+                        width: Dev.qr-side * self.each * 1px;
+                        height: self.width;
+                        source: Dev.qr;
+                        image-rendering: pixelated;
+                        accessible-role: image;
+                        accessible-label: "Codice da inquadrare con il telefono";
+                    }
+                    if Dev.qr-side <= 1: Text { text: "Preparo il codice…"; color: #71717A; font-size: 13px; }
+                }
+                Text {
+                    horizontal-alignment: center;
+                    text: Dev.expires == "" ? "" : "Scade tra " + Dev.expires;
+                    color: Theme.muted;
+                    font-size: 12px;
+                }
+                if Dev.qr-side > 1: Rectangle {
+                    height: 30px;
+                    border-radius: 15px;
+                    background: ct.has-hover ? Theme.card2-hover : transparent;
+                    accessible-role: button;
+                    accessible-label: "Copia il link del codice";
+                    Text { text: "Non riesci a inquadrarlo? Copia il link"; color: Theme.text; font-size: 12px; font-weight: 500; }
+                    ct := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Dev.copy-link(); } }
+                }
+            }
+            VerticalLayout {
+                spacing: 16px;
+                alignment: start;
+                horizontal-stretch: 1;
+                Step { n: "1"; title: "Inquadra il codice"; text: "Sul telefono si apre la pagina di Trillo."; }
+                Step { n: "2"; title: "Controlla il codice di sicurezza"; text: "Compare lo stesso numero qui e sul telefono. Sei tu a confermare, da questo computer."; }
+                Step { n: "3"; title: "Le chat arrivano sul telefono"; text: "La cronologia passa cifrata da questo computer: il server non la può leggere."; }
+                Text {
+                    text: "Il codice vale una volta sola e per pochi minuti. Non mostrarlo ad altri, nemmeno condividendo lo schermo.";
+                    color: Theme.muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 10px;
+            PillButton {
+                text: "Indietro";
+                clicked => {
+                    Dev.stop();
+                    Dev.step = 0;
+                }
+            }
+            PillButton { text: "Nuovo codice"; clicked => { Dev.start(); } }
+        }
+    }
+
+    // ---- a phone asks ----------------------------------------------------
+    if Dev.step == 2: VerticalLayout {
+        spacing: 14px;
+        Text {
+            text: "Un telefono ha inquadrato il codice. Collegalo solo se sul suo schermo vedi lo stesso numero.";
+            color: Theme.muted;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        Rectangle {
+            height: 112px;
+            border-radius: 20px;
+            background: Theme.card2;
+            VerticalLayout {
+                alignment: center;
+                spacing: 4px;
+                Text { horizontal-alignment: center; text: "Codice di sicurezza"; color: Theme.muted; font-size: 12px; }
+                Text {
+                    horizontal-alignment: center;
+                    text: Dev.code;
+                    color: Theme.text;
+                    font-size: 40px;
+                    font-weight: 700;
+                    font-family: "Space Grotesk";
+                    letter-spacing: 2px;
+                    accessible-label: "Codice di sicurezza " + Dev.code;
+                }
+                Text { horizontal-alignment: center; text: Dev.phone-name; color: Theme.muted; font-size: 12px; overflow: elide; }
+            }
+        }
+        Fact { text: "Riceve la cronologia delle tue chat, cifrata."; }
+        Fact { text: "Da quel momento legge e scrive come te."; }
+        Fact { text: "Puoi scollegarlo quando vuoi da questa finestra."; }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 10px;
+            PillButton {
+                text: "Non è il mio telefono";
+                clicked => {
+                    Dev.answer(false);
+                    Dev.step = 0;
+                }
+            }
+            PillButton { text: "Sì, collega"; primary: true; clicked => { Dev.answer(true); } }
+        }
+    }
+
+    // ---- the chats go over -----------------------------------------------
+    if Dev.step == 3: VerticalLayout {
+        spacing: 16px;
+        Text {
+            text: "Passano cifrate da questo computer al telefono. Tieni Trillo aperto finché non finisce.";
+            color: Theme.muted;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        track := Rectangle {
+            property <float> at: mod(animation-tick() / 1.6s, 1);
+            height: 6px;
+            border-radius: 3px;
+            background: Theme.card2;
+            clip: true;
+            Rectangle {
+                x: (track.width + self.width) * track.at - self.width;
+                width: track.width * 0.35;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.text;
+            }
+        }
+    }
+
+    // ---- linked ----------------------------------------------------------
+    if Dev.step == 4: VerticalLayout {
+        spacing: 14px;
+        Text {
+            text: "Le tue chat ora sono anche lì. " + Dev.summary;
+            color: Theme.muted;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        Rectangle {
+            height: 62px;
+            border-radius: 16px;
+            background: Theme.card2;
+            HorizontalLayout {
+                padding: 12px;
+                spacing: 12px;
+                Rectangle {
+                    width: 38px;
+                    height: 38px;
+                    border-radius: 12px;
+                    background: Theme.button;
+                    Icon { name: Icons.smartphone; width: 19px; height: 19px; stroke: Theme.text; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    Text { text: Dev.phone-name; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
+                    Text { text: "Collegato adesso"; color: Theme.muted; font-size: 12px; }
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            PillButton { text: "Fatto"; primary: true; clicked => { Dev.step = 0; } }
+        }
+    }
+
+    // ---- over without a phone linked -------------------------------------
+    if Dev.step == 5: VerticalLayout {
+        spacing: 14px;
+        Text { text: Dev.message; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 10px;
+            PillButton { text: "Indietro"; clicked => { Dev.step = 0; } }
+            PillButton {
+                text: "Nuovo codice";
+                primary: true;
+                clicked => {
+                    Dev.step = 1;
+                    Dev.start();
+                }
+            }
+        }
+    }
+}

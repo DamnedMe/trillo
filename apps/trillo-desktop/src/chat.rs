@@ -18,14 +18,15 @@ use trillo_core::trillo::TrilloLimiter;
 use trillo_protocol::{Presence, api::ChatKind};
 
 use crate::calendar::{self, Calendar, Ctx};
-use crate::engine::{self, Command, Event};
+use crate::devices;
+use crate::engine::{self, Command, Event, LinkStep};
 use crate::notify;
 use crate::settings::{self, Settings};
 use crate::stickers::{self, Stickers};
 use crate::voice::{self, Voice};
 use crate::{
-    Cal, ChatItem, Colleague, MainWindow, MessageItem, MessageMenu, PaneData, PollOption, Reaction,
-    Stk, WidgetFile,
+    Cal, ChatItem, Colleague, Dev, MainWindow, MessageItem, MessageMenu, PaneData, PollOption,
+    Reaction, Stk, WidgetFile,
 };
 
 /// Most chats on screen at once.
@@ -71,6 +72,13 @@ struct Ui {
     pending_direct_call: Option<(String, bool)>,
     calendar: Calendar,
     stickers: Stickers,
+    /// Asks the engine how the link of a phone is going, once a second
+    /// from the moment a code is out to the end.
+    link_timer: slint::Timer,
+    /// When the code on screen stops being good (milliseconds since 1970).
+    link_expires: i64,
+    /// What the code on screen says, for a phone that cannot scan it.
+    link_address: String,
 }
 
 /// Whether the main window is open (a call then returns to it when it ends).
@@ -148,6 +156,9 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             update: None,
             pending_direct_call: None,
             stickers,
+            link_timer: slint::Timer::default(),
+            link_expires: 0,
+            link_address: String::new(),
         })
     });
     with_ui(|ui| {
@@ -230,6 +241,7 @@ pub fn voice_tick() {
 fn wire(w: &MainWindow) {
     wire_calendar(w);
     wire_stickers(w);
+    wire_devices(w);
     w.on_search(|text| {
         with_ui(|ui| {
             ui.search = text.to_string();
@@ -532,6 +544,52 @@ fn wire(w: &MainWindow) {
     });
 }
 
+fn wire_devices(w: &MainWindow) {
+    let g = w.global::<Dev>();
+    g.on_shown(|| command(Command::Devices));
+    g.on_start(|| {
+        with_ui(|ui| {
+            let g = ui.window.global::<Dev>();
+            g.set_qr_side(1);
+            g.set_expires("".into());
+            ui.command(Command::LinkStart);
+            ui.link_timer
+                .start(slint::TimerMode::Repeated, Duration::from_secs(1), || {
+                    with_ui(Ui::link_tick);
+                });
+        });
+    });
+    g.on_answer(|accept| {
+        with_ui(|ui| {
+            if !accept {
+                ui.link_timer.stop();
+            }
+            ui.command(Command::LinkAnswer(accept));
+        });
+    });
+    g.on_stop(|| {
+        with_ui(|ui| {
+            // After the yes the chats still have to go over.
+            if ui.window.global::<Dev>().get_step() != 3 {
+                ui.link_timer.stop();
+            }
+            ui.link_address.clear();
+            ui.command(Command::LinkStop);
+        });
+    });
+    g.on_remove(|device| command(Command::RemoveDevice(device.to_string())));
+    g.on_copy_link(|| {
+        with_ui(|ui| {
+            let copied =
+                arboard::Clipboard::new().and_then(|mut c| c.set_text(ui.link_address.clone()));
+            match copied {
+                Ok(()) => ui.toast("Link copiato: aprilo dal browser del telefono"),
+                Err(e) => ui.toast(&format!("Appunti non disponibili: {e}")),
+            }
+        });
+    });
+}
+
 fn wire_stickers(w: &MainWindow) {
     let g = w.global::<Stk>();
     g.on_show(|| {
@@ -740,6 +798,71 @@ impl Ui {
         }
     }
 
+    /// Once a second while a phone is being linked.
+    fn link_tick(&mut self) {
+        let g = self.window.global::<Dev>();
+        if g.get_step() == 1 {
+            g.set_expires(devices::time_left(self.link_expires, engine::now_ms()).into());
+        }
+        self.command(Command::LinkTick);
+    }
+
+    fn link_step(&mut self, step: LinkStep) {
+        let g = self.window.global::<Dev>();
+        match step {
+            LinkStep::Code {
+                address,
+                expires_at,
+            } => {
+                self.link_expires = expires_at;
+                self.link_address = address.clone();
+                match devices::qr(&address) {
+                    Some((picture, side)) => {
+                        g.set_qr(picture);
+                        g.set_qr_side(side);
+                        g.set_expires(devices::time_left(expires_at, engine::now_ms()).into());
+                        g.set_step(1);
+                    }
+                    None => {
+                        self.link_timer.stop();
+                        self.command(Command::LinkStop);
+                        g.set_message("Non riesco a disegnare il codice.".into());
+                        g.set_step(5);
+                    }
+                }
+            }
+            LinkStep::Asked { code, device_name } => {
+                // Read: the code is spent.
+                self.link_address.clear();
+                g.set_code(code.into());
+                g.set_phone_name(device_name.into());
+                g.set_step(2);
+            }
+            LinkStep::Sending => g.set_step(3),
+            LinkStep::Done {
+                device_name,
+                chats,
+                messages,
+            } => {
+                self.link_timer.stop();
+                g.set_phone_name(device_name.into());
+                g.set_summary(devices::summary(chats, messages).into());
+                g.set_step(4);
+                if !g.get_open() {
+                    self.toast("Telefono collegato");
+                }
+            }
+            LinkStep::Ended(why) => {
+                self.link_timer.stop();
+                g.set_message(why.into());
+                // Only where the person is following the link.
+                if g.get_step() != 0 {
+                    g.set_step(5);
+                }
+            }
+        }
+    }
+
     fn on_event(&mut self, event: Event) {
         match event {
             Event::Ready { me } => {
@@ -872,6 +995,12 @@ impl Ui {
             Event::Calendar { events, upcoming } => {
                 self.with_cal(|c, w, ctx| c.set_events(w, ctx, events, upcoming));
             }
+            Event::Devices(list) => {
+                let g = self.window.global::<Dev>();
+                g.set_devices(ModelRc::new(VecModel::from(devices::rows(list))));
+                g.set_loaded(true);
+            }
+            Event::Link(step) => self.link_step(step),
             Event::Error(e) => self.toast(&e),
             Event::Notice(n) => self.toast(&n),
             Event::UpdateReady(ready) => {

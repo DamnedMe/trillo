@@ -29,8 +29,7 @@ class StartError extends Error {
 
 let engine: Engine | undefined;
 
-function holdLock(): Promise<boolean> {
-  if (!('locks' in navigator)) return Promise.resolve(true);
+function tryLock(): Promise<boolean> {
   return new Promise((resolve) => {
     void navigator.locks.request(LOCK, { ifAvailable: true }, (lock) => {
       resolve(lock !== null);
@@ -38,6 +37,21 @@ function holdLock(): Promise<boolean> {
       return lock ? new Promise<void>(() => {}) : undefined;
     });
   });
+}
+
+/** How many times, and how far apart, the archive is asked for before giving up. */
+const LOCK_TRIES = 10;
+const LOCK_WAIT_MS = 250;
+
+async function holdLock(): Promise<boolean> {
+  if (!('locks' in navigator)) return true;
+  // A page that was just reloaded or closed takes a moment to let go of
+  // the archive: only a tab that keeps it is "another tab".
+  for (let attempt = 1; ; attempt++) {
+    if (await tryLock()) return true;
+    if (attempt === LOCK_TRIES) return false;
+    await new Promise((wait) => setTimeout(wait, LOCK_WAIT_MS));
+  }
 }
 
 const booted: Promise<Started> = (async () => {
