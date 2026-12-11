@@ -21,7 +21,8 @@ import type {
   Update,
   User,
 } from './engine/protocol';
-import { durationLabel, LARGEST_FILE, Media } from './media';
+import { durationLabel, LARGEST_FILE, Media, squarePhoto } from './media';
+import { photoSource } from './ui/avatar';
 import { Push, setBadge, type PushStatus } from './push';
 
 /** How many messages of a conversation are read at a time. */
@@ -145,6 +146,11 @@ export class Session {
 
   constructor(private readonly engine: EngineClient) {
     this.media = new Media(engine);
+    // The rounds of the people show their photo, wherever they are drawn.
+    photoSource({
+      avatarOf: (id) => this.state.users.find((user) => user.id === id)?.avatar ?? null,
+      url: (avatar) => this.media.photo(avatar),
+    });
     this.push = new Push(engine, () => {
       this.set({ push: this.push.status });
       this.rest();
@@ -788,6 +794,17 @@ export class Session {
 
   async setPresence(presence: Presence, status?: string): Promise<void> {
     await this.engine.call('set_presence', { presence, status });
+    await this.reload('users');
+  }
+
+  /** Sets my profile photo from a picture the person picked. */
+  async setPhoto(picked: Blob): Promise<void> {
+    await this.engine.upload('set_photo', {}, await squarePhoto(picked));
+    await this.reload('users');
+  }
+
+  async removePhoto(): Promise<void> {
+    await this.engine.call('remove_photo');
     await this.reload('users');
   }
 

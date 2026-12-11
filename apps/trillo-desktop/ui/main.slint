@@ -316,7 +316,9 @@ component Pane inherits Card {
     property <string> cid: data.chat-id;
     // Narrow when four chats share the screen: icons only in the header.
     property <bool> compact: self.width < 600px;
-    changed cid => { composer.text = ""; list.stick = true; }
+    changed cid => { composer.text = ""; list.stick = true; root.profile-open = false; }
+    // The other person's profile card, under the header.
+    property <bool> profile-open: false;
 
     border-color: focused && can-close ? (Theme.dark ? #FFFFFF40 : #18181B33) : Theme.glass-border;
 
@@ -332,23 +334,38 @@ component Pane inherits Card {
                 padding-left: 16px;
                 padding-right: 12px;
                 spacing: 12px;
-                Avatar {
-                    y: (parent.height - self.height) / 2;
-                    initials: root.data.initials;
-                    hue: root.data.hue;
-                    group: root.data.group;
-                    presence: root.data.group ? -1 : root.data.presence;
-                    size: 42px;
-                }
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 2px;
+                // Avatar and name: in a chat for two, a click opens the
+                // other person's profile card.
+                Rectangle {
                     horizontal-stretch: 1;
-                    Text { text: root.data.title; color: Theme.text; font-size: 17px; font-weight: 600; overflow: elide; }
+                    accessible-role: button;
+                    accessible-label: root.data.group ? root.data.title : "Profilo di " + root.data.title;
                     HorizontalLayout {
-                        spacing: 4px;
-                        Icon { y: 1px; name: Icons.lock; width: 11px; height: 11px; stroke: Theme.muted; }
-                        Text { text: root.data.subtitle; color: Theme.muted; font-size: 12px; overflow: elide; }
+                        spacing: 12px;
+                        Avatar {
+                            y: (parent.height - self.height) / 2;
+                            initials: root.data.initials;
+                            hue: root.data.hue;
+                            photo: root.data.photo;
+                            group: root.data.group;
+                            presence: root.data.group ? -1 : root.data.presence;
+                            size: 42px;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            horizontal-stretch: 1;
+                            Text { text: root.data.title; color: Theme.text; font-size: 17px; font-weight: 600; overflow: elide; }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                Icon { y: 1px; name: Icons.lock; width: 11px; height: 11px; stroke: Theme.muted; }
+                                Text { text: root.data.subtitle; color: Theme.muted; font-size: 12px; overflow: elide; }
+                            }
+                        }
+                    }
+                    if !root.data.group: TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.profile-open = !root.profile-open; }
                     }
                 }
                 // No stretch: the title takes the spare width, so the buttons
@@ -523,6 +540,71 @@ component Pane inherits Card {
             }
         }
     }
+
+    // Profile card of the other person (chats for two only).
+    if root.profile-open: TouchArea { clicked => { root.profile-open = false; } }
+    Rectangle {
+        x: 12px;
+        y: root.profile-open ? 68px : 58px;
+        width: min(300px, root.width - 24px);
+        height: pcol.preferred-height;
+        opacity: root.profile-open ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity, y { duration: Theme.quick; easing: ease-out; }
+        border-radius: 22px;
+        background: Theme.menu;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 10px;
+        drop-shadow-color: #00000040;
+        TouchArea {}
+        pcol := VerticalLayout {
+            padding: 20px;
+            padding-top: 24px;
+            spacing: 6px;
+            HorizontalLayout {
+                alignment: center;
+                padding-bottom: 6px;
+                Avatar { initials: root.data.initials; hue: root.data.hue; photo: root.data.photo; presence: root.data.presence; size: 96px; }
+            }
+            Text { text: root.data.title; color: Theme.text; font-size: 20px; font-weight: 600; horizontal-alignment: center; overflow: elide; }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: 9px;
+                    height: 9px;
+                    border-radius: 4.5px;
+                    background: Palette.presence(root.data.presence);
+                }
+                Text { text: root.data.presence-label; color: Theme.muted; font-size: 13px; }
+            }
+            if root.data.status != "": Rectangle {
+                border-radius: 14px;
+                background: Theme.card2;
+                height: st.preferred-height + 20px;
+                st := Text {
+                    x: 14px;
+                    width: parent.width - 28px;
+                    text: root.data.status;
+                    color: Theme.text;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 10px;
+                padding-top: 10px;
+                IconButton { icon: Icons.phone; label: "Chiamata"; size: 40px; clicked => { root.profile-open = false; root.call(false); } }
+                IconButton { icon: Icons.video; label: "Videochiamata"; size: 40px; clicked => { root.profile-open = false; root.call(true); } }
+                IconButton { icon: Icons.bell; label: "Manda un trillo"; size: 40px; tint: Theme.trillo-text; clicked => { root.profile-open = false; root.trillo(); } }
+            }
+        }
+    }
 }
 
 // ---- the window ---------------------------------------------------------------
@@ -547,6 +629,7 @@ export component MainWindow inherits Window {
     in property <string> me-initials;
     in property <int> me-hue;
     in property <int> me-presence: 1;
+    in property <image> me-photo;
     in property <string> me-status;
 
     in property <[ChatItem]> chats;
@@ -602,6 +685,9 @@ export component MainWindow inherits Window {
     callback start-chat(string);
     callback create-poll(int, string, [string], bool);
     callback set-presence(int, string);
+    // My profile photo: pick a picture, or take it away.
+    callback choose-photo();
+    callback remove-photo();
     callback open-settings();
     callback retry();
     callback toggle-colleague(string);
@@ -775,7 +861,7 @@ export component MainWindow inherits Window {
                         width: 40px;
                         accessible-role: button;
                         accessible-label: "Il tuo stato: " + root.me-status;
-                        Avatar { initials: root.me-initials; hue: root.me-hue; presence: root.me-presence; size: 40px; }
+                        Avatar { initials: root.me-initials; hue: root.me-hue; photo: root.me-photo; presence: root.me-presence; size: 40px; }
                         TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.presence-open = !root.presence-open; } }
                     }
                 }
@@ -1142,7 +1228,7 @@ export component MainWindow inherits Window {
                                     padding-left: 10px;
                                     padding-right: 10px;
                                     spacing: 12px;
-                                    Avatar { y: 11px; initials: c.initials; hue: c.hue; presence: c.presence; size: 40px; }
+                                    Avatar { y: 11px; initials: c.initials; hue: c.hue; photo: c.photo; presence: c.presence; size: 40px; }
                                     VerticalLayout {
                                         alignment: center;
                                         horizontal-stretch: 1;
@@ -1311,7 +1397,7 @@ export component MainWindow inherits Window {
                         padding-left: 8px;
                         padding-right: 12px;
                         spacing: 12px;
-                        Avatar { y: 8px; initials: c.initials; hue: c.hue; presence: c.presence; group: c.group; size: 36px; }
+                        Avatar { y: 8px; initials: c.initials; hue: c.hue; photo: c.photo; presence: c.presence; group: c.group; size: 36px; }
                         Text { text: c.title; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                     }
                     fwd := TouchArea {
@@ -1371,7 +1457,7 @@ export component MainWindow inherits Window {
                 HorizontalLayout {
                     padding: 8px;
                     spacing: 10px;
-                    Avatar { initials: root.me-initials; hue: root.me-hue; presence: root.me-presence; size: 40px; }
+                    Avatar { initials: root.me-initials; hue: root.me-hue; photo: root.me-photo; presence: root.me-presence; size: 40px; }
                     VerticalLayout {
                         alignment: center;
                         Text { text: root.me-name; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
@@ -1416,6 +1502,30 @@ export component MainWindow inherits Window {
                     }
                 }
                 Rectangle { height: 1px; background: Theme.line; }
+                Rectangle {
+                    height: 38px;
+                    border-radius: 12px;
+                    background: pht.has-hover ? Theme.card2-hover : transparent;
+                    accessible-role: button;
+                    accessible-label: root.me-photo.width > 0 ? "Cambia la foto profilo" : "Aggiungi una foto profilo";
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 4px;
+                        spacing: 10px;
+                        Icon { y: 10px; name: Icons.camera; width: 18px; height: 18px; stroke: Theme.text; }
+                        Text { text: root.me-photo.width > 0 ? "Cambia la foto profilo" : "Aggiungi una foto profilo"; color: Theme.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+                    }
+                    pht := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.presence-open = false; root.choose-photo(); } }
+                    if root.me-photo.width > 0: IconButton {
+                        x: parent.width - self.width - 3px;
+                        y: 3px;
+                        icon: Icons.trash;
+                        label: "Togli la foto profilo";
+                        size: 32px;
+                        tint: Theme.muted;
+                        clicked => { root.presence-open = false; root.remove-photo(); }
+                    }
+                }
                 Rectangle {
                     height: 38px;
                     border-radius: 12px;
@@ -1471,7 +1581,7 @@ export component MainWindow inherits Window {
                         padding-left: 8px;
                         padding-right: 12px;
                         spacing: 12px;
-                        Avatar { y: 8px; initials: c.initials; hue: c.hue; presence: c.presence; size: 36px; }
+                        Avatar { y: 8px; initials: c.initials; hue: c.hue; photo: c.photo; presence: c.presence; size: 36px; }
                         VerticalLayout {
                             alignment: center;
                             horizontal-stretch: 1;
@@ -1536,7 +1646,7 @@ export component MainWindow inherits Window {
                         padding-left: 8px;
                         padding-right: 12px;
                         spacing: 12px;
-                        Avatar { y: 8px; initials: c.initials; hue: c.hue; presence: c.presence; size: 36px; }
+                        Avatar { y: 8px; initials: c.initials; hue: c.hue; photo: c.photo; presence: c.presence; size: 36px; }
                         Text { text: c.name; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
                         Rectangle {
                             y: 15px;

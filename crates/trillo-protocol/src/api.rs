@@ -69,6 +69,8 @@ pub const MAX_PUSH_MUTED: usize = 500;
 
 /// Largest encrypted file the server accepts, in bytes.
 pub const MAX_BLOB_SIZE: usize = 50 * 1024 * 1024;
+/// Largest profile photo: the apps send a small square picture.
+pub const MAX_PHOTO_SIZE: usize = 512 * 1024;
 
 pub fn chat_messages_path(chat: &str) -> String {
     format!("{CHATS_PATH}/{chat}/messages")
@@ -151,9 +153,24 @@ pub struct UpdateMe {
     pub presence: Option<Presence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status_text: Option<String>,
-    /// `Some(None)` removes the photo.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// `Some(None)` removes the photo (`"avatar": null` on the wire; a
+    /// missing field leaves it as it is).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     pub avatar: Option<Option<BlobId>>,
+}
+
+/// A field that is there, even as `null`, is `Some`: serde's default would
+/// read `null` as missing.
+fn present<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

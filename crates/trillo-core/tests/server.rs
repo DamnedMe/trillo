@@ -667,3 +667,52 @@ fn a_phone_is_linked_then_signed_out() {
     );
     assert!(tungstenite::connect(&with_token).is_err());
 }
+
+#[test]
+fn a_profile_photo_reaches_the_team() {
+    let Some((url, secret)) = server() else {
+        eprintln!("TRILLO_TEST_SERVER non impostato: salto");
+        return;
+    };
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let dirs: Vec<_> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();
+    let anna = Client::register(dirs[0].path(), &url, &secret, "Anna", "PC").unwrap();
+    let mut bruno = Client::register(dirs[1].path(), &url, &secret, "Bruno", "PC").unwrap();
+
+    let jpeg = [&[0xff, 0xd8, 0xff, 0xe0][..], &[7u8; 2000]].concat();
+    anna.set_photo(Some(&jpeg)).unwrap();
+    bruno.sync().unwrap();
+    let seen = bruno
+        .users()
+        .unwrap()
+        .into_iter()
+        .find(|u| u.id == anna.me())
+        .unwrap();
+    let avatar = seen.avatar.expect("Bruno sees that Anna has a photo");
+    assert_eq!(bruno.photo(&avatar).unwrap(), jpeg);
+
+    // Nobody wears someone else's photo, and a photo stays small.
+    let stolen = trillo_protocol::api::UpdateMe {
+        avatar: Some(Some(avatar.clone())),
+        ..Default::default()
+    };
+    assert!(bruno.api().update_me(&stolen).is_err());
+    let big = vec![1u8; trillo_protocol::api::MAX_PHOTO_SIZE + 1];
+    assert!(bruno.set_photo(Some(&big)).is_err());
+    let uploaded = bruno.api().upload_blob(&big).unwrap().blob_id;
+    let too_big = trillo_protocol::api::UpdateMe {
+        avatar: Some(Some(uploaded)),
+        ..Default::default()
+    };
+    assert!(bruno.api().update_me(&too_big).is_err());
+
+    anna.set_photo(None).unwrap();
+    bruno.sync().unwrap();
+    let seen = bruno
+        .users()
+        .unwrap()
+        .into_iter()
+        .find(|u| u.id == anna.me())
+        .unwrap();
+    assert_eq!(seen.avatar, None);
+}
