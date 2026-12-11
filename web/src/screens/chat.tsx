@@ -128,6 +128,8 @@ export function Conversation({
   const scroller = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const gallery = useRef<HTMLInputElement>(null);
+  const camera = useRef<HTMLInputElement>(null);
   const shaking = useRing(state.ring) === chatId || shook;
   const player = usePlayer(session, setFailure);
 
@@ -313,6 +315,7 @@ export function Conversation({
                     messages={messages}
                     player={player}
                     act={(message) => canWrite && setOver({ kind: 'actions', message })}
+                    reply={canWrite ? startReply : undefined}
                     view={setViewing}
                     call={canWrite ? (video) => call(video, false) : undefined}
                     fail={setFailure}
@@ -431,6 +434,29 @@ export function Conversation({
               </button>
             )
           )}
+          {/* Pictures and videos open the phone's gallery (Android's photo
+              picker, which asks no permission); the camera takes a new
+              one; anything else goes through the phone's files. */}
+          <input
+            ref={gallery}
+            type="file"
+            accept="image/*,video/*"
+            multiple
+            hidden
+            onChange={onFiles}
+            aria-hidden="true"
+            tabIndex={-1}
+          />
+          <input
+            ref={camera}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            hidden
+            onChange={onFiles}
+            aria-hidden="true"
+            tabIndex={-1}
+          />
           <input ref={picker} type="file" multiple hidden onChange={onFiles} aria-hidden="true" tabIndex={-1} />
         </form>
       )}
@@ -507,11 +533,27 @@ export function Conversation({
           )}
           {over.kind === 'attach' && (
             <div class="choices">
+              {/* Each asked for with this very tap, or the phone does not open it. */}
               <Choice
                 icon={<Icon name="picture" size={20} />}
-                label="Foto o file"
+                label="Foto e video"
                 onClick={() => {
-                  // Asked for with this very tap, or the phone does not open its files.
+                  gallery.current?.click();
+                  close();
+                }}
+              />
+              <Choice
+                icon={<Icon name="camera" size={20} />}
+                label="Fotocamera"
+                onClick={() => {
+                  camera.current?.click();
+                  close();
+                }}
+              />
+              <Choice
+                icon={<Icon name="file" size={20} />}
+                label="Documento"
+                onClick={() => {
                   picker.current?.click();
                   close();
                 }}
