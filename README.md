@@ -147,7 +147,8 @@ Documentazione in italiano, codice e commenti in inglese.
    pagina "Releases" di GitHub: "Draft a new release", tag `v0.4.0` su `main`, "Publish release".
 
 La CI compila gli installer, li firma e li carica sul server del team: le app installate si aggiornano entro
-qualche ora. Serve il segreto GitHub `TRILLO_UPDATE_SECRET` (una frase di almeno 20 caratteri, scelta una volta sola):
+qualche ora. Se la CI di `main` è già verde sullo stesso commit, il tag non ricompila nulla: prende gli installer
+di quella build e pubblica in pochi minuti. Conviene quindi creare il tag dopo che la build di `main` è finita. Serve il segreto GitHub `TRILLO_UPDATE_SECRET` (una frase di almeno 20 caratteri, scelta una volta sola):
 vedi [ADR 010](docs/adr/010-aggiornamenti.md).
 
 ## Licenze di terze parti
