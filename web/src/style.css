@@ -2530,9 +2530,17 @@ a.button {
   gap: 8px;
 }
 
+.poll {
+  gap: 10px;
+}
+
 .poll-question {
-  font-size: 15px;
-  font-weight: 600;
+  margin-top: -6px;
+  font-family: var(--display);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
   overflow-wrap: anywhere;
 }
 
@@ -2542,54 +2550,184 @@ a.button {
   gap: 6px;
 }
 
+.poll-kind {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.66;
+}
+
 .poll-option {
   position: relative;
-  min-height: 44px;
-  padding: 8px 12px;
-  border: 0;
-  border-radius: 14px;
+  min-height: 46px;
+  padding: 0 14px;
+  border: 1.5px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 999px;
   overflow: hidden;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
-  background: var(--card-2);
+  background: transparent;
   color: inherit;
-  font-size: 14px;
+  font-size: 15px;
   text-align: left;
+  transition:
+    border-color 0.25s ease,
+    background 0.25s ease;
 }
 
-.mine .poll-option,
+.revealed .poll-option {
+  border-color: transparent;
+  background: color-mix(in srgb, currentColor 5%, transparent);
+}
+
+.poll-option.mine,
+.revealed .poll-option.mine {
+  border-color: currentColor;
+  font-weight: 700;
+}
+
 .mine .rsvp button {
   background: rgba(255, 255, 255, 0.12);
-}
-
-.poll-option.mine {
-  box-shadow: inset 0 0 0 1.5px currentColor;
-  font-weight: 600;
 }
 
 .poll-fill {
   position: absolute;
   inset: 0 auto 0 0;
+  border-radius: 999px;
   background: currentColor;
-  opacity: 0.1;
-  transition: width 0.3s ease;
+  opacity: 0.08;
+  transition: width 0.55s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.own .poll-fill {
+  opacity: 0.14;
+}
+
+.poll-option.mine .poll-fill {
+  opacity: 0.16;
+}
+
+.own .poll-option.mine .poll-fill {
+  opacity: 0.26;
 }
 
 .poll-text {
   position: relative;
+  flex: 1;
+  min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.poll-lead,
+.poll-check {
+  position: relative;
+  flex-shrink: 0;
+  animation: pop 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.poll-lead {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--poll-ink);
+  color: var(--poll-on-ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.poll-check {
+  position: relative;
+  flex-shrink: 0;
+  animation: pop 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.poll-lead {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--poll-ink);
+  color: var(--poll-on-ink);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* The words take the bubble's own colour, over a chip of the text's. */
+.poll-lead::after {
+  content: 'in testa';
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--poll-on-ink);
+}
+
+.poll-check {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: var(--poll-ink);
+  color: var(--poll-on-ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .poll-count {
   position: relative;
   flex-shrink: 0;
+  min-width: 36px;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  animation: pop 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+.poll-foot {
   display: flex;
   align-items: center;
-  gap: 4px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
+  gap: 8px;
+  min-height: 20px;
+}
+
+.poll-faces {
+  display: flex;
+  padding-left: 5px;
+}
+
+.poll-faces .avatar {
+  width: 20px;
+  height: 20px;
+  margin-left: -5px;
+  font-size: 8px;
+  box-shadow: 0 0 0 1.5px var(--poll-ring);
+}
+
+.poll {
+  --poll-ink: var(--text);
+  --poll-on-ink: var(--solid);
+  --poll-ring: var(--solid);
+}
+
+.poll.own {
+  --poll-ink: #fff;
+  --poll-on-ink: var(--mine);
+  --poll-ring: var(--mine);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .poll-fill {
+    transition: none;
+  }
+  .poll-lead,
+  .poll-check,
+  .poll-count {
+    animation: none;
+  }
 }
 
 .event-card.off .two-lines > b {

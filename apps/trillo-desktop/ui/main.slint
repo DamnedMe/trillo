@@ -3,7 +3,7 @@
 
 import { Theme } from "theme.slint";
 import { Icons, Icon, Logo, Island } from "widgets.slint";
-import { ChatItem, MessageItem, Reaction, PaneData, Colleague, PollOption, Palette, Avatar, IconButton, Card, ChatRow, Bubble, VoiceState } from "chat.slint";
+import { ChatItem, MessageItem, Reaction, PaneData, Colleague, PollOption, PollVoter, Palette, Avatar, IconButton, Card, ChatRow, Bubble, VoiceState } from "chat.slint";
 import { WidgetTitle, Dialog, MenuRow, PillButton, LineInput } from "kit.slint";
 import { Cal, CalendarTab, EventDialog, PlanDialog, NextMeeting } from "calendar.slint";
 import { Emo, EmojiTarget, EmojiPicker, ReactionBar } from "emoji.slint";
@@ -25,7 +25,7 @@ export struct MessageMenu {
     keepable: bool,
 }
 
-export { ChatItem, MessageItem, Reaction, PaneData, Colleague, PollOption }
+export { ChatItem, MessageItem, Reaction, PaneData, Colleague, PollOption, PollVoter }
 
 import "fonts/Inter-400.ttf";
 import "fonts/Inter-500.ttf";
@@ -1119,27 +1119,33 @@ export component MainWindow inherits Window {
                             spacing: 10px;
                             WidgetTitle { text: "SONDAGGIO · " + root.widget-poll.sender; }
                             Text { text: root.widget-poll.text; color: Theme.text; font-size: 16px; font-weight: 600; wrap: word-wrap; }
-                            for opt[i] in root.widget-poll.poll-options: Rectangle {
+                            // Same rule as in the chat: results only once I have voted.
+                            for opt[i] in root.widget-poll.poll-options: wpill := Rectangle {
+                                property <bool> shown: root.widget-poll.poll-revealed;
                                 height: 40px;
-                                border-radius: 14px;
-                                background: Theme.card2;
-                                border-width: opt.mine ? 1.5px : 0;
-                                border-color: Theme.text;
+                                border-radius: 20px;
+                                border-width: 1.5px;
+                                border-color: opt.mine ? Theme.text : shown ? transparent : Theme.text.with-alpha(0.2);
+                                background: shown ? Theme.text.with-alpha(0.04) : wtouch.has-hover ? Theme.text.with-alpha(0.05) : transparent;
                                 clip: true;
+                                animate border-color, background { duration: Theme.quick; }
                                 Rectangle {
                                     x: 0;
-                                    width: parent.width * opt.fraction;
-                                    background: Theme.card2-hover;
-                                    animate width { duration: Theme.smooth; }
+                                    width: wpill.shown ? parent.width * opt.fraction : 0px;
+                                    border-radius: 20px;
+                                    background: Theme.text.with-alpha(opt.mine ? 0.12 : 0.06);
+                                    animate width { duration: 550ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
                                 }
                                 HorizontalLayout {
                                     padding-left: 14px;
                                     padding-right: 14px;
-                                    Text { text: opt.label; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                                    Text { text: opt.votes == 1 ? "1 voto" : "\{opt.votes} voti"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                                    spacing: 8px;
+                                    Text { text: opt.label; color: Theme.text; font-size: 14px; font-weight: opt.mine ? 700 : 500; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                    if wpill.shown: Text { text: "\{round(opt.fraction * 100)}%"; color: Theme.text; font-size: 12px; font-weight: 700; vertical-alignment: center; }
                                 }
-                                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.vote(root.focused-pane, root.widget-poll.id, i); } }
+                                wtouch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.vote(root.focused-pane, root.widget-poll.id, i); } }
                             }
+                            Text { text: root.widget-poll.poll-info; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
                         }
                     }
                     if root.widget-files.length > 0: Card {

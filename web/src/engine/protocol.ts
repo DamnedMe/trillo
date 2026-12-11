@@ -109,7 +109,7 @@ export interface Message {
   /** One line that stands for it, for the kinds the page cannot show yet. */
   preview: string;
   reactions: { emoji: string; users: string[] }[];
-  tally: { counts: number[]; voters: number; mine: number[] } | null;
+  tally: { counts: number[]; voters: number; mine: number[]; who: string[] } | null;
   event: CalendarEvent | null;
   /** For a message of mine in a list: how many of the others have read it. */
   read_by: number;

@@ -134,6 +134,8 @@ pub struct PollTally {
     pub counts: Vec<u32>,
     pub voters: u32,
     pub mine: Vec<u16>,
+    /// Who has voted (user ids), to show their faces once I have voted too.
+    pub who: Vec<String>,
 }
 
 pub struct Store {
@@ -768,9 +770,9 @@ impl Store {
     }
 
     fn tally(&self, chat: &str, poll: &str, options: usize, me: &str) -> StoreResult<PollTally> {
-        let mut stmt = self
-            .db
-            .prepare("SELECT user_id, choices FROM votes WHERE chat_id = ?1 AND poll = ?2")?;
+        let mut stmt = self.db.prepare(
+            "SELECT user_id, choices FROM votes WHERE chat_id = ?1 AND poll = ?2 ORDER BY rowid",
+        )?;
         let mut tally = PollTally {
             counts: vec![0; options],
             ..Default::default()
@@ -784,6 +786,7 @@ impl Store {
                 continue;
             }
             tally.voters += 1;
+            tally.who.push(user.clone());
             for c in &choices {
                 if let Some(n) = tally.counts.get_mut(*c as usize) {
                     *n += 1;
@@ -978,7 +981,9 @@ mod tests {
             Some(PollTally {
                 counts: vec![0, 2],
                 voters: 2,
-                mine: vec![1]
+                mine: vec![1],
+                // Anna changed her mind last, so she comes last.
+                who: vec!["me".into(), "anna".into()]
             })
         );
 

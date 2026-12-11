@@ -215,18 +215,33 @@ function FileCard({ file, session, fail }: { file: FileRef; session: Session; fa
 
 // ---- polls ------------------------------------------------------------------------
 
-function Poll({ message, session, fail }: { message: Message; session: Session; fail: (text: string) => void }) {
+/** A poll: pills to pick from. The results fill in only once I have voted, so
+ * nobody follows the crowd; a vote can still be changed or taken back. */
+function Poll({
+  message,
+  mine,
+  session,
+  state,
+  fail,
+}: {
+  message: Message;
+  mine: boolean;
+  session: Session;
+  state: State;
+  fail: (text: string) => void;
+}) {
   const content = message.content;
   const options = content.options ?? [];
-  const tally = message.tally ?? { counts: [], voters: 0, mine: [] };
+  const tally = message.tally ?? { counts: [], voters: 0, mine: [], who: [] };
   const [sending, setSending] = useState(false);
+  const me = state.account?.user_id;
 
   const pick = async (option: number) => {
     if (sending) return;
     const had = tally.mine.includes(option);
     const choices = content.multiple
       ? had
-        ? tally.mine.filter((mine) => mine !== option)
+        ? tally.mine.filter((chosen) => chosen !== option)
         : [...tally.mine, option].sort((a, b) => a - b)
       : had
         ? []
@@ -241,37 +256,59 @@ function Poll({ message, session, fail }: { message: Message; session: Session; 
     }
   };
 
-  const voters = tally.voters === 0 ? 'Nessun voto' : tally.voters === 1 ? '1 persona ha votato' : `${tally.voters} persone hanno votato`;
+  const revealed = tally.mine.length > 0;
+  const lead = Math.max(0, ...tally.counts);
+  const voters = tally.voters === 1 ? '1 persona ha votato' : `${tally.voters} persone hanno votato`;
+  const nameOf = (id: string) => (id === me ? 'Tu' : (state.users.find((user) => user.id === id)?.name ?? '?'));
   return (
-    <div class="poll">
+    <div class={`poll${revealed ? ' revealed' : ''}${mine ? ' own' : ''}`}>
+      <span class="poll-kind">
+        <Icon name="poll" size={12} stroke={2.4} />
+        {content.multiple ? 'Sondaggio · più risposte' : 'Sondaggio · una risposta'}
+      </span>
       <b class="poll-question">{content.question}</b>
       <div class="poll-options" role="group" aria-label="Risposte">
         {options.map((option, i) => {
           const count = tally.counts[i] ?? 0;
-          const mine = tally.mine.includes(i);
+          const chosen = tally.mine.includes(i);
           const share = tally.voters > 0 ? Math.round((count / tally.voters) * 100) : 0;
+          const leader = revealed && lead > 0 && count === lead && !chosen;
           return (
             <button
               key={i}
               type="button"
-              class={`poll-option press${mine ? ' mine' : ''}`}
-              aria-pressed={mine}
+              class={`poll-option press${chosen ? ' mine' : ''}`}
+              aria-pressed={chosen}
+              aria-label={revealed ? `${option}, ${count === 1 ? '1 voto' : `${count} voti`}` : option}
               disabled={sending}
               onClick={() => void pick(i)}
             >
-              <span class="poll-fill" style={{ width: `${share}%` }} aria-hidden="true" />
+              <span class="poll-fill" style={{ width: revealed ? `${share}%` : '0%' }} aria-hidden="true" />
               <span class="poll-text">{option}</span>
-              <span class="poll-count">
-                {mine && <Icon name="check" size={13} stroke={2.6} />}
-                {count}
-              </span>
+              {leader && <span class="poll-lead">in testa</span>}
+              {chosen && (
+                <span class="poll-check" aria-hidden="true">
+                  <Icon name="check" size={12} stroke={3} />
+                </span>
+              )}
+              {revealed && (
+                <span class="poll-count" aria-hidden="true">
+                  {share}%
+                </span>
+              )}
             </button>
           );
         })}
       </div>
-      <span class="elsewhere">
-        {voters}
-        {content.multiple ? ' · più risposte possibili' : ''}
+      <span class="poll-foot">
+        {revealed && tally.who.length > 0 && (
+          <span class="poll-faces" aria-hidden="true">
+            {tally.who.slice(0, 6).map((id) => (
+              <Avatar key={id} id={id} name={nameOf(id)} size="tiny" />
+            ))}
+          </span>
+        )}
+        <span class="elsewhere">{revealed ? `${voters} · tocca per cambiare` : 'Vota per vedere i risultati'}</span>
       </span>
     </div>
   );
@@ -369,7 +406,7 @@ export function Bubble({
   } else if (sticker) {
     body = <Picture file={content.file!} session={session} sticker label={content.label || 'Adesivo'} />;
   } else if (content.type === 'poll') {
-    body = <Poll message={message} session={session} fail={fail} />;
+    body = <Poll message={message} mine={mine} session={session} state={state} fail={fail} />;
   } else if (content.type === 'event' && message.event) {
     body = <EventCard event={message.event} session={session} me={me} fail={fail} />;
   } else {
