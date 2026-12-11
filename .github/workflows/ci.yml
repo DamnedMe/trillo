@@ -16,17 +16,58 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
+  # A release tag points at a commit that main has usually built and tested
+  # already: then the release takes that run's installers instead of
+  # building and testing everything again (about 20 minutes saved). Without
+  # such a run (main still running, or red), the tag builds as before.
+  prepara:
+    name: Prepara
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run: ${{ steps.verde.outputs.run }}
+    steps:
+      - uses: actions/checkout@v5
+        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Il tag corrisponde alla versione
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          V=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "::error::Il tag $GITHUB_REF_NAME non corrisponde alla versione $V di Cargo.toml"; exit 1; }
+      - name: Build verde di main per lo stesso commit
+        id: verde
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&head_sha=$GITHUB_SHA&per_page=1" --jq '.workflow_runs[0].id // empty')
+          if [ -n "$run" ] && gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '.artifacts[].name' | grep -qx strumento-rilascio; then
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+            echo "::notice::Il rilascio usa gli installer già provati della build di main $run, senza ricompilare."
+          else
+            echo "::notice::Nessuna build verde di main per $GITHUB_SHA: si compila tutto."
+          fi
+
   # Fast checks that do not need libwebrtc.
   check:
     name: Formato, lint e test
+    needs: prepara
+    if: needs.prepara.outputs.run == ''
     runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: read
     env:
       # Debug info is not needed to run tests and doubles the target folder,
       # which filled the runner's disk.
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
+      # Two minutes of deleting: done in the background while the next steps
+      # run, long before the tests need the space.
       - name: Libera spazio sul disco
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+        run: nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL > /dev/null 2>&1 &
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -36,14 +77,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libfontconfig-dev libudev-dev libv4l-dev libasound2-dev
-      - name: Il tag corrisponde alla versione
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          V=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "trillo-desktop") | .version')
-          [ "v$V" = "$GITHUB_REF_NAME" ] || { echo "::error::Il tag $GITHUB_REF_NAME non corrisponde alla versione $V di Cargo.toml"; exit 1; }
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --no-default-features --features trillo-desktop/camera,trillo-desktop/sound,trillo-update/cli -- -D warnings
       - run: cargo test --workspace --no-default-features --features trillo-desktop/camera,trillo-desktop/sound,trillo-update/cli
+      # The builds start together with these checks instead of after them.
+      # If a check fails, the whole run stops here, so the builds don't
+      # go on spending minutes for nothing.
+      - name: Ferma le build se un controllo fallisce
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel"
 
   # The server on Cloudflare. Always built; deployed on every push to main
   # once the Cloudflare secrets exist (see deploy/cloudflare.md).
@@ -186,7 +230,8 @@ jobs:
 
   linux:
     name: Linux (CachyOS e altre distro)
-    needs: check
+    needs: prepara
+    if: needs.prepara.outputs.run == ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -254,7 +299,8 @@ jobs:
 
   windows:
     name: Windows 11
-    needs: check
+    needs: prepara
+    if: needs.prepara.outputs.run == ''
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v5
@@ -310,7 +356,8 @@ jobs:
   # release secret, the same at every build.
   android:
     name: Android (APK)
-    needs: check
+    needs: prepara
+    if: needs.prepara.outputs.run == ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -360,26 +407,43 @@ jobs:
           name: Trillo-Setup-Android
           path: Trillo.apk
           if-no-files-found: ignore
+      # The tool that publishes a release, ready for the release job: building
+      # it there took two of its three minutes.
+      - name: Strumento di rilascio
+        run: cargo build -q -p trillo-update --features cli --bin trillo-release
+      - uses: actions/upload-artifact@v6
+        with:
+          name: strumento-rilascio
+          path: target/debug/trillo-release
 
   # A tag like v0.2.0 publishes the release: the installers go to the team's
   # server, signed, and every installed Trillo updates itself (ADR 010).
   release:
     name: Rilascio
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, android]
+    if: >-
+      always() && startsWith(github.ref, 'refs/tags/v') && needs.prepara.result == 'success'
+      && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    needs: [prepara, check, linux, windows, android]
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: release-tool
+      # The installers and the tool: from this run, or from main's green run
+      # of the same commit (see the job «Prepara»).
       - uses: actions/download-artifact@v5
+        if: needs.prepara.outputs.run == ''
         with:
-          pattern: Trillo-Setup-*
+          pattern: "{Trillo-Setup-*,strumento-rilascio}"
           merge-multiple: true
+      - uses: actions/download-artifact@v5
+        if: needs.prepara.outputs.run != ''
+        with:
+          pattern: "{Trillo-Setup-*,strumento-rilascio}"
+          merge-multiple: true
+          run-id: ${{ needs.prepara.outputs.run }}
+          github-token: ${{ github.token }}
       - name: Pubblica per gli aggiornamenti automatici
         env:
           TRILLO_UPDATE_SECRET: ${{ secrets.TRILLO_UPDATE_SECRET }}
@@ -390,7 +454,8 @@ jobs:
             exit 0
           fi
           tar -xzf Trillo-Setup-Linux.tar.gz
-          cargo run -q -p trillo-update --features cli --bin trillo-release -- publish \
+          chmod +x trillo-release
+          ./trillo-release publish \
             --server "$TRILLO_SERVER_URL" --version "${GITHUB_REF_NAME#v}" \
             --notes "$(tr '\n' ' ' < NOVITA.txt | sed 's/ *$//')" \
             --file windows-x86_64=Trillo-Setup.exe --file linux-x86_64=Trillo-Setup \
