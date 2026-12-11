@@ -19,6 +19,8 @@
     "vite": "^8.4.2"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.3.1",
+    "@fontsource-variable/space-grotesk": "^5.3.1",
     "preact": "^11.3.0"
   }
 }

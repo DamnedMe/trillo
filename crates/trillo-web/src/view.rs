@@ -94,9 +94,14 @@ pub struct MessageView {
     pub deleted: bool,
     /// The message itself: `id`, `type` and the fields of that type.
     pub content: Content,
+    /// One line that stands for it, for the kinds the page cannot show yet.
+    pub preview: String,
     pub reactions: Vec<ReactionView>,
     pub tally: Option<TallyView>,
     pub event: Option<EventView>,
+    /// For a message of mine in a list: how many of the others have read
+    /// it. Zero in an update, where nobody can have yet.
+    pub read_by: u32,
 }
 
 #[derive(Serialize)]
@@ -166,6 +171,7 @@ impl From<Message> for MessageView {
             at: m.at,
             edited: m.edited,
             deleted: m.deleted,
+            preview: m.content.preview(),
             content: m.content,
             reactions: m
                 .reactions
@@ -174,6 +180,7 @@ impl From<Message> for MessageView {
                 .collect(),
             tally: m.tally.map(Into::into),
             event: m.event.map(Into::into),
+            read_by: 0,
         }
     }
 }

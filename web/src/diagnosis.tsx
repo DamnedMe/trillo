@@ -306,11 +306,13 @@ export function Diagnosis({ engine }: { engine: EngineClient }) {
         <button type="button" class="button quiet" onClick={() => location.reload()}>
           Ripeti la verifica
         </button>
+        <a class="button quiet" href="/">
+          Torna a Trillo
+        </a>
       </div>
       {copied === 'manual' && <textarea class="report" readOnly value={reportText(all)} aria-label="Risultato da copiare" />}
       <p class="note">
-        Questa pagina non invia niente: il risultato resta sul telefono finché non lo copi tu. L'app vera per telefono è in
-        costruzione e arriverà a questo stesso indirizzo.
+        Questa pagina non invia niente: il risultato resta sul telefono finché non lo copi tu.
       </p>
     </main>
   );

@@ -1,0 +1,391 @@
+// What the screens show, kept in one place: the account, the colleagues,
+// the chats and the conversation that is open. The engine (in its worker)
+// owns the truth; this is its picture, read again whenever the engine says
+// something changed.
+
+import { EngineError, type EngineClient } from './engine/client';
+import type {
+  Account,
+  CalendarEvent,
+  Chat,
+  Device,
+  Message,
+  Notice,
+  Presence,
+  StartFailure,
+  Update,
+  User,
+} from './engine/protocol';
+
+/** How many messages of a conversation are read at a time. */
+const PAGE = 60;
+/** Where the engine keeps the archive (the pool of `crates/trillo-web`). */
+const ARCHIVE_DIR = '.trillo';
+
+/** A message of mine on its way: shown at once, gone when the server has it. */
+export interface Outgoing {
+  key: number;
+  text: string;
+  failed: boolean;
+}
+
+export interface OpenChat {
+  id: string;
+  messages: Message[];
+  /** Whether older messages may still be in the archive. */
+  more: boolean;
+  outgoing: Outgoing[];
+}
+
+export interface State {
+  phase: 'starting' | 'broken' | 'welcome' | 'ready';
+  broken: { failure?: StartFailure; message: string } | null;
+  account: Account | null;
+  users: User[];
+  chats: Chat[];
+  /** Whether the live connection to the server is up. */
+  live: boolean;
+  open: OpenChat | null;
+  nextEvent: CalendarEvent | null;
+  /** The devices of the account, once asked for. */
+  devices: Device[] | null;
+  /** The last trillo that arrived, to shake its chat once. */
+  ring: { chat: string; from: string; n: number } | null;
+}
+
+type Part = 'users' | 'chats' | 'event';
+
+/** In words for the person, whatever went wrong. */
+export function words(error: unknown): string {
+  if (error instanceof EngineError) return error.message;
+  return error instanceof Error ? error.message : String(error);
+}
+
+export class Session {
+  state: State = {
+    phase: 'starting',
+    broken: null,
+    account: null,
+    users: [],
+    chats: [],
+    live: false,
+    open: null,
+    nextEvent: null,
+    devices: null,
+    ring: null,
+  };
+
+  private readonly listeners = new Set<() => void>();
+  private keys = 0;
+  private rings = 0;
+
+  constructor(private readonly engine: EngineClient) {
+    engine.listen(this.onNotice);
+    document.addEventListener('visibilitychange', () => {
+      // Back in front of the person: what is on screen has now been read.
+      if (document.visibilityState === 'visible' && this.state.open) void this.read(this.state.open.id);
+    });
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private set(patch: Partial<State>): void {
+    this.state = { ...this.state, ...patch };
+    for (const listener of this.listeners) listener();
+  }
+
+  /** Changes the open conversation, if it still is `chat`. */
+  private setOpen(chat: string, change: (open: OpenChat) => OpenChat): void {
+    const open = this.state.open;
+    if (open?.id === chat) this.set({ open: change(open) });
+  }
+
+  get server(): string {
+    return location.origin;
+  }
+
+  get me(): User | undefined {
+    const id = this.state.account?.user_id;
+    return this.state.users.find((user) => user.id === id);
+  }
+
+  user(id: string): User | undefined {
+    return this.state.users.find((user) => user.id === id);
+  }
+
+  // ---- starting ----------------------------------------------------------
+
+  /** Starts the engine and opens the account this browser has, if any. */
+  async start(): Promise<void> {
+    try {
+      await this.engine.start();
+      const account = await this.engine.call('open');
+      if (!account) {
+        this.set({ phase: 'welcome' });
+        return;
+      }
+      // What the archive already has is shown at once; the news follows.
+      await this.reload('users', 'chats', 'event');
+      this.set({ account, phase: 'ready' });
+      void this.catchUp();
+    } catch (error) {
+      const failure = error instanceof EngineError ? error.failure : undefined;
+      this.set({ phase: 'broken', broken: { failure, message: words(error) } });
+    }
+  }
+
+  /** Fetches what happened while this phone was away. */
+  private async catchUp(): Promise<void> {
+    // Each step may fail without a line to the server: the next visit, or
+    // the live connection coming back, tries again.
+    for (const step of ['refresh_users', 'ensure_team', 'sync'] as const) {
+      try {
+        await this.engine.call(step);
+      } catch {
+        break;
+      }
+    }
+    await this.reload('users', 'chats', 'event');
+    if (this.state.open) await this.reloadOpen(this.state.open.id);
+  }
+
+  private async enter(account: Account): Promise<void> {
+    this.set({ account });
+    await this.catchUp();
+    this.set({ phase: 'ready' });
+  }
+
+  /** Creates a new person of the team on this phone, with the team code. */
+  async register(name: string, teamSecret: string, deviceName: string): Promise<void> {
+    const account = await this.engine.call('register', {
+      server: this.server,
+      team_secret: teamSecret,
+      display_name: name,
+      device_name: deviceName,
+    });
+    await this.enter(account);
+  }
+
+  /** First step of the link with a computer: gives the six digits to compare. */
+  async linkBegin(code: string, deviceName: string): Promise<string> {
+    const begun = await this.engine.call('link_begin', { server: this.server, code, device_name: deviceName });
+    return begun.code;
+  }
+
+  /** Asks whether the computer said yes; once it has, the app opens. */
+  async linkCollect(): Promise<'waiting' | 'refused' | 'linked'> {
+    const end = await this.engine.call('link_collect');
+    if (end.state === 'linked') await this.enter(end.account);
+    return end.state;
+  }
+
+  // ---- reading -----------------------------------------------------------
+
+  private async reload(...parts: Part[]): Promise<void> {
+    const patch: Partial<State> = {};
+    if (parts.includes('users')) patch.users = await this.engine.call('users');
+    if (parts.includes('chats')) patch.chats = await this.engine.call('chats');
+    if (parts.includes('event')) patch.nextEvent = await this.engine.call('next_event');
+    this.set(patch);
+  }
+
+  private async reloadOpen(chat: string): Promise<void> {
+    const shown = this.state.open?.id === chat ? this.state.open.messages.length : 0;
+    const limit = Math.max(PAGE, shown + 20);
+    const messages = await this.engine.call('messages', { chat, limit });
+    this.setOpen(chat, (open) => ({ ...open, messages, more: open.more || messages.length === limit }));
+  }
+
+  private readonly onNotice = (notice: Notice): void => {
+    if (notice.event === 'live') this.set({ live: notice.connected });
+    else void this.absorb(notice.updates);
+  };
+
+  private async absorb(updates: Update[]): Promise<void> {
+    const parts = new Set<Part>();
+    const open = this.state.open?.id;
+    let openChanged = false;
+    for (const update of updates) {
+      switch (update.type) {
+        case 'users':
+          // Chat titles are made of names.
+          parts.add('users').add('chats');
+          break;
+        case 'chats':
+          parts.add('chats');
+          break;
+        case 'message':
+          parts.add('chats');
+          openChanged ||= update.message.chat_id === open;
+          break;
+        case 'changed':
+          parts.add('chats');
+          openChanged ||= update.chat_id === open;
+          break;
+        case 'trillo':
+          parts.add('chats');
+          this.set({ ring: { chat: update.chat_id, from: update.from, n: ++this.rings } });
+          // A phone that can, buzzes; browsers allow it only once the
+          // person has touched the page.
+          if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.([140, 70, 140]);
+          break;
+        case 'calendar':
+          parts.add('event');
+          break;
+      }
+    }
+    try {
+      if (open && openChanged) {
+        await this.reloadOpen(open);
+        if (document.visibilityState === 'visible') await this.read(open);
+      }
+      await this.reload(...parts);
+    } catch {
+      // The archive could not be read just now: the next update reads it again.
+    }
+  }
+
+  // ---- one conversation ---------------------------------------------------
+
+  /** Opens a conversation on screen. */
+  async openChat(chat: string): Promise<void> {
+    if (this.state.open?.id === chat) return;
+    this.set({ open: { id: chat, messages: [], more: false, outgoing: [] } });
+    const messages = await this.engine.call('messages', { chat, limit: PAGE });
+    this.setOpen(chat, (open) => ({ ...open, messages, more: messages.length === PAGE }));
+    await this.read(chat);
+  }
+
+  closeChat(): void {
+    if (this.state.open) this.set({ open: null });
+  }
+
+  /** Tells the others that I have read this conversation. */
+  private async read(chat: string): Promise<void> {
+    try {
+      await this.engine.call('mark_read', { chat });
+    } catch {
+      // Without a line the others learn it later; here it is read anyway.
+    }
+    await this.reload('chats');
+  }
+
+  /** Reads the page of messages before the oldest one shown. */
+  async older(): Promise<void> {
+    const open = this.state.open;
+    const first = open?.messages[0];
+    if (!open || !first || !open.more) return;
+    const page = await this.engine.call('messages', { chat: open.id, before: first.seq, limit: PAGE });
+    this.setOpen(open.id, (now) => ({
+      ...now,
+      messages: [...page, ...now.messages],
+      more: page.length === PAGE,
+    }));
+  }
+
+  /** Sends a text to the open conversation. */
+  async send(text: string): Promise<void> {
+    const chat = this.state.open?.id;
+    if (!chat) return;
+    const key = ++this.keys;
+    this.setOpen(chat, (open) => ({ ...open, outgoing: [...open.outgoing, { key, text, failed: false }] }));
+    await this.deliver(chat, key, text);
+  }
+
+  /** Tries again a message that did not leave. */
+  async retry(key: number): Promise<void> {
+    const open = this.state.open;
+    const waiting = open?.outgoing.find((out) => out.key === key);
+    if (!open || !waiting) return;
+    this.setOpen(open.id, (now) => ({
+      ...now,
+      outgoing: now.outgoing.map((out) => (out.key === key ? { ...out, failed: false } : out)),
+    }));
+    await this.deliver(open.id, key, waiting.text);
+  }
+
+  private async deliver(chat: string, key: number, text: string): Promise<void> {
+    try {
+      await this.engine.call('send_text', { chat, text });
+    } catch {
+      this.setOpen(chat, (open) => ({
+        ...open,
+        outgoing: open.outgoing.map((out) => (out.key === key ? { ...out, failed: true } : out)),
+      }));
+      return;
+    }
+    // The message is read back before its stand-in goes, so nothing blinks.
+    await this.reloadOpen(chat);
+    this.setOpen(chat, (open) => ({ ...open, outgoing: open.outgoing.filter((out) => out.key !== key) }));
+    await this.reload('chats');
+  }
+
+  /** Sends the nudge to the open conversation. */
+  async trillo(): Promise<void> {
+    const chat = this.state.open?.id;
+    if (!chat) return;
+    await this.engine.call('send_trillo', { chat });
+    await this.reloadOpen(chat);
+    await this.reload('chats');
+  }
+
+  // ---- starting conversations ----------------------------------------------
+
+  /** The chat with one colleague, created if it is the first time. */
+  async direct(user: string): Promise<string> {
+    const chat = await this.engine.call('open_direct', { user });
+    await this.reload('chats');
+    return chat;
+  }
+
+  async createGroup(title: string, members: string[]): Promise<string> {
+    const chat = await this.engine.call('create_group', { title, members });
+    await this.reload('chats');
+    return chat;
+  }
+
+  // ---- me and my devices -----------------------------------------------------
+
+  async setPresence(presence: Presence, status?: string): Promise<void> {
+    await this.engine.call('set_presence', { presence, status });
+    await this.reload('users');
+  }
+
+  async loadDevices(): Promise<void> {
+    this.set({ devices: await this.engine.call('devices') });
+  }
+
+  /** Signs another device of mine out for good. */
+  async removeDevice(device: string): Promise<void> {
+    await this.engine.call('remove_device', { device });
+    await this.loadDevices();
+  }
+
+  /**
+   * Signs this phone out and empties it: the server forgets the device,
+   * then the archive in this browser is deleted. The account and its chats
+   * stay on the other devices.
+   */
+  async unlinkThisPhone(): Promise<void> {
+    const device = this.state.account?.device_id;
+    if (!device) return;
+    await this.engine.call('remove_device', { device });
+    // The engine holds the archive's files open: it must go first.
+    this.engine.stop();
+    // The browser lets go of the files a moment after the engine stops.
+    for (let attempt = 0; attempt < 10; attempt++) {
+      try {
+        const root = await navigator.storage.getDirectory();
+        await root.removeEntry(ARCHIVE_DIR, { recursive: true });
+        break;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'NotFoundError') break;
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+    }
+    location.replace('/');
+  }
+}

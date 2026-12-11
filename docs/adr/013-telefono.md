@@ -39,14 +39,34 @@ dall'app per computer, che collega il telefono all'account e gli passa la cronol
    resto, oggi, meno di 50 kB.
 7. **La web app la serve il server di Trillo** (file statici del Worker, `[assets]` in `wrangler.toml`): pagina
    e API hanno la stessa origine, quindi niente CORS. `web/public/_headers` impone una Content-Security-Policy
-   stretta: solo script e stili di questo server, WebAssembly compreso; nessun contenuto di terzi (i font
-   saranno ospitati qui).
-8. **Pagina "Verifica del telefono"** (`web/src/diagnosis.tsx`), per ora la pagina iniziale: prova sul telefono
+   stretta: solo script e stili di questo server, WebAssembly compreso; nessun contenuto di terzi (i font,
+   Inter e Space Grotesk, sono ospitati qui).
+8. **Pagina "Verifica del telefono"** (`web/src/diagnosis.tsx`, all'indirizzo `/?verifica`): prova sul telefono
    stesso il motore vero (archivio, MLS, cifratura dei file, collegamento al server) su file di prova, ed elenca
    ciò che il browser offre per notifiche e chiamate. Non invia niente: il risultato si copia a mano.
 9. **Prove automatiche** (`web/tests`, in CI nel job del Worker, con Chromium): la verifica passa e l'archivio
    resta dopo aver ricaricato; un browser si registra e scambia messaggi cifrati, nei due sensi, con un client
-   da computer (`crates/trillo-core/examples/peer.rs`), ricevendo la risposta dalla connessione live.
+   da computer (`crates/trillo-core/examples/peer.rs`), ricevendo la risposta dalla connessione live; le stesse
+   cose fatte dalle schermate, come le farebbe una persona.
+10. **Le schermate** (tappa 3) sono quelle del Canvas "Trillo – Interfaccia mobile": primo avvio, elenco delle
+    chat con i widget, conversazione, nuova chat o gruppo, "Tu e impostazioni".
+    - `web/src/session.ts` tiene il quadro che le schermate mostrano (account, colleghi, chat, conversazione
+      aperta) e lo rilegge dal motore ogni volta che il motore dice che qualcosa è cambiato. Le schermate
+      (`web/src/screens`) non parlano mai col motore da sole.
+    - Ogni schermata sopra l'elenco è un passo della cronologia del browser: il "indietro" del telefono (tasto o
+      gesto dal bordo) fa ciò che fa la freccia sullo schermo.
+    - Il tema (chiaro o scuro) è `data-tema` sulla radice. Lo sceglie `web/public/tema.js` prima del primo
+      disegno: la scelta della persona, altrimenti la preferenza del telefono. È un file a parte perché la
+      Content-Security-Policy non ammette script scritti nella pagina.
+    - L'app è alta quanto la parte di pagina che si vede (`web/src/viewport.ts`): quando esce la tastiera, il
+      campo del messaggio le resta appoggiato sopra e la barra col nome non scivola via.
+    - I messaggi scorrono sotto due barre di vetro. Chromium sfoca solo ciò che sta dietro il vetro stesso e
+      attenua la sfocatura verso i bordi: su una barra così bassa il testo sotto restava leggibile. La
+      sfocatura la fa quindi uno strato più grande della barra, ritagliato alla sua forma (`web/src/style.css`).
+    - Ciò che il telefono non sa ancora mostrare (file, vocali, adesivi, sondaggi, eventi, chiamate) compare
+      con la sua riga di anteprima e "Per ora si apre dal computer": arriva con le tappe 5 e 6.
+    - "Entra con il codice del team" crea una persona nuova del team su quel telefono: serve a provare la web
+      app prima che il computer sappia mostrare il QR (tappa 4). La strada normale resta il QR.
 
 **Conseguenze e limiti.**
 
@@ -58,6 +78,9 @@ dall'app per computer, che collega il telefono all'account e gli passa la cronol
   Il token del dispositivo non viaggia mai in un indirizzo; `?token=` non è più accettato.
 - Navigazione privata e browser vecchi non offrono lo spazio privato: la verifica lo dice.
 - Provato finora solo in Chromium. Safari su iPhone va verificato su un telefono vero: la pagina di verifica
-  serve a questo.
+  serve a questo. Il WebKit di Playwright, senza un profilo su disco, si comporta come in navigazione privata
+  (niente spazio privato): la prova in CI gliene dà uno, e resta un indizio, non una garanzia.
+- Uscire da un telefono che è l'unico dispositivo dell'account non è previsto: il server non scollega l'ultimo
+  dispositivo (ADR 014), e svuotare solo il browser lascerebbe nel team una persona che nessuno può più usare.
 - Il collegamento come secondo dispositivo dello stesso utente è nell'ADR 014.
 - Per sviluppare la web app servono Node 22 e il target `wasm32-unknown-unknown`: vedi `README.md`.

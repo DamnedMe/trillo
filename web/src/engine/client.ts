@@ -72,6 +72,14 @@ export class EngineClient {
     return this.ask({ kind: 'call', command: { cmd, ...args } }) as Promise<Commands[N]['value']>;
   }
 
+  /** Stops the engine for good: its files are closed and let go. */
+  stop(): void {
+    this.worker.terminate();
+    const error = new EngineError('il motore di Trillo è stato fermato');
+    for (const waiting of this.pending.values()) waiting.reject(error);
+    this.pending.clear();
+  }
+
   /** Hears what the engine has to say by itself (updates, connection). */
   listen(listener: (notice: Notice) => void): () => void {
     this.listeners.add(listener);

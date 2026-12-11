@@ -1,0 +1,222 @@
+// "Tu e impostazioni": my status, the theme, the devices of the account.
+
+import { useEffect, useState } from 'preact/hooks';
+
+import type { Device, Presence } from '../engine/protocol';
+import { words, type Session, type State } from '../session';
+import { currentTheme, setTheme, type Theme } from '../theme';
+import { Avatar } from '../ui/avatar';
+import { Icon } from '../ui/icons';
+
+const STATUSES: { presence: Presence; label: string; desc: string; dot: string }[] = [
+  { presence: 'automatic', label: 'Automatico', desc: 'in base alla tua attività', dot: 'online' },
+  { presence: 'available', label: 'Disponibile', desc: 'anche se sei inattivo', dot: 'online' },
+  { presence: 'busy', label: 'Occupato', desc: 'ricevi tutto, gli altri lo sanno', dot: 'busy' },
+  { presence: 'do_not_disturb', label: 'Non disturbare', desc: 'notifiche e trilli in silenzio', dot: 'busy' },
+  { presence: 'away', label: 'Assente', desc: 'lontano dal lavoro', dot: 'away' },
+  { presence: 'invisible', label: 'Invisibile', desc: 'appari offline ma usi tutto', dot: 'none' },
+];
+
+const dayMonthYear = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'long', year: 'numeric' });
+
+/** "il 10 dicembre 2026", "l'11 dicembre 2026". */
+function onDate(ms: number): string {
+  const elided = [1, 8, 11].includes(new Date(ms).getDate());
+  return `${elided ? 'l\'' : 'il '}${dayMonthYear.format(ms)}`;
+}
+
+function isPhone(device: Device): boolean {
+  return /iphone|ipad|android|telefono|browser/i.test(device.name);
+}
+
+export function Settings({ session, state, back }: { session: Session; state: State; back: () => void }) {
+  const me = session.me;
+  const [theme, setShown] = useState<Theme>(currentTheme());
+  const [note, setNote] = useState(me?.status ?? '');
+  const [error, setError] = useState('');
+  const [sure, setSure] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+
+  useEffect(() => {
+    session.loadDevices().catch(() => {
+      // Without a line the list stays as it was.
+    });
+  }, [session]);
+
+  const pick = (next: Theme) => {
+    setTheme(next);
+    setShown(next);
+  };
+  const change = async (presence: Presence, status?: string) => {
+    setError('');
+    try {
+      await session.setPresence(presence, status);
+    } catch (failure) {
+      setError(`Non riesco a cambiare lo stato: ${words(failure)}`);
+    }
+  };
+  const saveNote = () => {
+    if (me && note.trim() !== me.status) void change(me.presence, note.trim());
+  };
+  const unlink = async () => {
+    if (!sure) {
+      setSure(true);
+      return;
+    }
+    setLeaving(true);
+    setError('');
+    try {
+      await session.unlinkThisPhone();
+    } catch (failure) {
+      setError(`Non riesco a scollegare questo telefono: ${words(failure)}`);
+      setLeaving(false);
+      setSure(false);
+    }
+  };
+
+  const mine = STATUSES.find((status) => status.presence === me?.presence) ?? STATUSES[0]!;
+  const devices = state.devices;
+
+  return (
+    <main class="app sheet pop">
+      <header class="glass bar">
+        <button type="button" class="icon press" aria-label="Torna indietro" onClick={back}>
+          <Icon name="back" />
+        </button>
+        <div class="bar-text">
+          <h1 class="big">Tu e impostazioni</h1>
+        </div>
+        <button
+          type="button"
+          class="icon soft press"
+          aria-label={theme === 'scuro' ? 'Passa al tema chiaro' : 'Passa al tema scuro'}
+          onClick={() => pick(theme === 'scuro' ? 'chiaro' : 'scuro')}
+        >
+          <Icon name={theme === 'scuro' ? 'sun' : 'moon'} size={20} />
+        </button>
+      </header>
+
+      <div class="scroll fade">
+        <section class="card block" aria-label="Profilo e stato">
+          <div class="profile">
+            <Avatar id={me?.id ?? ''} name={me?.name ?? ''} size="big" presence={me?.presence} />
+            <div class="two-lines">
+              <b class="display name">{me?.name ?? ''}</b>
+              <span>
+                {mine.label} · {mine.desc}
+              </span>
+            </div>
+          </div>
+          <div class="statuses" role="radiogroup" aria-label="Il tuo stato">
+            {STATUSES.map((status) => (
+              <button
+                key={status.presence}
+                type="button"
+                role="radio"
+                class="status press"
+                aria-checked={status.presence === me?.presence}
+                onClick={() => void change(status.presence)}
+              >
+                <span class={`status-dot status-${status.dot}`} aria-hidden="true" />
+                {status.label}
+              </button>
+            ))}
+          </div>
+          <label class="sr" for="nota-stato">
+            Messaggio di stato
+          </label>
+          <input
+            id="nota-stato"
+            class="soft-field"
+            value={note}
+            onInput={(e) => setNote(e.currentTarget.value)}
+            onBlur={saveNote}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur();
+            }}
+            placeholder="Scrivi un messaggio di stato…"
+            maxLength={80}
+            autocomplete="off"
+            enterkeyhint="done"
+          />
+          {error && (
+            <p class="warning" role="alert">
+              {error}
+            </p>
+          )}
+        </section>
+
+        <section class="card strip" aria-label="Aspetto">
+          <span>Tema</span>
+          <div class="segmented" role="radiogroup" aria-label="Tema" data-at={theme === 'scuro' ? 1 : 0}>
+            <span class="thumb" aria-hidden="true" />
+            <button type="button" role="radio" class="press" aria-checked={theme === 'chiaro'} onClick={() => pick('chiaro')}>
+              <Icon name="sun" size={17} />
+              Chiaro
+            </button>
+            <button type="button" role="radio" class="press" aria-checked={theme === 'scuro'} onClick={() => pick('scuro')}>
+              <Icon name="moon" size={17} />
+              Scuro
+            </button>
+          </div>
+        </section>
+
+        <section class="card block" aria-label="Dispositivi collegati">
+          <h2 class="label">Dispositivi collegati</h2>
+          {devices === null && <p class="hint">Leggo l'elenco…</p>}
+          {devices?.map((device) => (
+            <div key={device.device_id} class="device">
+              <span class={`tile${device.current ? ' accent' : ''}`}>
+                <Icon name={isPhone(device) ? 'phone' : 'computer'} size={19} />
+              </span>
+              <span class="two-lines">
+                <b>{device.current ? 'Questo telefono' : device.name}</b>
+                <span>
+                  {device.current ? `${device.name} · ` : ''}collegato {onDate(device.created_at)}
+                </span>
+              </span>
+            </div>
+          ))}
+          <p class="hint">
+            Per aggiungere un altro telefono apri Trillo sul computer: Impostazioni, poi «Collega un telefono».
+          </p>
+          {devices && devices.length > 1 && (
+            <>
+              {sure && (
+                <p class="warning" role="alert">
+                  Le chat spariscono da questo telefono e restano sugli altri tuoi dispositivi. Tocca ancora per
+                  confermare.
+                </p>
+              )}
+              <button type="button" class="wide danger press" disabled={leaving} onClick={() => void unlink()}>
+                {leaving ? 'Scollego…' : sure ? 'Sì, scollega questo telefono' : 'Scollega questo telefono'}
+              </button>
+            </>
+          )}
+        </section>
+
+        <section class="card people" aria-label="Altro">
+          <div class="person">
+            <span class="tile">
+              <Icon name="shield" size={19} />
+            </span>
+            <span class="two-lines">
+              <b>Cifratura end-to-end attiva</b>
+              <span>Solo chi è nella chat può leggere i messaggi</span>
+            </span>
+          </div>
+          <a class="person press" href="/?verifica">
+            <span class="tile">
+              <Icon name="phone" size={19} />
+            </span>
+            <span class="two-lines">
+              <b>Verifica di questo telefono</b>
+              <span>Controlla che Trillo possa girare bene qui</span>
+            </span>
+            <Icon name="next" size={18} />
+          </a>
+        </section>
+      </div>
+    </main>
+  );
+}

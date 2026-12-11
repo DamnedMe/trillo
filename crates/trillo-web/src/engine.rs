@@ -5,6 +5,9 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use trillo_core::client::{Client, ClientError, ClientResult, LinkEnd, LinkRequest};
+use trillo_core::content::Body;
+use trillo_protocol::Presence;
+use trillo_protocol::api::ChatKind;
 use wasm_bindgen::prelude::*;
 
 use crate::view::{AccountView, ChatView, MessageView, UpdateView, UserView};
@@ -67,10 +70,27 @@ pub enum Command {
     OpenDirect {
         user: String,
     },
+    /// Starts a group with these colleagues. Answer: its id.
+    CreateGroup {
+        title: String,
+        members: Vec<String>,
+    },
     SendText {
         chat: String,
         text: String,
     },
+    /// Sends the nudge.
+    SendTrillo {
+        chat: String,
+    },
+    /// Changes my presence, and my status line when `status` is there.
+    SetPresence {
+        presence: Presence,
+        #[serde(default)]
+        status: Option<String>,
+    },
+    /// The next event on my calendar that is not over, or `null`.
+    NextEvent,
     MarkRead {
         chat: String,
     },
@@ -272,19 +292,41 @@ impl Engine {
                 before,
                 limit,
             } => {
-                let messages: Vec<MessageView> = self
-                    .client()?
+                let client = self.client()?;
+                let me = client.me().to_string();
+                let mut messages: Vec<MessageView> = client
                     .messages(&chat, before, limit.unwrap_or(DEFAULT_PAGE))?
                     .into_iter()
                     .map(Into::into)
                     .collect();
+                for message in messages.iter_mut().filter(|m| m.sender == me) {
+                    message.read_by = client.read_by(&chat, message.seq)?;
+                }
                 Ok(json!(messages))
             }
             Command::OpenDirect { user } => Ok(json!(self.client()?.open_direct(&user)?)),
+            Command::CreateGroup { title, members } => Ok(json!(self.client()?.create_chat(
+                ChatKind::Group,
+                &members,
+                Some(&title)
+            )?)),
             Command::SendText { chat, text } => {
                 let content = self.client()?.send_text(&chat, &text)?;
                 Ok(json!(content.id))
             }
+            Command::SendTrillo { chat } => {
+                let content = self.client()?.send(&chat, Body::Trillo)?;
+                Ok(json!(content.id))
+            }
+            Command::SetPresence { presence, status } => {
+                self.client()?.set_presence(presence, status)?;
+                Ok(Value::Null)
+            }
+            Command::NextEvent => Ok(json!(
+                self.client()?
+                    .next_event()?
+                    .map(crate::view::EventView::from)
+            )),
             Command::MarkRead { chat } => {
                 self.client()?.mark_read(&chat)?;
                 Ok(Value::Null)

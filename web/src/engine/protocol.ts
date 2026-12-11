@@ -59,9 +59,24 @@ export interface Message {
   edited: boolean;
   deleted: boolean;
   content: Content;
+  /** One line that stands for it, for the kinds the page cannot show yet. */
+  preview: string;
   reactions: { emoji: string; users: string[] }[];
   tally: { counts: number[]; voters: number; mine: number[] } | null;
-  event: unknown;
+  event: CalendarEvent | null;
+  /** For a message of mine in a list: how many of the others have read it. */
+  read_by: number;
+}
+
+/** A meeting or event of one chat. */
+export interface CalendarEvent {
+  chat_id: string;
+  id: string;
+  creator: string;
+  info: { title: string; start_ms: number; end_ms: number; notes?: string; online: boolean; reminder_min: number };
+  cancelled: boolean;
+  invited: string[];
+  answers: { user: string; answer: 'yes' | 'maybe' | 'no' }[];
 }
 
 export type Update =
@@ -94,7 +109,11 @@ export interface Commands {
   chats: { args: object; value: Chat[] };
   messages: { args: { chat: string; before?: number; limit?: number }; value: Message[] };
   open_direct: { args: { user: string }; value: string };
+  create_group: { args: { title: string; members: string[] }; value: string };
   send_text: { args: { chat: string; text: string }; value: string };
+  send_trillo: { args: { chat: string }; value: string };
+  set_presence: { args: { presence: Presence; status?: string }; value: null };
+  next_event: { args: object; value: CalendarEvent | null };
   mark_read: { args: { chat: string }; value: null };
 }
 

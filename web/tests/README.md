@@ -11,7 +11,12 @@ cd apps/trillo-worker && npx wrangler@4 dev --port 8787
 cd web && TRILLO_TEST_SECRET=<codice del team di prova> npm test
 ```
 
-- `diagnosis.spec.ts`: la pagina "Verifica del telefono" passa tutti i controlli e l'archivio resta dopo aver ricaricato.
+- `diagnosis.spec.ts`: la pagina "Verifica del telefono" (`/?verifica`) passa tutti i controlli e l'archivio resta
+  dopo aver ricaricato.
+- `app.spec.ts`: le schermate. Una persona nuova entra con il codice del team, apre una chat con un "computer" vero
+  e riceve la risposta; il tema scelto e le chat restano dopo aver ricaricato. Poi un telefono si collega
+  dall'indirizzo di un codice QR (`/#collega=…`), scrive come la stessa persona e si scollega da solo. Senza
+  `TRILLO_TEST_SECRET` vengono saltate.
 - `chat.spec.ts`: un browser si registra e scambia messaggi cifrati con un "computer" vero
   (`crates/trillo-core/examples/peer.rs`). Senza `TRILLO_TEST_SECRET` viene saltata.
 - `link.spec.ts`: un browser si collega, con il codice del QR, all'account di quel "computer" e scrive come la
@@ -20,5 +25,7 @@ cd web && TRILLO_TEST_SECRET=<codice del team di prova> npm test
 `TRILLO_CHROMIUM` indica un Chromium già installato, se non si vuole scaricare quello di Playwright
 (`npx playwright install chromium`).
 
-`npx playwright test --project=webkit diagnosis` ripete la verifica nel WebKit di Playwright: non è il Safari
-di un iPhone, ma è il parente più vicino che gira su Linux. La CI la esegue senza bloccare la pubblicazione.
+`npx playwright test --project=webkit` ripete la verifica nel WebKit di Playwright (`safari.spec.ts`): non è il
+Safari di un iPhone, ma è il parente più vicino che gira su Linux. La prova gli dà un profilo che resta su disco:
+senza, WebKit si comporta come in navigazione privata e lo spazio per l'archivio non esiste. La CI la esegue senza
+bloccare la pubblicazione.

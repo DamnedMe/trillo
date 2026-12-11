@@ -1,0 +1,361 @@
+// The home: one widget at a time, the list of chats, and at the bottom
+// the row with Trillo's mark, the three sections and my own avatar.
+
+import { useMemo, useRef, useState } from 'preact/hooks';
+
+import type { Route } from '../app';
+import type { Chat, User } from '../engine/protocol';
+import { isOnline, presenceLabel, shortTime, startsIn } from '../format';
+import type { Session, State } from '../session';
+import { Avatar } from '../ui/avatar';
+import { useRing } from '../ui/hooks';
+import { Icon, Logo } from '../ui/icons';
+
+export type Tab = 'chat' | 'calls' | 'calendar';
+const TABS: Tab[] = ['chat', 'calls', 'calendar'];
+
+interface Props {
+  session: Session;
+  state: State;
+  tab: Tab;
+  onTab: (tab: Tab) => void;
+  go: (route: Route) => void;
+}
+
+/** The colleague a chat between two is with. */
+export function otherOf(chat: Chat, state: State): User | undefined {
+  if (chat.kind !== 'direct') return undefined;
+  const me = state.account?.user_id;
+  const id = chat.members.find((member) => member !== me);
+  return state.users.find((user) => user.id === id);
+}
+
+export function Home({ session, state, tab, onTab, go }: Props) {
+  const me = session.me;
+  const unread = state.chats.reduce((sum, chat) => sum + (chat.muted ? 0 : chat.unread), 0);
+  const trilli = state.chats.filter((chat) => chat.trillo).length;
+
+  return (
+    <main class="app home">
+      {tab === 'chat' && <Widgets state={state} onTab={onTab} />}
+      {tab === 'chat' && <ChatList session={session} state={state} go={go} unread={unread} trilli={trilli} />}
+      {tab === 'calls' && (
+        <section class="card panel pop" aria-label="Chiamate">
+          <header class="panel-head">
+            <h2>Chiamate</h2>
+          </header>
+          <div class="empty">
+            <span class="tile">
+              <Icon name="call" size={20} />
+            </span>
+            <p>Su questo telefono le chiamate arrivano con una delle prossime versioni. Per ora si chiama dal computer.</p>
+          </div>
+        </section>
+      )}
+      {tab === 'calendar' && (
+        <section class="card panel pop" aria-label="Calendario">
+          <header class="panel-head">
+            <h2>Calendario</h2>
+          </header>
+          {state.nextEvent ? (
+            <div class="event">
+              <span class="tile">
+                <Icon name="calendar" size={20} />
+              </span>
+              <span class="two-lines">
+                <b>{state.nextEvent.info.title}</b>
+                <span>{startsIn(state.nextEvent.info.start_ms, state.nextEvent.info.end_ms)}</span>
+              </span>
+            </div>
+          ) : (
+            <div class="empty">
+              <span class="tile">
+                <Icon name="calendar" size={20} />
+              </span>
+              <p>Nessun evento in programma.</p>
+            </div>
+          )}
+          <p class="hint">Qui vedi il prossimo evento. Il calendario intero arriva con una delle prossime versioni.</p>
+        </section>
+      )}
+
+      <div class="dock">
+        <span class="glass round">
+          <Logo size={32} />
+        </span>
+        <nav class="glass tabs" role="tablist" aria-label="Sezioni" data-at={TABS.indexOf(tab)}>
+          <span class="thumb" aria-hidden="true" />
+          <button
+            type="button"
+            role="tab"
+            class="press"
+            aria-selected={tab === 'chat'}
+            aria-label={
+              trilli > 0 ? 'Chat, un trillo ti aspetta' : unread > 0 ? `Chat, ${unread} non letti` : 'Chat'
+            }
+            title="Chat"
+            onClick={() => onTab('chat')}
+          >
+            <Icon name="chat" />
+            {trilli > 0 ? (
+              <span class="badge badge-trillo" aria-hidden="true">
+                <span class="bell">
+                  <Icon name="bell" size={11} stroke={2.6} />
+                </span>
+              </span>
+            ) : (
+              unread > 0 && (
+                <span class="badge" aria-hidden="true">
+                  {unread > 99 ? '99+' : unread}
+                </span>
+              )
+            )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="press"
+            aria-selected={tab === 'calls'}
+            aria-label="Chiamate"
+            title="Chiamate"
+            onClick={() => onTab('calls')}
+          >
+            <Icon name="call" size={21} />
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="press"
+            aria-selected={tab === 'calendar'}
+            aria-label="Calendario"
+            title="Calendario"
+            onClick={() => onTab('calendar')}
+          >
+            <Icon name="calendar" />
+          </button>
+        </nav>
+        <button
+          type="button"
+          class="glass round press"
+          aria-label={`Il tuo stato: ${me ? presenceLabel(me.presence) : 'sconosciuto'}. Apri profilo e impostazioni`}
+          onClick={() => go({ name: 'settings' })}
+        >
+          <Avatar id={me?.id ?? ''} name={me?.name ?? ''} size="bar" presence={me?.presence} />
+        </button>
+      </div>
+    </main>
+  );
+}
+
+// ---- widgets --------------------------------------------------------------
+
+function Widgets({ state, onTab }: { state: State; onTab: (tab: Tab) => void }) {
+  const [at, setAt] = useState(0);
+  const strip = useRef<HTMLDivElement>(null);
+  const me = state.account?.user_id;
+  const others = state.users.filter((user) => user.id !== me);
+  const online = others.filter((user) => isOnline(user.presence));
+  const event = state.nextEvent;
+  const count = 2;
+
+  // Crisp at rest; while it moves, each widget fades at the line the cards
+  // below are aligned to.
+  const onScroll = () => {
+    const el = strip.current;
+    if (!el) return;
+    const step = (el.scrollWidth - el.clientWidth) / (count - 1) || 1;
+    const nearest = Math.round(el.scrollLeft / step);
+    const moved = Math.min(1, Math.abs(el.scrollLeft - nearest * step) / 24);
+    el.style.setProperty('--wa', `${(10 * moved).toFixed(1)}px`);
+    el.style.setProperty('--wb', `${(10 + 34 * moved).toFixed(1)}px`);
+    setAt(Math.min(count - 1, Math.max(0, nearest)));
+  };
+
+  return (
+    <>
+      <div class="widgets" role="group" aria-label="Widget, scorri di lato" ref={strip} onScroll={onScroll}>
+        <button type="button" class="glass widget press" onClick={() => onTab('calendar')}>
+          <span class="two-lines">
+            <span>{event ? startsIn(event.info.start_ms, event.info.end_ms) : 'Calendario'}</span>
+            <b class="display">{event ? event.info.title : 'Nessun evento in programma'}</b>
+          </span>
+          <span class="tile">
+            <Icon name="calendar" size={19} />
+          </span>
+        </button>
+        <div class="glass widget">
+          <span class="two-lines">
+            <span>Il team adesso</span>
+            <b class="display">
+              {others.length === 0
+                ? 'Ancora nessun collega'
+                : online.length === 0
+                  ? 'Nessuno disponibile'
+                  : online.length === 1
+                    ? '1 disponibile'
+                    : `${online.length} disponibili`}
+              {others.length > 0 && <span class="of"> su {others.length}</span>}
+            </b>
+          </span>
+          <span class="stack" aria-hidden="true">
+            {(online.length > 0 ? online : others).slice(0, 4).map((user) => (
+              <Avatar key={user.id} id={user.id} name={user.name} size="small" />
+            ))}
+          </span>
+        </div>
+      </div>
+      <div class="dots" aria-hidden="true">
+        {Array.from({ length: count }, (_, i) => (
+          <span key={i} class={i === at ? 'on' : ''} />
+        ))}
+      </div>
+    </>
+  );
+}
+
+// ---- the list of chats ------------------------------------------------------
+
+function ChatList({
+  session,
+  state,
+  go,
+  unread,
+  trilli,
+}: {
+  session: Session;
+  state: State;
+  go: (route: Route) => void;
+  unread: number;
+  trilli: number;
+}) {
+  const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState('');
+  const [failure, setFailure] = useState('');
+  const shaking = useRing(state.ring);
+  const me = state.account?.user_id;
+
+  const wanted = query.trim().toLocaleLowerCase('it');
+  const chats = useMemo(
+    () => state.chats.filter((chat) => !wanted || chat.title.toLocaleLowerCase('it').includes(wanted)),
+    [state.chats, wanted],
+  );
+  // While searching, also the colleagues I have no chat with yet.
+  const people = useMemo(() => {
+    if (!wanted) return [];
+    const known = new Set(
+      state.chats.filter((chat) => chat.kind === 'direct').flatMap((chat) => chat.members),
+    );
+    return state.users.filter(
+      (user) => user.id !== me && !known.has(user.id) && user.name.toLocaleLowerCase('it').includes(wanted),
+    );
+  }, [state.chats, state.users, wanted, me]);
+
+  const label =
+    (unread > 0 ? `${unread} non letti` : 'Tutto letto') +
+    (trilli > 0 ? ` · ${trilli} ${trilli === 1 ? 'trillo' : 'trilli'}` : '');
+
+  const closeSearch = () => {
+    setSearching(false);
+    setQuery('');
+  };
+  const write = async (user: User) => {
+    setFailure('');
+    try {
+      go({ name: 'chat', id: await session.direct(user.id) });
+    } catch {
+      setFailure(`Non riesco ad aprire la chat con ${user.name}: controlla la connessione e riprova.`);
+    }
+  };
+
+  return (
+    <section class="card panel" aria-label="Conversazioni">
+      {searching ? (
+        <div class="search pop">
+          <Icon name="search" size={19} />
+          <label class="sr" for="cerca">
+            Cerca persone e chat
+          </label>
+          <input
+            id="cerca"
+            value={query}
+            onInput={(e) => setQuery(e.currentTarget.value)}
+            placeholder="Cerca persone e chat"
+            enterkeyhint="search"
+            autocomplete="off"
+            // The field was asked for with a tap: the keyboard may come up.
+            ref={(input) => input?.focus()}
+          />
+          <button type="button" class="icon press" aria-label="Chiudi la ricerca" onClick={closeSearch}>
+            <Icon name="close" size={20} />
+          </button>
+        </div>
+      ) : (
+        <header class="panel-head">
+          <h2>Chat</h2>
+          <span class="count" role="status">
+            {state.live ? label : 'Senza connessione'}
+          </span>
+          <button type="button" class="icon soft press" aria-label="Cerca persone e chat" onClick={() => setSearching(true)}>
+            <Icon name="search" size={19} />
+          </button>
+          <button type="button" class="icon soft press" aria-label="Nuova chat o gruppo" onClick={() => go({ name: 'new' })}>
+            <Icon name="pencil" size={18} />
+          </button>
+        </header>
+      )}
+      <div class="list fade">
+        {chats.map((chat) => {
+          const other = otherOf(chat, state);
+          return (
+            <button
+              key={chat.id}
+              type="button"
+              class={`chat-row press${chat.trillo ? ' trillo' : ''}${chat.unread > 0 ? ' unread' : ''}${shaking === chat.id ? ' shake' : ''}`}
+              onClick={() => go({ name: 'chat', id: chat.id })}
+            >
+              <Avatar id={other?.id ?? chat.id} name={chat.title} size="row" presence={other?.presence} />
+              <span class="chat-row-text">
+                <span class="chat-row-top">
+                  <b>{chat.title}</b>
+                  <time>{shortTime(chat.last_at)}</time>
+                </span>
+                <span class="chat-row-bottom">
+                  <span class="preview">{chat.trillo ? 'Ti ha mandato un trillo' : chat.last_preview}</span>
+                  {chat.trillo ? (
+                    <span class="bell">
+                      <Icon name="bell" size={17} stroke={2.4} />
+                    </span>
+                  ) : (
+                    chat.unread > 0 && <span class="pill">{chat.unread > 99 ? '99+' : chat.unread}</span>
+                  )}
+                </span>
+              </span>
+            </button>
+          );
+        })}
+        {people.map((user) => (
+          <button key={user.id} type="button" class="chat-row press" onClick={() => write(user)}>
+            <Avatar id={user.id} name={user.name} size="row" presence={user.presence} />
+            <span class="chat-row-text">
+              <span class="chat-row-top">
+                <b>{user.name}</b>
+              </span>
+              <span class="chat-row-bottom">
+                <span class="preview">Inizia una chat</span>
+              </span>
+            </span>
+          </button>
+        ))}
+        {wanted && chats.length === 0 && people.length === 0 && <p class="nothing">Nessuna chat o persona con questo nome.</p>}
+        {!wanted && state.chats.length === 0 && (
+          <p class="nothing">Ancora nessuna chat. Tocca la matita qui sopra per scrivere a qualcuno.</p>
+        )}
+        {failure && (
+          <p class="nothing" role="alert">
+            {failure}
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}

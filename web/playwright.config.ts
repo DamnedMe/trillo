@@ -14,6 +14,7 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
+      testIgnore: /safari\.spec\.ts/,
       use: {
         ...devices['Pixel 7'],
         // A Chromium already on the machine, when Playwright's own is not installed.
@@ -21,7 +22,8 @@ export default defineConfig({
       },
     },
     // Not an iPhone, but the same browser engine family: run on request
-    // (`npx playwright test --project=webkit`).
-    { name: 'webkit', use: { ...devices['iPhone 15'] } },
+    // (`npx playwright test --project=webkit`). The test opens WebKit
+    // itself, with a profile that stays (see tests/safari.spec.ts).
+    { name: 'webkit', testMatch: /safari\.spec\.ts/ },
   ],
 });

@@ -881,10 +881,15 @@ impl Client {
         Ok(self.api.devices()?)
     }
 
-    /// Signs another device of mine out for good and takes it out of every
+    /// Signs a device of mine out for good and takes it out of every
     /// conversation, so it cannot read what is said from now on.
     pub fn remove_device(&mut self, device: &str) -> ClientResult<()> {
         self.api.remove_device(device)?;
+        if device == self.account.device_id {
+            // This very device: the server no longer answers it, and the
+            // devices that stay take it out of the conversations.
+            return Ok(());
+        }
         self.refresh_users()?;
         self.sync_devices()?;
         Ok(())

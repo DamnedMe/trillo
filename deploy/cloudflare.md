@@ -81,10 +81,11 @@ Le impostazioni stanno in `%APPDATA%\Trillo\impostazioni.toml` (Windows) o
 ## 5. Sul telefono (in costruzione)
 
 Lo stesso indirizzo del server, aperto nel browser del telefono
-(`https://trillo.<sottodominio>.workers.dev`), mostra la web app. Per ora è la
-pagina "Verifica del telefono", che controlla se quel telefono può far girare
-Trillo: vedi [ADR 013](../docs/adr/013-telefono.md). La CI la compila e la
-pubblica insieme al server.
+(`https://trillo.<sottodominio>.workers.dev`), mostra la web app: per ora le
+chat di testo, il trillo, lo stato e i dispositivi. Aggiungendo `/?verifica`
+all'indirizzo si apre la pagina "Verifica del telefono", che controlla se quel
+telefono può far girare Trillo: vedi [ADR 013](../docs/adr/013-telefono.md).
+La CI compila la web app e la pubblica insieme al server.
 
 ## Quanto dura il piano gratuito
 
