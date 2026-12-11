@@ -846,16 +846,19 @@ function secondsLabel(ms: number): string {
  */
 function NudgeButton({ last, busy, onPress }: { last: number | null; busy: boolean; onPress: () => void }) {
   const [now, setNow] = useState(() => Date.now());
-  const left = trilloLeft(last, now);
-  // Wakes once when the minute is over, to show the bell ready again.
-  useEffect(() => {
-    setNow(Date.now());
+  // The ring is set once per trillo: re-rendering it with a new duration
+  // would make the running animation jump.
+  const ring = useMemo(() => {
+    const left = trilloLeft(last, Date.now());
+    return { from: (left / TRILLO_INTERVAL_MS) * 100, duration: left };
   }, [last]);
+  const left = Math.min(trilloLeft(last, now), ring.duration);
+  // While it recharges, the seconds in the label move once a second.
   useEffect(() => {
     if (left <= 0) return;
-    const timer = setTimeout(() => setNow(Date.now()), left + 20);
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(left, 1000));
     return () => clearTimeout(timer);
-  }, [left > 0, last]);
+  }, [now, last, left]);
   const resting = left > 0;
   const label = resting ? `Trillo in ricarica, pronto tra ${secondsLabel(left)}` : 'Manda un trillo';
   return (
@@ -864,7 +867,7 @@ function NudgeButton({ last, busy, onPress }: { last: number | null; busy: boole
       class={`icon nudge-button press${resting ? ' resting' : ''}`}
       aria-label={label}
       title={label}
-      aria-disabled={resting || busy}
+      aria-busy={busy}
       onClick={onPress}
     >
       {resting && (
@@ -877,10 +880,7 @@ function NudgeButton({ last, busy, onPress }: { last: number | null; busy: boole
             cy="22"
             r="19"
             pathLength="100"
-            style={{
-              '--from': `${(left / TRILLO_INTERVAL_MS) * 100}`,
-              animationDuration: `${left}ms`,
-            }}
+            style={{ '--from': `${ring.from}`, animationDuration: `${ring.duration}ms` }}
           />
         </svg>
       )}

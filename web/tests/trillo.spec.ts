@@ -41,7 +41,7 @@ test('one trillo a minute: the bell recharges in a ring', async ({ browser, base
   // A second tap inside the minute says how long is left and sends nothing.
   await resting.click();
   await expect(anna.getByRole('alert')).toHaveText(/^Un trillo al minuto: il prossimo tra \d+ secondi\.$/);
-  await expect(anna.locator('.bubble').filter({ hasText: /trillo/i })).toHaveCount(1);
+  await expect(anna.getByText(/^Hai mandato un trillo/)).toHaveCount(1);
 
   // Back and in again: the ring is still there, it lives in the chat, not on the screen.
   await anna.getByRole('button', { name: 'Torna alle chat' }).click();
