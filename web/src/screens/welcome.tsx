@@ -23,7 +23,10 @@ export function Starting() {
   return (
     <main class="app center" aria-busy="true">
       <span class="splash">
-        <Logo size={72} />
+        <Logo size={88} loading />
+      </span>
+      <span class="splash-name" aria-hidden="true">
+        Trillo
       </span>
       <p class="sr" role="status">
         Avvio di Trillo…
