@@ -610,7 +610,7 @@ export function Conversation({
                   <button
                     type="button"
                     class="press nudge"
-                    disabled={resting}
+                    disabled={sending}
                     onClick={() => {
                       close();
                       void trillo();
