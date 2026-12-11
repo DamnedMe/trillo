@@ -146,3 +146,95 @@ export function useBackToClose(close: () => void): void {
     };
   }, []);
 }
+
+/** How far a message is dragged to the left before letting go answers it. */
+const SWIPE_REPLY_PX = 56;
+/** How far it can be dragged at all: past the mark it follows less and less. */
+const SWIPE_MOST_PX = 84;
+
+/**
+ * The handlers of a message answered by dragging it from right to left,
+ * as on the phones' own chat apps. The page keeps scrolling up and down
+ * (the element needs `touch-action: pan-y`): only a finger that sets off
+ * sideways, to the left, moves the message. Past the mark the phone gives a
+ * short buzz, and letting go there answers; the message slides back either
+ * way. The element gets the CSS variable `--swipe` (0 to 1, how near the
+ * mark it is) for the arrow that shows behind it; the arrow carries
+ * `data-stay` and does not move.
+ */
+export function useSwipeReply(onReply: (() => void) | undefined) {
+  const start = useRef<{ x: number; y: number; id: number } | null>(null);
+  const dragging = useRef(false);
+  const armed = useRef(false);
+  const moved = useRef(false);
+
+  // What moves is what the element holds, all but the arrow behind it
+  // (marked `data-stay`), which stays where it is and shows.
+  const paint = (el: HTMLElement, dx: number, settle: boolean) => {
+    for (const child of el.children) {
+      if (!(child instanceof HTMLElement) || child.dataset.stay !== undefined) continue;
+      child.style.transition = settle ? 'transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1)' : 'none';
+      child.style.transform = dx === 0 ? '' : `translateX(${dx}px)`;
+    }
+    el.style.setProperty('--swipe', String(Math.min(-dx / SWIPE_REPLY_PX, 1)));
+  };
+  const end = (el: HTMLElement, answer: boolean) => {
+    const was = dragging.current;
+    start.current = null;
+    dragging.current = false;
+    armed.current = false;
+    if (!was) return;
+    paint(el, 0, true);
+    if (answer) onReply?.();
+  };
+
+  if (!onReply) return {};
+  return {
+    onPointerDown: (e: PointerEvent) => {
+      // A finger or a pen: with a mouse a drag means choosing text.
+      if (e.pointerType === 'mouse') return;
+      start.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      dragging.current = false;
+      armed.current = false;
+      moved.current = false;
+    },
+    onPointerMove: (e: PointerEvent) => {
+      const from = start.current;
+      if (!from || from.id !== e.pointerId) return;
+      const el = e.currentTarget as HTMLElement;
+      const dx = e.clientX - from.x;
+      const dy = e.clientY - from.y;
+      if (!dragging.current) {
+        if (Math.hypot(dx, dy) < SLACK_PX) return;
+        // Up, down or to the right: not ours, the page scrolls.
+        if (dx > -SLACK_PX || Math.abs(dy) > Math.abs(dx)) {
+          start.current = null;
+          return;
+        }
+        dragging.current = true;
+        moved.current = true;
+        try {
+          el.setPointerCapture(e.pointerId);
+        } catch {
+          // Gone already: the moves that still come are followed anyway.
+        }
+      }
+      const pull = Math.max(-dx, 0);
+      // Up to the mark it follows the finger; past it, it resists.
+      const shown = pull <= SWIPE_REPLY_PX ? pull : SWIPE_REPLY_PX + (pull - SWIPE_REPLY_PX) * 0.3;
+      paint(el, -Math.min(shown, SWIPE_MOST_PX), false);
+      const nowArmed = pull >= SWIPE_REPLY_PX;
+      if (nowArmed && !armed.current) navigator.vibrate?.(12);
+      armed.current = nowArmed;
+    },
+    onPointerUp: (e: PointerEvent) => end(e.currentTarget as HTMLElement, armed.current),
+    onPointerCancel: (e: PointerEvent) => end(e.currentTarget as HTMLElement, false),
+    // The tap that ends a drag must not also open a picture or a file.
+    onClickCapture: (e: Event) => {
+      if (!moved.current) return;
+      moved.current = false;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+  };
+}
