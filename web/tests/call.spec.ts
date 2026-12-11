@@ -71,6 +71,13 @@ test('a call that cannot reach the media server says so and rings nobody', async
   const { anna, bruno, brunoName } = await pair(browser, baseURL!);
   const broken: string[] = [];
   anna.on('pageerror', (e) => broken.push(String(e)));
+  // What the page's security policy stops shows up in the console. The
+  // worker that encrypts the frames and the calls library must pass; a
+  // media server on this machine, without TLS, is rightly stopped.
+  anna.on('console', (m) => {
+    if (m.type() === 'error' && /Content Security Policy/i.test(m.text()) && !m.text().includes('ws://127.0.0.1'))
+      broken.push(m.text());
+  });
 
   await anna.getByRole('button', { name: 'Chiama', exact: true }).click();
   await anna.getByRole('button', { name: 'Videochiamata', exact: true }).click();
