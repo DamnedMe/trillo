@@ -38,6 +38,8 @@ export interface Chat {
   last_preview: string;
   unread: number;
   trillo: boolean;
+  /** When I last sent a trillo here (ms since 1970): the next one waits a minute. */
+  my_trillo_at: number | null;
   pinned: boolean;
   muted: boolean;
   active: boolean;

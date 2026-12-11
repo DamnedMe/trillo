@@ -1,39 +1,30 @@
 //! The "trillo" nudge: a short shake of a colleague's window plus a sound.
 //!
-//! Nudges are rate limited on the sender side so that nobody can spam a
-//! colleague, and the receiver's presence decides whether they ring.
-
-use crate::time::{Duration, Instant};
+//! Nudges are rate limited: one a minute per person in each chat. The app
+//! keeps the button resting, the server refuses one sent too soon, and the
+//! receiver does not ring for one that slipped through. The receiver's
+//! presence decides whether they ring at all.
 
 use trillo_protocol::Presence;
 
-/// Minimum time between two trilli sent to the same person.
-pub const MIN_INTERVAL: Duration = Duration::from_secs(20);
+pub use trillo_protocol::TRILLO_INTERVAL_MS;
 
-/// Remembers when the last trillo was sent to one person.
-#[derive(Debug, Default, Clone)]
-pub struct TrilloLimiter {
-    last_sent: Option<Instant>,
+/// Milliseconds left before another trillo may go out, given when the last
+/// one went (`last_ms`) and the time now, both since the epoch.
+pub fn wait_left_ms(last_ms: Option<i64>, now_ms: i64) -> i64 {
+    last_ms
+        .map(|last| (last + TRILLO_INTERVAL_MS - now_ms).clamp(0, TRILLO_INTERVAL_MS))
+        .unwrap_or(0)
 }
 
-impl TrilloLimiter {
-    /// Returns `true` and records the send if a trillo may go out at `now`.
-    pub fn try_send(&mut self, now: Instant) -> bool {
-        match self.last_sent {
-            Some(last) if now.saturating_duration_since(last) < MIN_INTERVAL => false,
-            _ => {
-                self.last_sent = Some(now);
-                true
-            }
-        }
-    }
-
-    /// Time left before the next trillo is allowed.
-    pub fn wait_left(&self, now: Instant) -> Duration {
-        self.last_sent
-            .map(|last| MIN_INTERVAL.saturating_sub(now.saturating_duration_since(last)))
-            .unwrap_or_default()
-    }
+/// Whether a trillo that arrived at `at` should ring, given when the same
+/// person last rang in the same chat. The server already refuses a second
+/// one inside the minute; this keeps a modified app from ringing anyway.
+/// The two times come from the server, a little apart from the moment it
+/// checked: a few seconds of slack keep honest trilli ringing.
+pub fn rings_again(previous_ms: Option<i64>, at_ms: i64) -> bool {
+    const SLACK_MS: i64 = 5_000;
+    previous_ms.is_none_or(|p| at_ms - p >= TRILLO_INTERVAL_MS - SLACK_MS)
 }
 
 /// How a received trillo is shown to its recipient.
@@ -59,16 +50,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn second_trillo_inside_interval_is_blocked() {
-        let t0 = Instant::now();
-        let mut limiter = TrilloLimiter::default();
-        assert!(limiter.try_send(t0));
-        assert!(!limiter.try_send(t0 + Duration::from_secs(5)));
-        assert_eq!(
-            limiter.wait_left(t0 + Duration::from_secs(5)),
-            Duration::from_secs(15)
-        );
-        assert!(limiter.try_send(t0 + MIN_INTERVAL));
+    fn one_trillo_a_minute() {
+        let t0 = 1_000_000;
+        assert_eq!(wait_left_ms(None, t0), 0);
+        assert_eq!(wait_left_ms(Some(t0), t0 + 5_000), 55_000);
+        assert_eq!(wait_left_ms(Some(t0), t0 + TRILLO_INTERVAL_MS), 0);
+        // A clock behind the server's never asks for more than a minute.
+        assert_eq!(wait_left_ms(Some(t0 + 30_000), t0), TRILLO_INTERVAL_MS);
+    }
+
+    #[test]
+    fn a_second_trillo_inside_the_minute_does_not_ring() {
+        let t0 = 1_000_000;
+        assert!(rings_again(None, t0));
+        assert!(!rings_again(Some(t0), t0));
+        assert!(!rings_again(Some(t0), t0 + 10_000));
+        assert!(rings_again(Some(t0), t0 + TRILLO_INTERVAL_MS - 50));
+        assert!(rings_again(Some(t0), t0 + TRILLO_INTERVAL_MS));
     }
 
     #[test]
