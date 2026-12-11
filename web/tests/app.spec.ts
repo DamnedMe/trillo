@@ -54,7 +54,7 @@ test('a new person signs up on the phone and chats from its screens', async ({ p
 
   // The theme is the person's choice and stays after a reload, like the chats.
   await page.getByRole('button', { name: /Apri profilo e impostazioni/ }).click();
-  await expect(page.getByText('Questo telefono')).toBeVisible();
+  await expect(page.locator('.device').filter({ hasText: 'Questo telefono' })).toBeVisible();
   await page.getByRole('radio', { name: 'Scuro' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-tema', 'scuro');
   await page.reload();
@@ -79,13 +79,18 @@ test('the address of a QR code links the phone, which can then sign itself out',
   const digits = page.locator('.digits');
   await expect(digits).toBeVisible({ timeout: 60_000 });
   expect(await digits.innerText()).toBe(await computer.said('codice'));
-  await expect(page.getByRole('tablist', { name: 'Sezioni' })).toBeVisible({ timeout: 60_000 });
   // The code is gone from the address: it must not stay in the history.
   expect(new URL(page.url()).hash).toBe('');
+  // The chats so far come over from the computer before the app opens.
+  await expect(page.getByRole('heading', { name: 'Tutto pronto' })).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator('.first')).toContainText(/con \d+ messaggi/);
+  await page.getByRole('button', { name: 'Apri Trillo' }).click();
+  await expect(page.getByRole('tablist', { name: 'Sezioni' })).toBeVisible({ timeout: 60_000 });
 
   // The phone is the same person: in the computer's own chat, what it
   // writes and what the computer answers are both "mine".
   await page.locator('.chat-row').filter({ hasText: 'Appunti' }).click();
+  await expect(page.locator('.turn.mine .bubble').filter({ hasText: 'scritto prima del telefono' })).toBeVisible();
   const field = page.getByLabel('Messaggio per Appunti');
   await field.fill('ciao dal telefono');
   await field.press('Enter');

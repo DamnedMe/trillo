@@ -20,15 +20,22 @@ pub struct FileDecryptError;
 
 /// Encrypts a file with a fresh key. Returns the key and `nonce || ciphertext`.
 pub fn encrypt_file(plain: &[u8]) -> ([u8; FILE_KEY_LEN], Vec<u8>) {
-    let key = XChaCha20Poly1305::generate_key(&mut OsRng);
+    let key: [u8; FILE_KEY_LEN] = XChaCha20Poly1305::generate_key(&mut OsRng).into();
+    let sealed = seal(&key, plain);
+    (key, sealed)
+}
+
+/// Encrypts with a key the two sides already share, used once: returns
+/// `nonce || ciphertext`, for [`decrypt_file`].
+pub fn seal(key: &[u8; FILE_KEY_LEN], plain: &[u8]) -> Vec<u8> {
     let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
-    let ciphertext = XChaCha20Poly1305::new(&key)
+    let ciphertext = XChaCha20Poly1305::new(key.into())
         .encrypt(&nonce, plain)
         .expect("XChaCha20-Poly1305 encryption of an in-memory buffer cannot fail");
     let mut out = Vec::with_capacity(NONCE_LEN + ciphertext.len());
     out.extend_from_slice(&nonce);
     out.extend_from_slice(&ciphertext);
-    (key.into(), out)
+    out
 }
 
 /// Decrypts what [`encrypt_file`] produced.

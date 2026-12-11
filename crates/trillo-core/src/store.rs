@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS reads (
   chat_id TEXT NOT NULL, user_id TEXT NOT NULL, up_to_seq INTEGER NOT NULL,
   PRIMARY KEY (chat_id, user_id)
 );
+CREATE TABLE IF NOT EXISTS notes (key TEXT PRIMARY KEY, value NOT NULL);
 ";
 
 /// The account of this device on its server.
@@ -148,6 +149,38 @@ impl Store {
 
     pub(crate) fn db(&self) -> &Connection {
         &self.db
+    }
+
+    // ---- notes -----------------------------------------------------------
+    // Small things this device must remember across restarts.
+
+    pub fn note(&self, key: &str) -> StoreResult<Option<Vec<u8>>> {
+        self.db
+            .query_row("SELECT value FROM notes WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()
+    }
+
+    pub(crate) fn note_number(&self, key: &str) -> StoreResult<Option<i64>> {
+        self.db
+            .query_row("SELECT value FROM notes WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()
+    }
+
+    pub fn set_note(&self, key: &str, value: &[u8]) -> StoreResult<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO notes (key, value) VALUES (?1, ?2)",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_note(&self, key: &str) -> StoreResult<()> {
+        self.db.execute("DELETE FROM notes WHERE key = ?1", [key])?;
+        Ok(())
     }
 
     // ---- account ---------------------------------------------------------

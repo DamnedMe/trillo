@@ -99,6 +99,9 @@ export interface Commands {
     args: object;
     value: { state: 'waiting' } | { state: 'refused' } | { state: 'linked'; account: Account };
   };
+  history_state: { args: object; value: { waiting: boolean } };
+  history_take: { args: object; value: { state: 'waiting' } | { state: 'done'; chats: number; messages: number } };
+  history_skip: { args: object; value: null };
   devices: { args: object; value: Device[] };
   remove_device: { args: { device: string }; value: null };
   account: { args: object; value: Account | null };

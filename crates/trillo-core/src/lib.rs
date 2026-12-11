@@ -6,6 +6,7 @@
 //! - [`store`]: the local archive.
 //! - [`api`]: the server's HTTP API; `live`: its WebSocket notifications.
 //! - [`calendar`]: events and meetings, kept in the local archive.
+//! - [`history`]: the copy of the archive handed to a newly linked device.
 //! - [`trillo`]: the nudge rules.
 //! - [`time`]: clocks that also work in a browser.
 //!
@@ -17,6 +18,7 @@ pub mod api;
 pub mod calendar;
 pub mod client;
 pub mod content;
+pub mod history;
 mod http;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod live;

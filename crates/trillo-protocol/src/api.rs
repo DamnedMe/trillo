@@ -52,6 +52,13 @@ pub const LINKS_PATH: &str = "/api/v1/links";
 pub const DEVICES_PATH: &str = "/api/v1/devices";
 /// How long a link request stays open, in milliseconds.
 pub const LINK_LIFETIME_MS: i64 = 5 * 60 * 1000;
+/// The chat history that the computer leaves for a device it has just let
+/// in, as sealed bytes the server cannot read: `GET` them (404 while there
+/// is none), then `DELETE` them. Only the device they are for can.
+/// The computer leaves them with `PUT /api/v1/devices/{id}/history`.
+pub const HISTORY_PATH: &str = "/api/v1/history";
+/// How long a history nobody collected is kept, in milliseconds.
+pub const HISTORY_LIFETIME_MS: i64 = 24 * 3600 * 1000;
 
 /// Largest encrypted file the server accepts, in bytes.
 pub const MAX_BLOB_SIZE: usize = 50 * 1024 * 1024;
@@ -93,6 +100,12 @@ pub fn link_result_path(link: &str) -> String {
 
 pub fn device_path(device: &str) -> String {
     format!("{DEVICES_PATH}/{device}")
+}
+
+/// `PUT` sealed bytes (signed in, another device of the same account): the
+/// chat history for that device, see [`HISTORY_PATH`].
+pub fn device_history_path(device: &str) -> String {
+    format!("{DEVICES_PATH}/{device}/history")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

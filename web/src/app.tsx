@@ -6,7 +6,7 @@ import { Conversation } from './screens/chat';
 import { Home, type Tab } from './screens/home';
 import { NewChat } from './screens/newchat';
 import { Settings } from './screens/settings';
-import { Broken, Starting, Welcome } from './screens/welcome';
+import { Arriving, Broken, Starting, Welcome } from './screens/welcome';
 import type { Session, State } from './session';
 
 export type Route = { name: 'home' } | { name: 'chat'; id: string } | { name: 'new' } | { name: 'settings' };
@@ -42,12 +42,16 @@ export function App({ session, linkCode }: { session: Session; linkCode: string 
   const go = (next: Route, replace = false) => {
     if (replace) history.replaceState(next, '');
     else history.pushState(next, '');
+    // The conversation is the session's from the very tap: what the person
+    // types in it at once must not find it still closed.
+    if (next.name === 'chat') session.openChat(next.id).catch(() => history.back());
     setRoute(next);
   };
   const back = () => history.back();
 
   const ready = state.phase === 'ready';
   const chat = route.name === 'chat' ? route.id : null;
+  // The same when the phone's own "back" or "forward" changes the screen.
   useEffect(() => {
     if (!ready) return;
     if (chat) session.openChat(chat).catch(() => history.back());
@@ -57,6 +61,7 @@ export function App({ session, linkCode }: { session: Session; linkCode: string 
   if (state.phase === 'starting') return <Starting />;
   if (state.phase === 'broken') return <Broken broken={state.broken!} />;
   if (state.phase === 'welcome') return <Welcome session={session} linkCode={linkCode} />;
+  if (state.phase === 'history') return <Arriving session={session} />;
 
   switch (route.name) {
     case 'chat':

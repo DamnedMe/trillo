@@ -14,7 +14,8 @@
 //!
 //! With `collega` it is the computer of somebody who links a phone: it
 //! opens a chat of its own, prints `collega <code of the QR>`, says yes to
-//! the device that read it (printing `codice <the six digits>`), then waits
+//! the device that read it (printing `codice <the six digits>`), hands it
+//! the chats so far (printing `cronologia <how many messages>`), then waits
 //! for "ciao dal telefono" from its own account and answers. The browser of
 //! the test is that phone.
 
@@ -53,7 +54,24 @@ fn main() {
             match client.link_progress(&offer).expect("the request's state") {
                 LinkProgress::Asked { code, .. } => {
                     println!("codice {code}");
-                    client.answer_link(&offer, true).expect("the yes");
+                    let phone = client
+                        .answer_link(&offer, true)
+                        .expect("the yes")
+                        .expect("the new device's id");
+                    // The phone needs a moment to come in with its keys.
+                    let handed = loop {
+                        match client.hand_history(&offer, &phone).expect("the history") {
+                            Some(size) => break size,
+                            None if started.elapsed() < PATIENCE => {
+                                std::thread::sleep(Duration::from_millis(250));
+                            }
+                            None => {
+                                eprintln!("il telefono non si è presentato");
+                                std::process::exit(1);
+                            }
+                        }
+                    };
+                    println!("cronologia {}", handed.messages);
                     break;
                 }
                 LinkProgress::Waiting if started.elapsed() < PATIENCE => {

@@ -42,6 +42,15 @@ pub enum Command {
     /// Asks whether the computer said yes. Answer: `{"state": "waiting"}`,
     /// `{"state": "refused"}` or `{"state": "linked", "account": …}`.
     LinkCollect,
+    /// Whether this phone, just linked, still waits for the chat history
+    /// from the computer. Answer: `{"waiting": true}`. While it waits,
+    /// `sync` brings nothing.
+    HistoryState,
+    /// Takes the history if the computer has left it. Answer:
+    /// `{"state": "waiting"}` or `{"state": "done", "chats": 3, "messages": 120}`.
+    HistoryTake,
+    /// Goes on without the history.
+    HistorySkip,
     /// The devices of the account. Answer: a list with `device_id`, `name`,
     /// `created_at`, `last_seen` and `current`.
     Devices,
@@ -252,6 +261,17 @@ impl Engine {
                         Ok(json!({ "state": "linked", "account": self.account() }))
                     }
                 }
+            }
+            Command::HistoryState => Ok(json!({ "waiting": self.client()?.awaits_history()? })),
+            Command::HistoryTake => Ok(match self.client()?.take_history()? {
+                None => json!({ "state": "waiting" }),
+                Some(size) => {
+                    json!({ "state": "done", "chats": size.chats, "messages": size.messages })
+                }
+            }),
+            Command::HistorySkip => {
+                self.client()?.skip_history()?;
+                Ok(Value::Null)
             }
             Command::Devices => Ok(json!(self.client()?.devices()?)),
             Command::RemoveDevice { device } => {

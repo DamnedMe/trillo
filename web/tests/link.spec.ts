@@ -33,6 +33,24 @@ test('a browser is linked to a computer by its code and writes as the same perso
   expect(account.user_id).toBe(person);
   expect(account).not.toHaveProperty('token');
 
+  // First the chats so far, which the computer leaves sealed for this
+  // phone alone; until they came, the phone reads nothing else.
+  const history = await page.evaluate(async () => {
+    const waiting = (await trilloProva.call('history_state')).waiting;
+    const early = await trilloProva.call('sync');
+    for (;;) {
+      const taken = await trilloProva.call('history_take');
+      if (taken.state === 'done') {
+        return { waiting, early, taken, after: (await trilloProva.call('history_state')).waiting };
+      }
+      await new Promise((wait) => setTimeout(wait, 250));
+    }
+  });
+  expect(history.waiting).toBe(true);
+  expect(history.early).toEqual([]);
+  expect(history.after).toBe(false);
+  expect(history.taken).toMatchObject({ state: 'done', messages: Number(await computer.said('cronologia')) });
+
   // The computer lets the phone into its chat; what the phone writes there
   // is the same person's, and the computer's answer comes back by itself.
   const chat = await page.evaluate(async () => {
@@ -57,8 +75,9 @@ test('a browser is linked to a computer by its code and writes as the same perso
     return { before, answeredBy: await heard, devices: await trilloProva.call('devices') };
   });
   expect(chat.answeredBy).toBe(person);
-  // What was written before the phone came is not on the server for it.
-  expect(chat.before).not.toContain('scritto prima del telefono');
+  // What was written before the phone came is there: it came with the
+  // history, the server never had it for this device.
+  expect(chat.before).toContain('scritto prima del telefono');
   expect(await computer.done).toBe(0);
 
   expect(chat.devices.map((d) => [d.name, d.current])).toEqual([

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use trillo_crypto::{
     CALL_KEY_LEN,
-    files::{decrypt_file, encrypt_file},
+    files::{decrypt_file, encrypt_file, seal},
     link::{LinkCode, LinkSecret, claim_hash, new_claim_secret},
     mls::{ClaimedKeyPackage, Commit, Identity, Incoming, Mls, MlsError},
 };
@@ -23,6 +23,7 @@ use trillo_protocol::{
 use crate::api::{Api, ApiError};
 use crate::calendar::{self, CalendarEvent};
 use crate::content::{Body, Content, EventInfo, FileRef, Rsvp};
+use crate::history::{History, HistorySize};
 use crate::store::{Account, ChatSummary, Message, Store, User};
 use crate::time::now_ms;
 
@@ -85,7 +86,16 @@ pub struct Client {
     /// My list of devices may have changed since the conversations were
     /// last checked against it: see [`Client::sync_devices`].
     devices_changed: bool,
+    /// The messages up to this event came with the history another device
+    /// handed over: received again, they are not applied twice.
+    history_through: u64,
 }
+
+/// Where a newly linked device keeps the key of the history it waits for.
+const HISTORY_KEY_NOTE: &str = "history_key";
+/// Shorter and shorter copies to try when the whole history is too big to
+/// travel: this many messages per conversation, the latest ones.
+const HISTORY_SIZES: [Option<u32>; 4] = [None, Some(5000), Some(1000), Some(200)];
 
 /// A request to link one more device, as the device that opened it keeps
 /// it while its QR code is on screen.
@@ -145,6 +155,7 @@ pub struct LinkRequest {
     link_id: String,
     claim_secret: Vec<u8>,
     code: String,
+    history_key: [u8; 32],
 }
 
 /// What [`LinkRequest::collect`] found.
@@ -176,6 +187,7 @@ impl LinkRequest {
         Ok(Self {
             api,
             code: parsed.secret.code(&parsed.link_id, &hash),
+            history_key: parsed.secret.history_key(),
             link_id: parsed.link_id,
             claim_secret,
         })
@@ -203,7 +215,11 @@ impl LinkRequest {
                     device_id,
                     token,
                 };
-                Ok(LinkEnd::Linked(Box::new(Client::set_up(dir, account)?)))
+                let client = Client::set_up(dir, account)?;
+                // The computer is about to leave the history: until this
+                // device took it or gave up, it does not read the events.
+                client.store.set_note(HISTORY_KEY_NOTE, &self.history_key)?;
+                Ok(LinkEnd::Linked(Box::new(client)))
             }
         }
     }
@@ -225,6 +241,7 @@ impl Client {
         };
         let mls = Mls::open(&mls_path, identity(&account))?;
         let api = Api::new(&account.server, Some(account.token.clone()));
+        let history_through = store.history_through()?;
         Ok(Some(Self {
             api,
             store,
@@ -233,6 +250,7 @@ impl Client {
             deferred: vec![],
             // Something may have been left half done at the last exit.
             devices_changed: true,
+            history_through,
         }))
     }
 
@@ -294,6 +312,7 @@ impl Client {
             account,
             deferred: vec![],
             devices_changed: false,
+            history_through: 0,
         };
         client.upload_key_packages(KEY_PACKAGE_TARGET, true)?;
         Ok(client)
@@ -350,6 +369,10 @@ impl Client {
 
     /// Fetches and applies every event since the last sync.
     pub fn sync(&mut self) -> ClientResult<Vec<Update>> {
+        if self.awaits_history()? {
+            // First the history, then the events that follow it.
+            return Ok(vec![]);
+        }
         let mut updates = std::mem::take(&mut self.deferred);
         updates.extend(self.pull()?);
         if std::mem::take(&mut self.devices_changed) {
@@ -399,10 +422,10 @@ impl Client {
         let from_me = event.sender_device == self.account.device_id;
         match &event.body {
             EventBody::User { user } => {
-                if user.user_id == self.account.user_id
-                    && self.store.user(&user.user_id)?.map(|u| u.devices)
-                        != Some(user.devices.clone())
-                {
+                if user.user_id == self.account.user_id {
+                    // Also when the list is the one already known: a new
+                    // device is listed before its key packages are there,
+                    // and this may be the news that now they are.
                     self.devices_changed = true;
                 }
                 self.store.save_user(user)?;
@@ -459,6 +482,10 @@ impl Client {
                             id: format!("bad-{}", event.seq),
                             body: Body::Unsupported,
                         });
+                        if event.seq <= self.history_through {
+                            // It came with the history already.
+                            return Ok(());
+                        }
                         // Sent from another device of mine: it is mine here too.
                         let mine = sender.user_id == self.account.user_id;
                         let new = self.store.apply(
@@ -874,6 +901,101 @@ impl Client {
             ));
         }
         Ok(self.api.confirm_link(&offer.link_id, accept)?.device_id)
+    }
+
+    /// Hands the history of this device to `device`, which `offer` has just
+    /// let in: brings it into every conversation, then leaves on the server
+    /// a copy of this archive sealed with a key from the QR code. Gives
+    /// `None` while the new device is not ready (ask again in a moment),
+    /// then how much was handed over.
+    pub fn hand_history(
+        &mut self,
+        offer: &LinkOffer,
+        device: &str,
+    ) -> ClientResult<Option<HistorySize>> {
+        let news = self.pull()?;
+        self.deferred.extend(news);
+        if !self
+            .my_devices()?
+            .is_some_and(|mine| mine.iter().any(|d| d == device))
+        {
+            return Ok(None);
+        }
+        self.devices_changed = false;
+        if self.sync_devices()? {
+            self.deferred.push(Update::Chats);
+        }
+        let me = self.account.user_id.clone();
+        for chat in self.store.chats(&me)? {
+            let inside = !chat.active
+                || !self.mls.has_group(&chat.id)?
+                || self
+                    .mls
+                    .members(&chat.id)?
+                    .iter()
+                    .any(|i| i.user_id == me && i.device_id == device);
+            if !inside {
+                // Its key packages are not there yet.
+                return Ok(None);
+            }
+        }
+        // What was said while the commits went out belongs in the copy:
+        // the new device could not read it by itself.
+        let news = self.pull()?;
+        self.deferred.extend(news);
+        let key = offer.secret.history_key();
+        for latest in HISTORY_SIZES {
+            let history = self.store.export_history(latest)?;
+            let sealed = seal(&key, &history.to_bytes());
+            if sealed.len() <= MAX_BLOB_SIZE {
+                self.api.leave_history(device, &sealed)?;
+                return Ok(Some(history.size()));
+            }
+        }
+        Err(ClientError::Other(
+            "la cronologia è troppo grande per passarla al telefono".into(),
+        ))
+    }
+
+    /// Whether this device, just linked, still waits for the history: until
+    /// [`Client::take_history`] brought it or [`Client::skip_history`] gave
+    /// it up, do not [`Client::sync`].
+    pub fn awaits_history(&self) -> ClientResult<bool> {
+        Ok(self.store.note(HISTORY_KEY_NOTE)?.is_some())
+    }
+
+    /// Takes the history the computer left, if it is there: `None` means
+    /// not yet. An error means it is there but cannot be used.
+    pub fn take_history(&mut self) -> ClientResult<Option<HistorySize>> {
+        let Some(key) = self.store.note(HISTORY_KEY_NOTE)? else {
+            return Ok(Some(HistorySize::default()));
+        };
+        let Some(sealed) = self.api.waiting_history()? else {
+            return Ok(None);
+        };
+        let unusable = || ClientError::Other("la cronologia ricevuta non si può leggere".into());
+        let key: [u8; 32] = key.as_slice().try_into().map_err(|_| unusable())?;
+        let plain = decrypt_file(&key, &sealed).map_err(|_| unusable())?;
+        let history = History::from_bytes(&plain).ok_or_else(unusable)?;
+        self.store.import_history(&history)?;
+        self.history_through = history.through;
+        self.end_history()?;
+        Ok(Some(history.size()))
+    }
+
+    /// Goes on without the history: this device will show the
+    /// conversations from now on.
+    pub fn skip_history(&mut self) -> ClientResult<()> {
+        self.end_history()
+    }
+
+    fn end_history(&mut self) -> ClientResult<()> {
+        self.store.clear_note(HISTORY_KEY_NOTE)?;
+        // The copy is of no use to anybody else, and it expires by itself.
+        if let Err(e) = self.api.forget_history() {
+            tracing::debug!("cronologia non tolta dal server: {e}");
+        }
+        Ok(())
     }
 
     /// The devices of my account.

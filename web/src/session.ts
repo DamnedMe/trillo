@@ -38,7 +38,7 @@ export interface OpenChat {
 }
 
 export interface State {
-  phase: 'starting' | 'broken' | 'welcome' | 'ready';
+  phase: 'starting' | 'broken' | 'welcome' | 'history' | 'ready';
   broken: { failure?: StartFailure; message: string } | null;
   account: Account | null;
   users: User[];
@@ -127,6 +127,11 @@ export class Session {
         this.set({ phase: 'welcome' });
         return;
       }
+      // Linked a moment ago and closed before the chats came over.
+      if ((await this.engine.call('history_state')).waiting) {
+        this.set({ account, phase: 'history' });
+        return;
+      }
       // What the archive already has is shown at once; the news follows.
       await this.reload('users', 'chats', 'event');
       this.set({ account, phase: 'ready' });
@@ -175,11 +180,26 @@ export class Session {
     return begun.code;
   }
 
-  /** Asks whether the computer said yes; once it has, the app opens. */
+  /** Asks whether the computer said yes; once it has, the chats come over. */
   async linkCollect(): Promise<'waiting' | 'refused' | 'linked'> {
     const end = await this.engine.call('link_collect');
-    if (end.state === 'linked') await this.enter(end.account);
+    if (end.state === 'linked') this.set({ account: end.account, phase: 'history' });
     return end.state;
+  }
+
+  /**
+   * Asks whether the computer has left the chats so far, and takes them:
+   * gives how many came, or nothing while they are not there yet.
+   */
+  async historyTake(): Promise<{ chats: number; messages: number } | null> {
+    const taken = await this.engine.call('history_take');
+    return taken.state === 'done' ? { chats: taken.chats, messages: taken.messages } : null;
+  }
+
+  /** Opens the app after the chats came over, or without them. */
+  async historyEnd(skip: boolean): Promise<void> {
+    if (skip) await this.engine.call('history_skip');
+    await this.enter(this.state.account!);
   }
 
   // ---- reading -----------------------------------------------------------

@@ -431,6 +431,23 @@ fn a_phone_is_linked_then_signed_out() {
         .unwrap();
     fabio.sync().unwrap();
     let fabio_notices = notices(&fabio, &direct);
+    // A reaction is a switch: the history must bring it over as it stands.
+    let said = fabio.messages(&direct, None, 5).unwrap();
+    let before = said
+        .iter()
+        .find(
+            |m| matches!(&m.content.body, Body::Text { text, .. } if text == "prima del telefono"),
+        )
+        .unwrap();
+    fabio
+        .send(
+            &direct,
+            Body::Reaction {
+                target: before.content.id.clone(),
+                emoji: "👍".into(),
+            },
+        )
+        .unwrap();
 
     // Somebody who knows the request but did not read the QR code: the
     // server cannot tell, Elisa's computer can.
@@ -490,8 +507,26 @@ fn a_phone_is_linked_then_signed_out() {
     // The request is gone: nobody collects a second token with it.
     assert!(request.collect(dirs[3].path()).is_err());
 
-    // Elisa's computer lets the phone into her conversations by itself.
+    // The phone waits for the history before it reads anything else.
+    assert!(phone.awaits_history().unwrap());
+    assert_eq!(phone.take_history().unwrap(), None);
+    assert!(
+        elisa.hand_history(&offer, "d_nessuno").unwrap().is_none(),
+        "la cronologia va solo a un dispositivo dell'account"
+    );
+    // Said while the phone is being let in: only the history can bring it.
+    fabio
+        .send_text(&direct, "mentre arriva il telefono")
+        .unwrap();
+    // Elisa's computer lets the phone into her conversations and hands it
+    // what was said so far.
+    let handed = elisa.hand_history(&offer, &new_device).unwrap().unwrap();
+    assert!(handed.chats >= 2 && handed.messages >= 2, "{handed:?}");
     assert!(elisa.sync().unwrap().contains(&Update::Chats));
+    assert_eq!(phone.take_history().unwrap(), Some(handed));
+    assert!(!phone.awaits_history().unwrap());
+    // Taken once: there is nothing more to wait for.
+    assert_eq!(phone.take_history().unwrap(), Some(Default::default()));
     phone.sync().unwrap();
     let chats = phone.chats().unwrap();
     assert_eq!(
@@ -502,10 +537,19 @@ fn a_phone_is_linked_then_signed_out() {
         chats.iter().find(|c| c.id == group).unwrap().title,
         "Progetto"
     );
-    // What was said before stays on the computer (it comes over with the
-    // history, not from the server), and the chat does not announce a phone.
-    assert!(!texts(&phone, &direct).contains(&"prima del telefono".to_string()));
-    assert_eq!(notices(&phone, &direct), 0);
+    // What was said before came over with the history, exactly as the
+    // computer has it, and the chat does not announce a phone.
+    assert_eq!(texts(&phone, &direct), texts(&elisa, &direct));
+    assert!(texts(&phone, &direct).contains(&"mentre arriva il telefono".to_string()));
+    assert_eq!(
+        phone.messages(&direct, None, 50).unwrap(),
+        elisa.messages(&direct, None, 50).unwrap()
+    );
+    assert_eq!(
+        phone.messages(&group, None, 50).unwrap(),
+        elisa.messages(&group, None, 50).unwrap()
+    );
+    assert_eq!(notices(&phone, &direct), notices(&elisa, &direct));
     fabio.sync().unwrap();
     assert_eq!(notices(&fabio, &direct), fabio_notices);
     assert_eq!(
@@ -522,7 +566,8 @@ fn a_phone_is_linked_then_signed_out() {
     for c in [&mut elisa, &mut phone] {
         c.sync().unwrap();
         assert!(texts(c, &direct).contains(&"dopo il telefono".to_string()));
-        assert_eq!(c.chat(&direct).unwrap().unwrap().unread, 1);
+        // With the one Fabio wrote while the phone was coming in.
+        assert_eq!(c.chat(&direct).unwrap().unwrap().unread, 2);
     }
     elisa.mark_read(&direct).unwrap();
     phone.sync().unwrap();

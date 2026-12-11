@@ -170,6 +170,16 @@ impl Team {
             (Method::Delete, ["api", "v1", "devices", device]) => {
                 self.remove_device(&caller, device)
             }
+            (Method::Put, ["api", "v1", "devices", device, "history"]) => {
+                let device = device.to_string();
+                let bytes = req.bytes().await?;
+                self.leave_history(&caller, &device, bytes)
+            }
+            (Method::Get, ["api", "v1", "history"]) => self.waiting_history(&caller),
+            (Method::Delete, ["api", "v1", "history"]) => {
+                self.drop_history(&caller.device)?;
+                Ok(Response::empty()?)
+            }
             (Method::Post, ["api", "v1", "socket", "ticket"]) => self.socket_ticket(&caller),
             (Method::Get, ["api", "v1", "users"]) => ok_json(&self.users()?),
             (Method::Put, ["api", "v1", "me"]) => {
@@ -592,6 +602,7 @@ impl Team {
             )?;
         }
         sql.exec("DELETE FROM devices WHERE id = ?", vec![device.into()])?;
+        self.drop_history(device)?;
         for ws in self.state.get_websockets_with_tag(&format!("d:{device}")) {
             let _ = ws.close(Some(4001), Some("dispositivo scollegato"));
         }
@@ -1142,6 +1153,75 @@ impl Team {
         })
     }
 
+    /// The chat history one device leaves for another device of the same
+    /// account: sealed bytes, kept until that device takes them.
+    fn leave_history(&self, caller: &Caller, device: &str, bytes: Vec<u8>) -> ApiResult<Response> {
+        let sql = self.sql();
+        let mine = query(
+            &sql,
+            "SELECT 1 FROM devices WHERE id = ? AND user_id = ?",
+            vec![device.into(), caller.user.clone().into()],
+        )?;
+        if mine.is_empty() || device == caller.device {
+            return Err(ApiError(404, "dispositivo sconosciuto"));
+        }
+        if bytes.is_empty() || bytes.len() > MAX_BLOB_SIZE {
+            return Err(ApiError(413, "cronologia vuota o troppo grande"));
+        }
+        // The ones nobody came for.
+        let stale = query(
+            &sql,
+            "SELECT device_id FROM histories WHERE created_at < ?",
+            vec![(now_ms() - HISTORY_LIFETIME_MS).into()],
+        )?;
+        for row in &stale {
+            self.drop_history(&text(row, 0))?;
+        }
+        self.drop_history(device)?;
+        sql.exec(
+            "INSERT INTO histories(device_id, created_at) VALUES (?, ?)",
+            vec![device.into(), now_ms().into()],
+        )?;
+        for (i, chunk) in bytes.chunks(CHUNK).enumerate() {
+            sql.exec(
+                "INSERT INTO history_chunks(device_id, idx, data) VALUES (?, ?, ?)",
+                vec![device.into(), (i as i64).into(), chunk.to_vec().into()],
+            )?;
+        }
+        Ok(Response::empty()?)
+    }
+
+    fn waiting_history(&self, caller: &Caller) -> ApiResult<Response> {
+        let rows = query(
+            &self.sql(),
+            "SELECT data FROM history_chunks WHERE device_id = ? ORDER BY idx",
+            vec![caller.device.clone().into()],
+        )?;
+        if rows.is_empty() {
+            return Err(ApiError(404, "nessuna cronologia in attesa"));
+        }
+        let mut out = Vec::new();
+        for r in &rows {
+            out.extend_from_slice(&blob(r, 0));
+        }
+        let mut res = Response::from_bytes(out)?;
+        res.headers_mut()
+            .set("content-type", "application/octet-stream")?;
+        res.headers_mut().set("cache-control", "no-store")?;
+        Ok(res)
+    }
+
+    fn drop_history(&self, device: &str) -> ApiResult<()> {
+        let sql = self.sql();
+        for table in ["histories", "history_chunks"] {
+            sql.exec(
+                &format!("DELETE FROM {table} WHERE device_id = ?"),
+                vec![device.into()],
+            )?;
+        }
+        Ok(())
+    }
+
     fn load_blob(&self, id: &str) -> ApiResult<Response> {
         let rows = query(
             &self.sql(),
@@ -1193,6 +1273,9 @@ CREATE TABLE IF NOT EXISTS blobs(
   id TEXT PRIMARY KEY, size INTEGER NOT NULL, uploader TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS blob_chunks(
   blob_id TEXT NOT NULL, idx INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(blob_id, idx));
+CREATE TABLE IF NOT EXISTS histories(device_id TEXT PRIMARY KEY, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS history_chunks(
+  device_id TEXT NOT NULL, idx INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(device_id, idx));
 CREATE TABLE IF NOT EXISTS links(
   id TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL,
   status TEXT NOT NULL, device_name TEXT, claim_hash BLOB, proof BLOB, new_device TEXT);

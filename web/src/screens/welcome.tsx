@@ -253,3 +253,105 @@ function SignUp({ session, back }: { session: Session; back: () => void }) {
     </form>
   );
 }
+
+/** How long the computer may take before the phone offers to go on alone. */
+const PATIENCE_MS = 20_000;
+
+/**
+ * Just linked: the computer sends over the chats so far, sealed with a key
+ * from the QR code, and only then does the app open.
+ */
+export function Arriving({ session }: { session: Session }) {
+  const [came, setCame] = useState<{ chats: number; messages: number } | null>(null);
+  const [late, setLate] = useState(false);
+  const [trouble, setTrouble] = useState('');
+  const [leaving, setLeaving] = useState(false);
+
+  useEffect(() => {
+    if (came) return;
+    let over = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const patience = setTimeout(() => setLate(true), PATIENCE_MS);
+    const ask = async () => {
+      try {
+        const taken = await session.historyTake();
+        if (over) return;
+        if (taken) {
+          setCame(taken);
+          return;
+        }
+        setTrouble('');
+      } catch (error) {
+        if (over) return;
+        // Without a line the next round asks again; a history that cannot
+        // be read will not get better, and the person may go on without.
+        setTrouble(words(error));
+        setLate(true);
+      }
+      timer = setTimeout(ask, 1500);
+    };
+    timer = setTimeout(ask, 600);
+    return () => {
+      over = true;
+      clearTimeout(timer);
+      clearTimeout(patience);
+    };
+  }, [came, session]);
+
+  const open = (skip: boolean) => {
+    setLeaving(true);
+    session.historyEnd(skip).catch((error) => {
+      setLeaving(false);
+      setTrouble(words(error));
+    });
+  };
+
+  if (came) {
+    return (
+      <main class="app center">
+        <section class="card first pop">
+          <Logo size={56} />
+          <h1>Tutto pronto</h1>
+          <p>
+            {came.messages > 0
+              ? `Dal computer ${came.chats === 1 ? 'è arrivata 1 chat' : `sono arrivate ${came.chats} chat`}, con ${
+                  came.messages === 1 ? '1 messaggio' : `${came.messages} messaggi`
+                }.`
+              : 'Questo telefono è collegato al tuo account.'}
+          </p>
+          {trouble && (
+            <p class="warning" role="alert">
+              {trouble}
+            </p>
+          )}
+          <button type="button" class="wide press" disabled={leaving} onClick={() => open(false)}>
+            Apri Trillo
+          </button>
+        </section>
+      </main>
+    );
+  }
+  return (
+    <main class="app center">
+      <section class="card first pop" aria-busy="true">
+        <Logo size={56} />
+        <h1>Porto qui le tue chat</h1>
+        <p>Arrivano cifrate direttamente dal tuo computer: il server non le può leggere.</p>
+        <p class="waiting" role="status">
+          <span class="pulse" aria-hidden="true" />
+          Tieni Trillo aperto sul computer finché non finisce.
+        </p>
+        {trouble && (
+          <p class="warning" role="alert">
+            {trouble}
+          </p>
+        )}
+        {late && (
+          <button type="button" class="wide quiet press" disabled={leaving} onClick={() => open(true)}>
+            Continua senza le chat di prima
+          </button>
+        )}
+      </section>
+    </main>
+  );
+}

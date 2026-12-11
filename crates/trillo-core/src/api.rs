@@ -182,6 +182,32 @@ impl Api {
         Ok(())
     }
 
+    /// Leaves the sealed chat history for another device of this account.
+    pub fn leave_history(&self, device: &str, sealed: &[u8]) -> ApiResult<()> {
+        self.authed(
+            Method::Put,
+            &device_history_path(device),
+            Some(("application/octet-stream", sealed)),
+            JSON_LIMIT,
+        )?;
+        Ok(())
+    }
+
+    /// The sealed chat history left for this device, if it is there yet.
+    pub fn waiting_history(&self) -> ApiResult<Option<Vec<u8>>> {
+        match self.authed(Method::Get, HISTORY_PATH, None, MAX_BLOB_SIZE + 1024) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(e) if e.status() == Some(404) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Tells the server it can forget the history left for this device.
+    pub fn forget_history(&self) -> ApiResult<()> {
+        self.authed(Method::Delete, HISTORY_PATH, None, JSON_LIMIT)?;
+        Ok(())
+    }
+
     /// A one-time ticket for [`Api::socket_url`], for where a WebSocket
     /// cannot carry the token in a header.
     pub fn socket_ticket(&self) -> ApiResult<SocketTicket> {
