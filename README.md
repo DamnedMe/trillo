@@ -143,8 +143,8 @@ Documentazione in italiano, codice e commenti in inglese.
 ## Pubblicare una versione
 
 1. Aggiorna `version` in `Cargo.toml` e scrivi le novità in una riga in `NOVITA.txt`.
-2. `git tag v0.4.0 && git push origin v0.4.0` (il tag deve corrispondere alla versione). In alternativa, dalla
-   pagina "Releases" di GitHub: "Draft a new release", tag `v0.4.0` su `main`, "Publish release".
+2. `git tag v0.4.1 && git push origin v0.4.1` (il tag deve corrispondere alla versione). In alternativa, dalla
+   pagina "Releases" di GitHub: "Draft a new release", tag `v0.4.1` su `main`, "Publish release".
 
 La CI compila gli installer, li firma e li carica sul server del team: le app installate si aggiornano entro
 qualche ora. Se la CI di `main` è già verde sullo stesso commit, il tag non ricompila nulla: prende gli installer

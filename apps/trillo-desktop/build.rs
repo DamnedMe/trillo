@@ -5,6 +5,15 @@ fn main() {
     )
     .expect("the .slint files must compile");
 
+    // Skia (the renderer) and libwebrtc (LiveKit) each bundle libjpeg-turbo.
+    // On Linux both copies export the same constant table
+    // `jpeg_natural_order` (the standard JPEG zig-zag order, identical in
+    // every libjpeg), so the linker sees it twice. Keeping the first copy is
+    // safe; MSVC on Windows does not hit this.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        println!("cargo:rustc-link-arg-bins=-Wl,--allow-multiple-definition");
+    }
+
     #[cfg(windows)]
     {
         let mut res = winresource::WindowsResource::new();

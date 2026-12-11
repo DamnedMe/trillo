@@ -194,14 +194,13 @@ jobs:
           # A real call between two phones: LiveKit's own server in
           # development mode on this machine, and two browsers with a made-up
           # camera that call each other, encrypted end to end (the picture
-          # of one must arrive, decrypted, on the other). New, and never run
-          # outside CI: for now a failure is a warning to look at, like
-          # WebKit's.
+          # of one must arrive, decrypted, on the other). It passes since
+          # 3c3d9c3: a failure stops the publication, like the tests above.
           docker run -d --name livekit --network host livekit/livekit-server --dev > /dev/null \
             && for i in $(seq 1 30); do curl -sf http://127.0.0.1:7880 > /dev/null && break; sleep 1; done
           TRILLO_TEST_LIVEKIT=ws://127.0.0.1:7880 TRILLO_TEST_SECRET=prova-ci \
             npx playwright test tests/call.spec.ts --project=chromium --trace off \
-            || { docker logs livekit 2>&1 | tail -40; echo "::warning::La chiamata vera tra due telefoni non passa: guardare prima di provare una chiamata dal telefono."; }
+            || { docker logs livekit 2>&1 | tail -40; echo "::error::La chiamata vera tra due telefoni non passa."; exit 1; }
       - name: Pubblica su Cloudflare
         if: env.CAN_DEPLOY == 'true'
         uses: cloudflare/wrangler-action@v4

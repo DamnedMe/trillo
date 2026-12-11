@@ -20,7 +20,7 @@ members = [
 exclude = ["vendor/openmls_sqlite_storage"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 rust-version = "1.91"
 license = "UNLICENSED"
@@ -43,7 +43,10 @@ serde_json = "1"
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "sync", "time", "net", "signal"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-slint = "1.19"
+# Skia draws curves and thin lines with smooth anti-aliasing (Direct3D on
+# Windows, OpenGL/Vulkan on Linux). Slint tries it first and falls back to
+# FemtoVG, then to the software renderer, when the GPU path is not available.
+slint = { version = "1.19", features = ["renderer-skia"] }
 slint-build = "1.19"
 livekit = "0.13"
 livekit-token = "0.6"
