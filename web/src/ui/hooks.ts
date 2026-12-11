@@ -7,8 +7,12 @@ import type { State } from '../session';
 export function useRing(ring: State['ring']): string | null {
   const [chat, setChat] = useState<string | null>(null);
   const n = ring?.n;
+  // The trillo already there when the screen mounts has rung before:
+  // going back to the list or into a chat must not shake it again.
+  const known = useRef(n);
   useEffect(() => {
-    if (!ring) return;
+    if (!ring || n === known.current) return;
+    known.current = n;
     setChat(ring.chat);
     const timer = setTimeout(() => setChat(null), 600);
     return () => clearTimeout(timer);
