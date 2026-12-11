@@ -45,7 +45,12 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 slint = "1.19"
 slint-build = "1.19"
-livekit = "0.13"
+# Without a TLS feature LiveKit cannot open wss:// ("TLS support not compiled
+# in"): every real call failed. Native roots = the system's certificates, and
+# the only LiveKit TLS feature that also works behind an HTTP(S) proxy. It
+# turns on rustls' `ring` next to ureq's `aws-lc-rs`, so the desktop picks
+# the provider at start (main.rs), or the first TLS connection panics.
+livekit = { version = "0.13", features = ["rustls-tls-native-roots"] }
 livekit-token = "0.6"
 axum = "0.8"
 hkdf = "0.13"

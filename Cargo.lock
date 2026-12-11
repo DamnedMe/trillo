@@ -4414,7 +4414,9 @@ dependencies = [
  "http",
  "log",
  "reqwest",
+ "rustls-native-certs",
  "tokio",
+ "tokio-rustls",
  "tokio-tungstenite",
  "url",
 ]
@@ -8091,7 +8093,11 @@ checksum = "8f72a05e828585856dacd553fba484c242c46e391fb0e58917c942ee9202915c"
 dependencies = [
  "futures-util",
  "log",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
  "tokio",
+ "tokio-rustls",
  "tungstenite",
 ]
 
@@ -8338,6 +8344,7 @@ dependencies = [
  "notify-rust",
  "qrcode",
  "rfd",
+ "rustls",
  "serde",
  "serde_json",
  "slint",
