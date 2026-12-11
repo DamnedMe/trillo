@@ -8,7 +8,7 @@ import { clock } from '../format';
 import { durationLabel, isPicture, LARGEST_SHOWN, sizeLabel } from '../media';
 import type { Session, State } from '../session';
 import { Avatar } from '../ui/avatar';
-import { useLongPress, useSeen } from '../ui/hooks';
+import { useLongPress, useSeen, useSwipeReply } from '../ui/hooks';
 import { Icon, PlayIcon, Ticks } from '../ui/icons';
 import { EventCard } from './events';
 
@@ -310,6 +310,7 @@ export function Bubble({
   messages,
   player,
   act,
+  reply,
   view,
   call,
   fail,
@@ -326,6 +327,8 @@ export function Bubble({
   player: Player;
   /** Opens what can be done with a message. */
   act: (message: Message) => void;
+  /** Answers the message, dragged to the left; absent where I cannot. */
+  reply?: (message: Message) => void;
   /** Opens a picture on the whole screen. */
   view: (file: FileRef) => void;
   /** Enters the call a message tells of; absent where I cannot. */
@@ -338,6 +341,7 @@ export function Bubble({
   const read = message.read_by > 0;
   const readByAll = group ? message.read_by >= others : read;
   const press = useLongPress(() => act(message));
+  const swipe = useSwipeReply(reply && !message.deleted ? () => reply(message) : undefined);
   const sticker = content.type === 'sticker' && !message.deleted && content.file !== undefined;
 
   let body;
@@ -389,7 +393,12 @@ export function Bubble({
 
   const forwarded = !message.deleted && typeof content.forwarded_from === 'string' ? content.forwarded_from : '';
   return (
-    <div class={`turn msg${mine ? ' mine' : ''}${last ? ' last' : ''}`}>
+    <div class={`turn msg${mine ? ' mine' : ''}${last ? ' last' : ''}`} {...swipe}>
+      {reply && !message.deleted && (
+        <span class="swipe-reply" data-stay aria-hidden="true">
+          <Icon name="reply" size={17} stroke={2.2} />
+        </span>
+      )}
       {group && !mine && (last ? <Avatar id={message.sender} name={sender} size="tiny" /> : <span class="avatar-gap" />)}
       <div class="turn-body">
         {group && !mine && first && <span class="author">{sender}</span>}

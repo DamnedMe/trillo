@@ -715,6 +715,20 @@ impl Team {
             )?;
         }
         if let Some(avatar) = body.avatar {
+            // A photo is a small file this person uploaded themselves.
+            if let Some(id) = &avatar {
+                let mine = query(
+                    &sql,
+                    "SELECT size FROM blobs WHERE id = ? AND uploader = ?",
+                    vec![id.clone().into(), caller.user.clone().into()],
+                )?
+                .first()
+                .map(|row| int(row, 0));
+                match mine {
+                    Some(size) if size as usize <= MAX_PHOTO_SIZE => {}
+                    _ => return Err(bad("foto non valida")),
+                }
+            }
             sql.exec(
                 "UPDATE users SET avatar = ? WHERE id = ?",
                 vec![avatar.into(), caller.user.clone().into()],

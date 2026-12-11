@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 
 import type { Chat, FileRef, Message } from '../engine/protocol';
-import { clock, dayLabel, daysAgo, isOnline, presenceLabel } from '../format';
+import { clock, dayLabel, daysAgo, isOnline, presenceDot, presenceLabel } from '../format';
 import { durationLabel } from '../media';
 import { type Outgoing, type Session, type State, words } from '../session';
 import { Avatar } from '../ui/avatar';
@@ -41,6 +41,7 @@ type Over =
   | { kind: 'forward'; message: Message }
   | { kind: 'attach' }
   | { kind: 'call' }
+  | { kind: 'profile' }
   | { kind: 'poll' }
   | { kind: 'event' };
 
@@ -131,6 +132,8 @@ export function Conversation({
   const scroller = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const gallery = useRef<HTMLInputElement>(null);
+  const camera = useRef<HTMLInputElement>(null);
   const shaking = useRing(state.ring) === chatId || shook;
   const player = usePlayer(session, setFailure);
 
@@ -322,6 +325,7 @@ export function Conversation({
                     messages={messages}
                     player={player}
                     act={(message) => canWrite && setOver({ kind: 'actions', message })}
+                    reply={canWrite ? startReply : undefined}
                     view={setViewing}
                     call={canWrite ? (video) => call(video, false) : undefined}
                     fail={setFailure}
@@ -349,11 +353,29 @@ export function Conversation({
         <button type="button" class="icon press" aria-label="Torna alle chat" onClick={back}>
           <Icon name="back" />
         </button>
-        {chat && <Avatar id={other?.id ?? chat.id} name={chat.title} size="bar" presence={other?.presence} />}
-        <div class="bar-text">
-          <h1>{chat?.title ?? 'Chat'}</h1>
-          {chat && <p>{subtitle(chat, state)}</p>}
-        </div>
+        {chat && !group && other ? (
+          // In a chat for two, the person's round and name open their profile.
+          <button
+            type="button"
+            class="bar-who press"
+            aria-label={`Profilo di ${chat.title}`}
+            onClick={() => setOver({ kind: 'profile' })}
+          >
+            <Avatar id={other.id} name={chat.title} size="bar" presence={other.presence} />
+            <span class="bar-text">
+              <h1>{chat.title}</h1>
+              <p>{subtitle(chat, state)}</p>
+            </span>
+          </button>
+        ) : (
+          <>
+            {chat && <Avatar id={other?.id ?? chat.id} name={chat.title} size="bar" presence={other?.presence} />}
+            <div class="bar-text">
+              <h1>{chat?.title ?? 'Chat'}</h1>
+              {chat && <p>{subtitle(chat, state)}</p>}
+            </div>
+          </>
+        )}
         {chat && canWrite && (
           <button type="button" class="icon press" aria-label="Chiama" onClick={() => setOver({ kind: 'call' })}>
             <Icon name="call" size={19} />
@@ -432,6 +454,29 @@ export function Conversation({
               </button>
             )
           )}
+          {/* Pictures and videos open the phone's gallery (Android's photo
+              picker, which asks no permission); the camera takes a new
+              one; anything else goes through the phone's files. */}
+          <input
+            ref={gallery}
+            type="file"
+            accept="image/*,video/*"
+            multiple
+            hidden
+            onChange={onFiles}
+            aria-hidden="true"
+            tabIndex={-1}
+          />
+          <input
+            ref={camera}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            hidden
+            onChange={onFiles}
+            aria-hidden="true"
+            tabIndex={-1}
+          />
           <input ref={picker} type="file" multiple hidden onChange={onFiles} aria-hidden="true" tabIndex={-1} />
         </form>
       )}
@@ -508,11 +553,27 @@ export function Conversation({
           )}
           {over.kind === 'attach' && (
             <div class="choices">
+              {/* Each asked for with this very tap, or the phone does not open it. */}
               <Choice
                 icon={<Icon name="picture" size={20} />}
-                label="Foto o file"
+                label="Foto e video"
                 onClick={() => {
-                  // Asked for with this very tap, or the phone does not open its files.
+                  gallery.current?.click();
+                  close();
+                }}
+              />
+              <Choice
+                icon={<Icon name="camera" size={20} />}
+                label="Fotocamera"
+                onClick={() => {
+                  camera.current?.click();
+                  close();
+                }}
+              />
+              <Choice
+                icon={<Icon name="file" size={20} />}
+                label="Documento"
+                onClick={() => {
                   picker.current?.click();
                   close();
                 }}
@@ -525,6 +586,41 @@ export function Conversation({
             <div class="choices">
               <Choice icon={<Icon name="call" size={20} />} label="Chiamata" onClick={() => call(false, true)} />
               <Choice icon={<Icon name="video" size={20} />} label="Videochiamata" onClick={() => call(true, true)} />
+            </div>
+          )}
+          {over.kind === 'profile' && other && (
+            <div class="person-card">
+              <Avatar id={other.id} name={other.name} size="profile" presence={other.presence} />
+              <h2>{other.name}</h2>
+              <p class="person-presence">
+                <span class={`status-dot status-${presenceDot(other.presence) ?? 'none'}`} />
+                {presenceLabel(other.presence)}
+              </p>
+              {other.status && <p class="person-status">{other.status}</p>}
+              {canWrite && (
+                <div class="person-actions">
+                  <button type="button" class="press" onClick={() => call(false, true)}>
+                    <Icon name="call" size={20} />
+                    Chiama
+                  </button>
+                  <button type="button" class="press" onClick={() => call(true, true)}>
+                    <Icon name="video" size={20} />
+                    Video
+                  </button>
+                  <button
+                    type="button"
+                    class="press nudge"
+                    disabled={resting}
+                    onClick={() => {
+                      close();
+                      void trillo();
+                    }}
+                  >
+                    <Icon name="bell" size={20} stroke={2.2} />
+                    Trillo
+                  </button>
+                </div>
+              )}
             </div>
           )}
           {over.kind === 'poll' && (
@@ -558,6 +654,7 @@ const SHEET_TITLES: Record<Over['kind'], string> = {
   forward: 'Inoltra a',
   attach: 'Allega',
   call: 'Chiama',
+  profile: 'Profilo',
   poll: 'Nuovo sondaggio',
   event: 'Programma riunione',
 };

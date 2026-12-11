@@ -80,6 +80,22 @@ mod tests {
     }
 
     #[test]
+    fn a_photo_is_removed_with_null_and_kept_when_missing() {
+        use crate::api::UpdateMe;
+        let remove = UpdateMe {
+            avatar: Some(None),
+            ..Default::default()
+        };
+        let wire = serde_json::to_string(&remove).unwrap();
+        assert_eq!(wire, r#"{"avatar":null}"#);
+        assert_eq!(serde_json::from_str::<UpdateMe>(&wire).unwrap(), remove);
+        let keep: UpdateMe = serde_json::from_str(r#"{"status_text":"x"}"#).unwrap();
+        assert_eq!(keep.avatar, None);
+        let set: UpdateMe = serde_json::from_str(r#"{"avatar":"b_1"}"#).unwrap();
+        assert_eq!(set.avatar, Some(Some("b_1".into())));
+    }
+
+    #[test]
     fn presence_uses_snake_case_on_the_wire() {
         let json = serde_json::to_string(&Presence::DoNotDisturb).unwrap();
         assert_eq!(json, "\"do_not_disturb\"");

@@ -87,6 +87,10 @@ pub enum Command {
         presence: Presence,
         status: Option<String>,
     },
+    /// Sets my profile photo from a picture on disk, or takes it away.
+    SetPhoto(Option<std::path::PathBuf>),
+    /// Downloads a colleague's profile photo (answered with [`Event::Photo`]).
+    LoadPhoto(String),
     SetPinned {
         chat: String,
         pinned: bool,
@@ -202,6 +206,12 @@ pub enum Event {
     Sticker {
         blob: String,
         png: Option<Vec<u8>>,
+    },
+    /// A profile photo, ready for the screen; `None` when it could not be
+    /// had (the initials stay).
+    Photo {
+        avatar: String,
+        pixels: Option<slint::SharedPixelBuffer<slint::Rgba8Pixel>>,
     },
     /// The events of the days asked for, and my own next ones (for the
     /// "next meeting" widget and the reminders).
@@ -447,6 +457,7 @@ impl Engine<'_> {
         let changes = !matches!(
             cmd,
             Command::LoadSticker(_)
+                | Command::LoadPhoto(_)
                 | Command::LoadVoice(_)
                 | Command::Devices
                 | Command::LinkStart
@@ -554,6 +565,38 @@ impl Engine<'_> {
                 .client
                 .set_presence(presence, status)
                 .map_err(|e| format!("stato non cambiato: {e}")),
+            Command::SetPhoto(path) => {
+                let picture = match path {
+                    Some(path) => std::fs::read(&path)
+                        .map_err(|e| e.to_string())
+                        .and_then(|bytes| crate::photo::prepare(&bytes))
+                        .map(Some),
+                    None => Ok(None),
+                };
+                picture
+                    .map_err(|e| format!("foto non usata: {e}"))
+                    .and_then(|jpeg| {
+                        self.client
+                            .set_photo(jpeg.as_deref())
+                            .map_err(|e| format!("foto non cambiata: {e}"))
+                    })
+                    .map(|()| self.publish(true))
+            }
+            Command::LoadPhoto(avatar) => {
+                let pixels = self
+                    .client
+                    .photo(&avatar)
+                    .map_err(|e| e.to_string())
+                    .and_then(|bytes| crate::photo::received(&bytes));
+                if let Err(e) = &pixels {
+                    tracing::warn!("foto profilo non scaricata: {e}");
+                }
+                (self.emit)(Event::Photo {
+                    avatar,
+                    pixels: pixels.ok(),
+                });
+                Ok(())
+            }
             Command::SetPinned { chat, pinned } => self
                 .client
                 .set_pinned(&chat, pinned)

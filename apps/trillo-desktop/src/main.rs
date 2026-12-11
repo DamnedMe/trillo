@@ -23,6 +23,7 @@ mod emoji_font;
 mod engine;
 mod identity;
 mod notify;
+mod photo;
 mod picker;
 mod settings;
 mod setup;
@@ -33,6 +34,10 @@ mod voice;
 slint::include_modules!();
 
 fn main() -> anyhow::Result<()> {
+    // Two rustls providers are compiled in (ureq brings aws-lc-rs, LiveKit's
+    // TLS brings ring): without a choice the first TLS connection that asks
+    // for the default (the live socket, a call) panics.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     emoji_font::install();
     tracing_subscriber::fmt()
         .with_env_filter(

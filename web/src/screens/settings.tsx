@@ -68,6 +68,18 @@ export function Settings({ session, state, back }: { session: Session; state: St
       setError(`Non riesco a cambiare lo stato: ${words(failure)}`);
     }
   };
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const photo = async (picked: Blob | null) => {
+    setError('');
+    setPhotoBusy(true);
+    try {
+      await (picked ? session.setPhoto(picked) : session.removePhoto());
+    } catch (failure) {
+      setError(`Non riesco a cambiare la foto: ${words(failure)}`);
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
   const saveNote = () => {
     if (me && note.trim() !== me.status) void change(me.presence, note.trim());
   };
@@ -112,12 +124,34 @@ export function Settings({ session, state, back }: { session: Session; state: St
       <div class="scroll fade">
         <section class="card block" aria-label="Profilo e stato">
           <div class="profile">
-            <Avatar id={me?.id ?? ''} name={me?.name ?? ''} size="big" presence={me?.presence} />
+            {/* The round is the button that picks a photo from the gallery. */}
+            <label class={`photo-pick press${photoBusy ? ' busy' : ''}`} aria-label="Scegli la foto profilo">
+              <Avatar id={me?.id ?? ''} name={me?.name ?? ''} size="big" presence={me?.presence} />
+              <span class="photo-badge" aria-hidden="true">
+                <Icon name="camera" size={14} stroke={2.2} />
+              </span>
+              <input
+                type="file"
+                accept="image/*"
+                hidden
+                disabled={photoBusy}
+                onChange={(e) => {
+                  const picked = e.currentTarget.files?.[0] ?? null;
+                  e.currentTarget.value = '';
+                  if (picked) void photo(picked);
+                }}
+              />
+            </label>
             <div class="two-lines">
               <b class="display name">{me?.name ?? ''}</b>
               <span>
                 {mine.label} · {mine.desc}
               </span>
+              {me?.avatar && (
+                <button type="button" class="link-button" disabled={photoBusy} onClick={() => void photo(null)}>
+                  Togli la foto
+                </button>
+              )}
             </div>
           </div>
           <div class="statuses" role="radiogroup" aria-label="Il tuo stato">

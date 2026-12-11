@@ -31,6 +31,23 @@ async function phone(browser: Browser, baseURL: string, name: string): Promise<P
   return page;
 }
 
+/** Drags a message to the left with a finger, as far as `px`, and lets go. */
+async function swipeLeft(page: Page, bubble: ReturnType<Page['locator']>, px: number) {
+  const box = (await bubble.boundingBox())!;
+  const y = box.y + box.height / 2;
+  const x = box.x + box.width - 8;
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', at: number) =>
+    cdp.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: type === 'touchEnd' ? [] : [{ x: at, y }],
+    });
+  await touch('touchStart', x);
+  for (let step = 1; step <= 8; step++) await touch('touchMove', x - (px * step) / 8);
+  await touch('touchEnd', x - px);
+  await cdp.detach();
+}
+
 /** Opens what can be done with a message: the long press of a phone. */
 async function longPress(page: Page, bubble: ReturnType<Page['locator']>) {
   await bubble.click({ button: 'right' });
@@ -70,6 +87,16 @@ test('two phones exchange everything a chat can hold', async ({ browser, baseURL
   await expect(answer.locator('.quote')).toContainText('ciao Bruno', { timeout: 30_000 });
   await expect(answer.locator('.quote b')).toHaveText('Tu');
 
+  // Anna answers back by dragging Bruno's message to the left. A short drag
+  // only slides it back; a long one answers, and nothing else opens.
+  await swipeLeft(anna, answer, 24);
+  await expect(anna.locator('.context')).toHaveCount(0);
+  await swipeLeft(anna, answer, 90);
+  await expect(anna.locator('.context')).toContainText('Rispondi a Bruno');
+  await expect(anna.getByRole('dialog')).toHaveCount(0);
+  await expect(answer).not.toHaveAttribute('style', /translate/);
+  await anna.getByRole('button', { name: 'Lascia la risposta' }).click();
+
   await longPress(bruno, first);
   await bruno.getByRole('button', { name: 'Reagisci con 👍' }).click();
   const liked = anna.locator('.reaction');
@@ -89,13 +116,19 @@ test('two phones exchange everything a chat can hold', async ({ browser, baseURL
   await expect(bruno.locator('.turn:not(.mine) .meta').first()).toContainText('modificato');
 
   // A picture shows by itself; a file waits for a tap and comes back whole.
-  const send = async (files: { name: string; mimeType: string; buffer: Buffer }[]) => {
+  const send = async (choice: string, files: { name: string; mimeType: string; buffer: Buffer }[]) => {
     await anna.getByRole('button', { name: /^Allega/ }).click();
     const chooser = anna.waitForEvent('filechooser');
-    await anna.getByRole('button', { name: 'Foto o file', exact: true }).click();
-    await (await chooser).setFiles(files);
+    await anna.getByRole('button', { name: choice, exact: true }).click();
+    const opened = await chooser;
+    // Pictures and videos open the gallery: the phone is told what to show.
+    if (choice === 'Foto e video') {
+      expect(await opened.element().getAttribute('accept')).toBe('image/*,video/*');
+      expect(opened.isMultiple()).toBe(true);
+    }
+    await opened.setFiles(files);
   };
-  await send([{ name: 'punto.png', mimeType: 'image/png', buffer: PIXEL }]);
+  await send('Foto e video', [{ name: 'punto.png', mimeType: 'image/png', buffer: PIXEL }]);
   const picture = bruno.locator('.picture img');
   await expect(picture).toBeVisible({ timeout: 30_000 });
   expect(await picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
@@ -107,7 +140,7 @@ test('two phones exchange everything a chat can hold', async ({ browser, baseURL
   await expect(brunoField).toBeVisible();
 
   const notes = 'Appunti della riunione\n'.repeat(40);
-  await send([{ name: 'appunti.txt', mimeType: 'text/plain', buffer: Buffer.from(notes) }]);
+  await send('Documento', [{ name: 'appunti.txt', mimeType: 'text/plain', buffer: Buffer.from(notes) }]);
   const card = bruno.getByRole('button', { name: 'Scarica appunti.txt' });
   await expect(card).toContainText('cifrato', { timeout: 30_000 });
   const download = bruno.waitForEvent('download');
