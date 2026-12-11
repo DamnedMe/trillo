@@ -126,6 +126,16 @@ export interface CalendarEvent {
   answers: { user: string; answer: Rsvp }[];
 }
 
+/** A call somebody started in a chat. */
+export interface CallRecord {
+  chat_id: string;
+  /** The id of the message that announced it. */
+  id: string;
+  sender: string;
+  at: number;
+  video: boolean;
+}
+
 export type Update =
   | { type: 'users' }
   | { type: 'chats' }
@@ -172,6 +182,11 @@ export interface Commands {
   plan_event: { args: { chat: string; info: EventInfo }; value: string };
   cancel_event: { args: { chat: string; event: string }; value: null };
   answer_event: { args: { chat: string; event: string; answer: Rsvp }; value: null };
+  /** What it takes to enter the call of a chat (see `call/types.ts`). */
+  join_call: { args: { chat: string }; value: { url: string; token: string; key: string } };
+  /** Tells the chat that a call has started; answers the message's id. */
+  announce_call: { args: { chat: string; video: boolean }; value: string };
+  calls: { args: { limit?: number }; value: CallRecord[] };
 }
 
 export type CommandName = keyof Commands;

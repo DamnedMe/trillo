@@ -3,11 +3,13 @@
 // owns the truth; this is its picture, read again whenever the engine says
 // something changed.
 
+import type { LiveCall, Picture, Source } from './call/types';
 import { EngineError, type EngineClient } from './engine/client';
 import type {
   Account,
   Body,
   CalendarEvent,
+  CallRecord,
   Chat,
   Device,
   EventInfo,
@@ -49,6 +51,33 @@ export interface OpenChat {
   outgoing: Outgoing[];
 }
 
+/** The call this phone is entering or in. */
+export interface CallState {
+  chat: string;
+  video: boolean;
+  /**
+   * `opening` until this phone is in; `failed` when it could not enter and
+   * `over` when the call ended by itself: both stay on screen, with
+   * `message`, until the person closes them.
+   */
+  phase: 'opening' | 'live' | 'failed' | 'over';
+  picture: Picture | null;
+  message: string | null;
+  /** The call goes on, its screen is put away. */
+  small: boolean;
+}
+
+/** A call somebody just started, to answer or let go. */
+export interface Incoming {
+  chat: string;
+  from: string;
+  video: boolean;
+  n: number;
+}
+
+/** A call that just started rings this long. */
+const RING_MS = 40_000;
+
 export interface State {
   phase: 'starting' | 'broken' | 'welcome' | 'history' | 'ready';
   broken: { failure?: StartFailure; message: string } | null;
@@ -65,6 +94,10 @@ export interface State {
   devices: Device[] | null;
   /** The last trillo that arrived, to shake its chat once. */
   ring: { chat: string; from: string; n: number } | null;
+  call: CallState | null;
+  incoming: Incoming | null;
+  /** The calls of my chats, newest first, once asked for. */
+  calls: CallRecord[] | null;
 }
 
 type Part = 'users' | 'chats' | 'event';
@@ -88,6 +121,9 @@ export class Session {
     calendar: null,
     devices: null,
     ring: null,
+    call: null,
+    incoming: null,
+    calls: null,
   };
 
   /** Files, pictures and voice messages, decrypted. */
@@ -96,6 +132,10 @@ export class Session {
   private readonly listeners = new Set<() => void>();
   private keys = 0;
   private rings = 0;
+  private live: LiveCall | null = null;
+  /** Grows with each call entered or left: what an older one says is dropped. */
+  private callRun = 0;
+  private ringTimer = 0;
 
   constructor(private readonly engine: EngineClient) {
     this.media = new Media(engine);
@@ -266,6 +306,10 @@ export class Session {
         case 'message':
           parts.add('chats');
           openChanged ||= update.message.chat_id === open;
+          if (update.message.content.type === 'call') {
+            this.ringFor(update.message);
+            if (this.state.calls) void this.loadCalls().catch(() => {});
+          }
           break;
         case 'changed':
           parts.add('chats');
@@ -518,6 +562,140 @@ export class Session {
     await this.engine.call('send_trillo', { chat });
     await this.reloadOpen(chat);
     await this.reload('chats');
+  }
+
+  // ---- calls ---------------------------------------------------------------
+
+  /** Whether a call is being entered or is on. */
+  get inCall(): boolean {
+    const phase = this.state.call?.phase;
+    return phase === 'opening' || phase === 'live';
+  }
+
+  /**
+   * Enters the call of a chat. With `announce` it is a new call: once this
+   * phone is in, the chat is told and the others' devices ring.
+   */
+  async enterCall(chat: string, video: boolean, announce: boolean): Promise<void> {
+    const now = this.state.call;
+    if (now && this.inCall) {
+      // One call at a time: the one that is on comes back in front.
+      if (now.chat !== chat) throw new Error('Sei già in una chiamata: esci da quella, poi entra in questa.');
+      this.set({ call: { ...now, small: false } });
+      return;
+    }
+    const run = ++this.callRun;
+    this.stopRinging();
+    this.set({ call: { chat, video, phase: 'opening', picture: null, message: null, small: false } });
+    try {
+      // The calls library is large: it comes only now, with the ticket.
+      const [ticket, room] = await Promise.all([this.engine.call('join_call', { chat }), import('./call/room')]);
+      if (run !== this.callRun) return;
+      const live = await room.enter(ticket, video, (picture) => this.onPicture(run, picture));
+      if (run !== this.callRun) {
+        // The person gave up while this phone was entering.
+        void live.leave();
+        return;
+      }
+      this.live = live;
+      const call = this.state.call;
+      if (call?.phase === 'opening') this.set({ call: { ...call, phase: 'live' } });
+      if (announce) void this.announce(chat, video);
+    } catch (error) {
+      if (run !== this.callRun) return;
+      this.live = null;
+      this.set({ call: { chat, video, phase: 'failed', picture: null, message: words(error), small: false } });
+    }
+  }
+
+  private async announce(chat: string, video: boolean): Promise<void> {
+    try {
+      await this.engine.call('announce_call', { chat, video });
+      await this.reloadOpen(chat);
+      await this.reload('chats');
+      if (this.state.calls) await this.loadCalls();
+    } catch {
+      // The call is on all the same: the others can enter from the chat
+      // once somebody says so.
+    }
+  }
+
+  private onPicture(run: number, picture: Picture): void {
+    const call = this.state.call;
+    if (run !== this.callRun || !call) return;
+    if (picture.state !== 'ended') {
+      this.set({ call: { ...call, phase: 'live', picture } });
+      return;
+    }
+    // Over: by my own hand it just closes, otherwise it says why first.
+    this.live = null;
+    this.callRun++;
+    this.set({ call: picture.problem ? { ...call, phase: 'over', picture: null, message: picture.problem } : null });
+  }
+
+  /** Leaves the call, or closes what is left of one on screen. */
+  async leaveCall(): Promise<void> {
+    const live = this.live;
+    this.live = null;
+    this.callRun++;
+    this.set({ call: null });
+    await live?.leave().catch(() => {});
+  }
+
+  /** Puts the call's screen away, or brings it back. */
+  showCall(shown: boolean): void {
+    const call = this.state.call;
+    if (call && call.small === shown) this.set({ call: { ...call, small: !shown } });
+  }
+
+  callMic(on: boolean): void {
+    void this.live?.setMic(on);
+  }
+
+  callCamera(on: boolean): void {
+    void this.live?.setCamera(on);
+  }
+
+  callFlip(): void {
+    void this.live?.flip();
+  }
+
+  /** After the tap a browser wants before it plays the others' voices. */
+  callUnmute(): void {
+    void this.live?.unmute();
+  }
+
+  /** Shows somebody's camera or screen in a video element; the answer takes it away. */
+  callShow(person: string, source: Source, element: HTMLVideoElement): () => void {
+    return this.live?.show(person, source, element) ?? (() => {});
+  }
+
+  /** Reads the calls of my chats, for their list. */
+  async loadCalls(): Promise<void> {
+    this.set({ calls: await this.engine.call('calls', { limit: 40 }) });
+  }
+
+  /** A call that just started rings, unless I asked for quiet or am in one. */
+  private ringFor(message: Message): void {
+    if (message.sender === this.state.account?.user_id || this.inCall) return;
+    if (Date.now() - message.at > RING_MS || this.me?.presence === 'do_not_disturb') return;
+    this.stopRinging();
+    this.set({
+      incoming: {
+        chat: message.chat_id,
+        from: message.sender,
+        video: message.content.video === true,
+        n: ++this.rings,
+      },
+    });
+    this.ringTimer = window.setTimeout(() => this.stopRinging(), RING_MS);
+    if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.([300, 150, 300, 150, 300]);
+  }
+
+  /** Lets a ringing call go. */
+  stopRinging(): void {
+    clearTimeout(this.ringTimer);
+    if (this.state.incoming) this.set({ incoming: null });
   }
 
   // ---- starting conversations ----------------------------------------------

@@ -1,4 +1,5 @@
 Trillo per telefono usa due caratteri, distribuiti insieme alla pagina con la licenza che segue.
+In fondo, le librerie da cui la pagina è costruita, ognuna con la sua licenza.
 
 === Inter ===
 

@@ -108,10 +108,13 @@ jobs:
       - name: Prova la chat completa sul server locale
         working-directory: apps/trillo-worker
         run: |
-          printf 'TRILLO_TEAM_SECRET=prova-ci\nLIVEKIT_API_KEY=prova\nLIVEKIT_API_SECRET=prova-ci-segreto\n' > .dev.vars
+          # The keys of calls are the ones LiveKit uses in development mode
+          # (see the call between two phones, below).
+          printf 'TRILLO_TEAM_SECRET=prova-ci\nLIVEKIT_API_KEY=devkey\nLIVEKIT_API_SECRET=secret\n' > .dev.vars
           release() { cargo run -q -p trillo-update --features cli --bin trillo-release -- "$@"; }
           export TRILLO_UPDATE_SECRET=prova-ci-aggiornamenti-0123456789
-          npx --yes wrangler@4 dev --port 8787 --var "TRILLO_UPDATE_PUBKEY:$(release pubkey)" > wrangler.log 2>&1 &
+          npx --yes wrangler@4 dev --port 8787 --var "TRILLO_UPDATE_PUBKEY:$(release pubkey)" \
+            --var "LIVEKIT_URL:ws://127.0.0.1:7880" > wrangler.log 2>&1 &
           for i in $(seq 1 90); do curl -sf http://127.0.0.1:8787/health && break; sleep 2; done
           TRILLO_TEST_SERVER=http://127.0.0.1:8787 TRILLO_TEST_SECRET=prova-ci \
             cargo test -p trillo-core --test server -- --nocapture || { cat wrangler.log; exit 1; }
@@ -124,8 +127,10 @@ jobs:
           # The phone web app in a real browser, as this server serves it:
           # its self-check passes; a person signs up from its screens and
           # chats, encrypted, with a desktop client; a phone is linked from
-          # the address of a QR code and signs itself out. A web app that
-          # breaks is never published.
+          # the address of a QR code and signs itself out; two phones
+          # exchange everything a chat can hold; a call that finds no media
+          # server says so and rings nobody. A web app that breaks is never
+          # published.
           cd ../../web
           npx playwright install --with-deps chromium webkit > /dev/null
           TRILLO_TEST_SECRET=prova-ci npm test -- --trace off || { cat ../apps/trillo-worker/wrangler.log; exit 1; }
@@ -134,6 +139,17 @@ jobs:
           # hint to look at before trying a real phone, not a blocker.
           npx playwright test --project=webkit --trace off \
             || echo "::warning::La verifica del telefono non passa in WebKit: guardare prima di provare su un iPhone."
+          # A real call between two phones: LiveKit's own server in
+          # development mode on this machine, and two browsers with a made-up
+          # camera that call each other, encrypted end to end (the picture
+          # of one must arrive, decrypted, on the other). New, and never run
+          # outside CI: for now a failure is a warning to look at, like
+          # WebKit's.
+          docker run -d --name livekit --network host livekit/livekit-server --dev > /dev/null \
+            && for i in $(seq 1 30); do curl -sf http://127.0.0.1:7880 > /dev/null && break; sleep 1; done
+          TRILLO_TEST_LIVEKIT=ws://127.0.0.1:7880 TRILLO_TEST_SECRET=prova-ci \
+            npx playwright test tests/call.spec.ts --project=chromium --trace off \
+            || { docker logs livekit 2>&1 | tail -40; echo "::warning::La chiamata vera tra due telefoni non passa: guardare prima di provare una chiamata dal telefono."; }
       - name: Pubblica su Cloudflare
         if: env.CAN_DEPLOY == 'true'
         uses: cloudflare/wrangler-action@v4

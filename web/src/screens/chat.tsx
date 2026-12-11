@@ -37,6 +37,7 @@ type Over =
   | { kind: 'delete'; message: Message }
   | { kind: 'forward'; message: Message }
   | { kind: 'attach' }
+  | { kind: 'call' }
   | { kind: 'poll' }
   | { kind: 'event' };
 
@@ -160,6 +161,12 @@ export function Conversation({
     session.send(text, replyTo?.content.id);
     setReplyTo(null);
     toLatest();
+  };
+
+  /** Starts a call in this chat, or enters the one a message tells of. */
+  const call = (video: boolean, announce: boolean) => {
+    close();
+    void attempt('La chiamata non è partita', () => session.enterCall(chatId, video, announce));
   };
 
   const trillo = async () => {
@@ -307,6 +314,7 @@ export function Conversation({
                     player={player}
                     act={(message) => canWrite && setOver({ kind: 'actions', message })}
                     view={setViewing}
+                    call={canWrite ? (video) => call(video, false) : undefined}
                     fail={setFailure}
                   />
                 );
@@ -337,6 +345,11 @@ export function Conversation({
           <h1>{chat?.title ?? 'Chat'}</h1>
           {chat && <p>{subtitle(chat, state)}</p>}
         </div>
+        {chat && canWrite && (
+          <button type="button" class="icon press" aria-label="Chiama" onClick={() => setOver({ kind: 'call' })}>
+            <Icon name="call" size={19} />
+          </button>
+        )}
         {chat && canWrite && (
           <button
             type="button"
@@ -507,6 +520,12 @@ export function Conversation({
               <Choice icon={<Icon name="calendar" size={20} />} label="Riunione" onClick={() => setOver({ kind: 'event' })} />
             </div>
           )}
+          {over.kind === 'call' && (
+            <div class="choices">
+              <Choice icon={<Icon name="call" size={20} />} label="Chiamata" onClick={() => call(false, true)} />
+              <Choice icon={<Icon name="video" size={20} />} label="Videochiamata" onClick={() => call(true, true)} />
+            </div>
+          )}
           {over.kind === 'poll' && (
             <PollForm
               create={async (question, options, multiple) => {
@@ -537,6 +556,7 @@ const SHEET_TITLES: Record<Over['kind'], string> = {
   delete: 'Eliminare il messaggio?',
   forward: 'Inoltra a',
   attach: 'Allega',
+  call: 'Chiama',
   poll: 'Nuovo sondaggio',
   event: 'Programma riunione',
 };

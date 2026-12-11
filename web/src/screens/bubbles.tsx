@@ -311,6 +311,7 @@ export function Bubble({
   player,
   act,
   view,
+  call,
   fail,
 }: {
   item: BubbleItem;
@@ -327,6 +328,8 @@ export function Bubble({
   act: (message: Message) => void;
   /** Opens a picture on the whole screen. */
   view: (file: FileRef) => void;
+  /** Enters the call a message tells of; absent where I cannot. */
+  call?: (video: boolean) => void;
   fail: (text: string) => void;
 }) {
   const { message, mine, first, last } = item;
@@ -369,7 +372,17 @@ export function Bubble({
     body = (
       <>
         <span class="text">{message.preview}</span>
-        {content.type === 'call' && <span class="elsewhere">Dal telefono le chiamate arrivano più avanti: per ora rispondi dal computer</span>}
+        {content.type === 'call' && call && (
+          <button
+            type="button"
+            class="join press"
+            aria-label={content.video ? 'Entra nella videochiamata' : 'Entra nella chiamata'}
+            onClick={() => call(content.video === true)}
+          >
+            <Icon name={content.video ? 'video' : 'call'} size={15} stroke={2.2} />
+            Entra
+          </button>
+        )}
       </>
     );
   }

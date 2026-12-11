@@ -118,6 +118,17 @@ pub struct Message {
     pub event: Option<CalendarEvent>,
 }
 
+/// A call somebody started in a chat (see [`Store::calls`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallRecord {
+    pub chat_id: ChatId,
+    /// The id of the message that announced it.
+    pub id: MessageId,
+    pub sender: UserId,
+    pub at: i64,
+    pub video: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PollTally {
     pub counts: Vec<u32>,
@@ -712,6 +723,26 @@ impl Store {
         Ok(out)
     }
 
+    /// The calls started in the chats I am still in, newest first.
+    pub fn calls(&self, limit: u32) -> StoreResult<Vec<CallRecord>> {
+        let mut stmt = self.db.prepare(
+            "SELECT m.chat_id, m.id, m.sender, m.at, json_extract(m.body, '$.video') \
+             FROM messages m JOIN chats c ON c.id = m.chat_id \
+             WHERE c.active = 1 AND m.deleted = 0 AND json_extract(m.body, '$.type') = 'call' \
+             ORDER BY m.at DESC, m.seq DESC LIMIT ?1",
+        )?;
+        stmt.query_map(params![limit as i64], |r| {
+            Ok(CallRecord {
+                chat_id: r.get(0)?,
+                id: r.get(1)?,
+                sender: r.get(2)?,
+                at: r.get(3)?,
+                video: r.get::<_, Option<bool>>(4)?.unwrap_or(false),
+            })
+        })?
+        .collect()
+    }
+
     /// How many other members have read up to `seq`.
     pub fn read_by(&self, chat: &str, seq: u64, me: &str) -> StoreResult<u32> {
         self.db.query_row(
@@ -860,6 +891,29 @@ mod tests {
             avatar: None,
             devices: vec!["d1".into()],
         }
+    }
+
+    #[test]
+    fn calls_are_listed_newest_first_and_only_where_i_still_am() {
+        let s = Store::in_memory().unwrap();
+        s.save_chat("c1", ChatKind::Direct, 10).unwrap();
+        s.save_chat("g1", ChatKind::Group, 10).unwrap();
+        s.save_chat("left", ChatKind::Group, 10).unwrap();
+        let call = |video| Content::new(Body::Call { video });
+        s.apply("c1", &call(false), 1, "anna", 100, false).unwrap();
+        s.apply("c1", &text("a dopo"), 2, "anna", 110, false)
+            .unwrap();
+        s.apply("g1", &call(true), 1, "me", 200, true).unwrap();
+        s.apply("left", &call(true), 1, "luca", 300, false).unwrap();
+        s.set_active("left", false).unwrap();
+
+        let calls = s.calls(10).unwrap();
+        let seen: Vec<_> = calls
+            .iter()
+            .map(|c| (c.chat_id.as_str(), c.sender.as_str(), c.at, c.video))
+            .collect();
+        assert_eq!(seen, [("g1", "me", 200, true), ("c1", "anna", 100, false)]);
+        assert_eq!(s.calls(1).unwrap().len(), 1);
     }
 
     #[test]

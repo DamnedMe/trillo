@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'preact/hooks';
 
+import { Calls } from './screens/call';
 import { Conversation } from './screens/chat';
 import { Home, type Tab } from './screens/home';
 import { NewChat } from './screens/newchat';
@@ -63,14 +64,25 @@ export function App({ session, linkCode }: { session: Session; linkCode: string 
   if (state.phase === 'welcome') return <Welcome session={session} linkCode={linkCode} />;
   if (state.phase === 'history') return <Arriving session={session} />;
 
+  let screen;
   switch (route.name) {
     case 'chat':
-      return <Conversation session={session} state={state} chatId={route.id} back={back} />;
+      screen = <Conversation session={session} state={state} chatId={route.id} back={back} />;
+      break;
     case 'new':
-      return <NewChat session={session} state={state} back={back} open={(id) => go({ name: 'chat', id }, true)} />;
+      screen = <NewChat session={session} state={state} back={back} open={(id) => go({ name: 'chat', id }, true)} />;
+      break;
     case 'settings':
-      return <Settings session={session} state={state} back={back} />;
+      screen = <Settings session={session} state={state} back={back} />;
+      break;
     case 'home':
-      return <Home session={session} state={state} tab={tab} onTab={setTab} go={go} />;
+      screen = <Home session={session} state={state} tab={tab} onTab={setTab} go={go} />;
+      break;
   }
+  return (
+    <>
+      {screen}
+      <Calls session={session} state={state} />
+    </>
+  );
 }

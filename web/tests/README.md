@@ -23,6 +23,12 @@ cd web && TRILLO_TEST_SECRET=<codice del team di prova> npm test
   contiene: risposta, reazione, modifica, foto, file (riscaricato e confrontato), messaggio vocale (registrato
   dal microfono finto di Chromium e riascoltato), sondaggio, riunione con risposta e calendario, inoltro,
   eliminazione; poi una chat fissata in alto. Senza `TRILLO_TEST_SECRET` viene saltata.
+- `call.spec.ts`: le chiamate. Senza un server delle chiamate (il caso normale, qui e nella prova che blocca la
+  pubblicazione): chi chiama legge che il server non si raggiunge, e nessuno squilla. Con
+  `TRILLO_TEST_LIVEKIT=ws://127.0.0.1:7880`, cioè con un LiveKit in modalità sviluppo
+  (`docker run --network host livekit/livekit-server --dev`) e il server di Trillo avviato con
+  `LIVEKIT_API_KEY=devkey`, `LIVEKIT_API_SECRET=secret` e `--var LIVEKIT_URL:ws://127.0.0.1:7880`: due telefoni
+  con la fotocamera finta di Chromium si chiamano con il video, cifrati, e ognuno deve vedere l'altro.
 - `link.spec.ts`: un browser si collega, con il codice del QR, all'account di quel "computer" e scrive come la
   stessa persona (ADR 014). Senza `TRILLO_TEST_SECRET` viene saltata.
 

@@ -12,6 +12,7 @@ import { useLongPress, useRing } from '../ui/hooks';
 import { Icon, Logo } from '../ui/icons';
 import { Choice, Sheet } from '../ui/sheet';
 import { Calendar } from './calendar';
+import { CallList } from './calls';
 
 export type Tab = 'chat' | 'calls' | 'calendar';
 const TABS: Tab[] = ['chat', 'calls', 'calendar'];
@@ -41,19 +42,7 @@ export function Home({ session, state, tab, onTab, go }: Props) {
     <main class="app home">
       {tab === 'chat' && <Widgets state={state} onTab={onTab} />}
       {tab === 'chat' && <ChatList session={session} state={state} go={go} unread={unread} trilli={trilli} />}
-      {tab === 'calls' && (
-        <section class="card panel pop" aria-label="Chiamate">
-          <header class="panel-head">
-            <h2>Chiamate</h2>
-          </header>
-          <div class="empty">
-            <span class="tile">
-              <Icon name="call" size={20} />
-            </span>
-            <p>Su questo telefono le chiamate arrivano con una delle prossime versioni. Per ora si chiama dal computer.</p>
-          </div>
-        </section>
-      )}
+      {tab === 'calls' && <CallList session={session} state={state} />}
       {tab === 'calendar' && <Calendar session={session} state={state} />}
 
       <div class="dock">

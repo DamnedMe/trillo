@@ -82,9 +82,29 @@ export function useLongPress(onLong: () => void) {
   };
 }
 
+// "Back" steps the app took by itself (see below), still to arrive: the
+// browser delivers them a moment later, when something else may already
+// lie over the screen. `own` says whether the step now arriving is one.
+let ownBacks = 0;
+let own = false;
+/** What waits for those steps to arrive before taking a step of its own. */
+let waiting: (() => void)[] = [];
+addEventListener(
+  'popstate',
+  () => {
+    own = ownBacks > 0;
+    if (own && --ownBacks === 0) {
+      const ready = waiting;
+      waiting = [];
+      for (const go of ready) go();
+    }
+  },
+  { capture: true },
+);
+
 /**
- * While something lies over the screen (a sheet, a picture), the phone's
- * own "back" closes it instead of leaving the screen underneath.
+ * While something lies over the screen (a sheet, a picture, a call), the
+ * phone's own "back" closes it instead of leaving the screen underneath.
  */
 export function useBackToClose(close: () => void): void {
   const latest = useRef(close);
@@ -92,17 +112,33 @@ export function useBackToClose(close: () => void): void {
   // With the very drawing, not a moment later: a "back" pressed at once
   // must find the step that it is meant to undo.
   useLayoutEffect(() => {
-    history.pushState(history.state, '');
+    let pushed = false;
     let popped = false;
+    let gone = false;
+    const push = () => {
+      if (gone) return;
+      history.pushState(history.state, '');
+      pushed = true;
+    };
+    // Unless what was here before is still taking its own step back: a
+    // step forward now, and the browser might count that "back" from it.
+    if (ownBacks > 0) waiting.push(push);
+    else push();
     const onPop = () => {
+      // Not a "back" of the person: what just closed is tidying up.
+      if (own || !pushed) return;
       popped = true;
       latest.current();
     };
     addEventListener('popstate', onPop);
     return () => {
+      gone = true;
       removeEventListener('popstate', onPop);
       // Closed from the screen: the step it took in the history goes too.
-      if (!popped) history.back();
+      if (pushed && !popped) {
+        ownBacks++;
+        history.back();
+      }
     };
   }, []);
 }

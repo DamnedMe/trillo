@@ -82,6 +82,61 @@ const SHAPES = {
     </>
   ),
   plus: <path d="M12 5v14M5 12h14" />,
+  hangup: <path d={PHONE} transform="rotate(135 12 12)" />,
+  video: (
+    <>
+      <rect x="2" y="6" width="14" height="12" rx="3" />
+      <path d="m22 8-6 4 6 4z" />
+    </>
+  ),
+  video_off: (
+    <>
+      <path d="M16 16.5A3 3 0 0 1 13 18H5a3 3 0 0 1-3-3V9a3 3 0 0 1 2-2.8" />
+      <path d="M9.5 6H13a3 3 0 0 1 3 3v3l6-4v8l-2.6-1.7" />
+      <path d="M3 3l18 18" />
+    </>
+  ),
+  mic_off: (
+    <>
+      <path d="M9 9v2a3 3 0 0 0 5 2.2" />
+      <path d="M15 9.5V5a3 3 0 0 0-5.7-1.3" />
+      <path d="M5 10a7 7 0 0 0 11.3 5.5M19 10a7 7 0 0 1-.6 2.8M12 17v5" />
+      <path d="M3 3l18 18" />
+    </>
+  ),
+  flip: (
+    <>
+      <path d="M4 9a8 8 0 0 1 14.5-3.5L20 7" />
+      <path d="M20 3v4h-4" />
+      <path d="M20 15a8 8 0 0 1-14.5 3.5L4 17" />
+      <path d="M4 21v-4h4" />
+    </>
+  ),
+  down: <path d="m6 9 6 6 6-6" />,
+  lock: (
+    <>
+      <rect x="4" y="11" width="16" height="10" rx="2.5" />
+      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+    </>
+  ),
+  incoming: (
+    <>
+      <path d="M17 7 7 17" />
+      <path d="M7 8v9h9" />
+    </>
+  ),
+  outgoing: (
+    <>
+      <path d="M7 17 17 7" />
+      <path d="M8 7h9v9" />
+    </>
+  ),
+  sound: (
+    <>
+      <path d="M11 5 6 9H3v6h3l5 4z" />
+      <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />
+    </>
+  ),
   mic: (
     <>
       <rect x="9" y="2" width="6" height="12" rx="3" />

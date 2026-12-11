@@ -1,6 +1,6 @@
 # ADR 013 · Trillo sul telefono: lo stesso motore, dentro il browser
 
-**Stato:** accettata (dicembre 2026). Descrive le tappe 2, 3 e 5 della fase 7; le tappe seguenti la completeranno.
+**Stato:** accettata (dicembre 2026). Descrive le tappe 2, 3, 5 e 6 della fase 7; le tappe seguenti la completeranno.
 
 **Contesto.** Il team vuole Trillo anche sul telefono, iPhone e Android. Su iPhone non esiste un file da
 installare come l'APK: fuori dall'App Store resta solo la web app. Si è deciso quindi di fare una **web app**
@@ -63,8 +63,7 @@ dall'app per computer, che collega il telefono all'account e gli passa la cronol
     - I messaggi scorrono sotto due barre di vetro. Chromium sfoca solo ciò che sta dietro il vetro stesso e
       attenua la sfocatura verso i bordi: su una barra così bassa il testo sotto restava leggibile. La
       sfocatura la fa quindi uno strato più grande della barra, ritagliato alla sua forma (`web/src/style.css`).
-    - Le chiamate non ci sono ancora (tappa 6): un messaggio "chiamata avviata" compare con la sua riga e
-      l'invito a rispondere dal computer.
+    - Le chiamate sono al punto 12.
     - "Entra con il codice del team" crea una persona nuova del team su quel telefono: serve a provare la web
       app prima che il computer sappia mostrare il QR (tappa 4). La strada normale resta il QR.
 
@@ -97,6 +96,43 @@ dall'app per computer, che collega il telefono all'account e gli passa la cronol
     - **Prova automatica** (`web/tests/rich.spec.ts`): due telefoni finti, ognuno col suo archivio, si
       scambiano tutto questo dalle schermate; il microfono è quello finto di Chromium.
 
+12. **Le chiamate** (tappa 6): le stesse stanze di LiveKit del computer (ADR 002), con la libreria
+    `livekit-client` al posto dell'SDK Rust. La stanza è la chat; chi entra chiede al server un permesso
+    (`join_call` nel motore) e ricava dalla chat la chiave dei frame.
+    - **La stessa chiave del computer.** I 32 byte di `Client::call_key` sul computer passano a LiveKit così
+      come sono, e la sua libreria nativa li allunga con PBKDF2 (sale `LKFrameEncryptionKey`, 100.000 giri,
+      AES-GCM a 128 bit). La libreria per browser fa lo stesso solo con una frase scritta come testo; con dei
+      byte userebbe HKDF, e telefono e computer avrebbero chiavi diverse. `web/src/call/keys.ts` importa quindi
+      i byte come materiale PBKDF2: la derivazione poi è quella di LiveKit, uguale sui due lati. Verificato
+      leggendo le due librerie; la prova vera è una chiamata tra un telefono e un computer.
+    - **Niente chiamata in chiaro.** Un browser che non sa cifrare i frame non entra (`canCall`): gli altri
+      sentirebbero rumore, e ciò che parte dal telefono non sarebbe privato.
+    - **La libreria arriva quando serve.** `web/src/call/room.ts` e `livekit-client` (circa 150 kB compressi) sono
+      un pezzo a parte, scaricato alla prima chiamata. I frame si cifrano in un Worker della libreria.
+    - **Chi chiama avvisa dopo essere entrato.** Il computer annuncia la chiamata e poi entra; il telefono entra
+      e poi annuncia (`announce_call`): se il server delle chiamate non risponde, nessuno viene chiamato in una
+      stanza vuota. L'annuncio è lo stesso messaggio `call` del computer.
+    - **Squillo.** Un messaggio `call` arrivato da meno di 40 secondi fa comparire in alto, su qualunque
+      schermata, chi chiama con "Rispondi" e "Non ora" (e una vibrazione dove il telefono lo permette). Come sul
+      computer, "Non disturbare" lo zittisce e una chat silenziata no. Con la pagina chiusa non squilla niente:
+      gli avvisi sono la tappa 7.
+    - **Schermata.** In grande chi parla (o uno schermo condiviso dal computer, o chi si è toccato tra le
+      miniature); microfono, fotocamera, cambio tra fotocamera davanti e dietro, uscita. Il "indietro" del
+      telefono riduce la chiamata a una striscia verde in cima a ogni schermata, da cui si torna.
+      Lo schermo resta acceso finché la chiamata è aperta, dove il browser lo consente.
+    - **Elenco.** La sezione "Chiamate" legge dall'archivio i messaggi `call` delle mie chat (`Store::calls`) e
+      da ognuno si richiama. In una chiamata già iniziata si entra dal suo messaggio nella chat ("Entra").
+    - **Politica di sicurezza.** La pagina può aprire WebSocket sicuri (il server delle chiamate) e leggere da
+      `*.livekit.cloud` l'elenco delle regioni di LiveKit Cloud. Con un LiveKit proprio su un altro dominio
+      l'elenco non serve e non c'è niente da cambiare.
+    - **Non c'è ancora, rispetto al Canvas:** alzare la mano e le reazioni (non le ha nemmeno il computer), la
+      scelta tra altoparlante e auricolare (il browser non la offre su iPhone), la chat dentro la chiamata, le
+      chiamate perse (il server non sa chi è entrato). Dal telefono non si condivide lo schermo.
+    - **Prove automatiche** (`web/tests/call.spec.ts`): senza un server delle chiamate, la chiamata dice che non
+      lo raggiunge e non fa squillare nessuno. Con LiveKit in modalità sviluppo (in CI, in un contenitore),
+      due telefoni finti si chiamano con il video, cifrati: l'immagine di uno deve arrivare, decifrata,
+      sull'altro. Questa seconda prova per ora avvisa senza bloccare.
+
 **Conseguenze e limiti.**
 
 - Il codice di una web app arriva dal server a ogni apertura: chi controllasse il server potrebbe servirne uno
@@ -112,4 +148,8 @@ dall'app per computer, che collega il telefono all'account e gli passa la cronol
 - Uscire da un telefono che è l'unico dispositivo dell'account non è previsto: il server non scollega l'ultimo
   dispositivo (ADR 014), e svuotare solo il browser lascerebbe nel team una persona che nessuno può più usare.
 - Il collegamento come secondo dispositivo dello stesso utente è nell'ADR 014.
+- Chiamate: mai provate tra un telefono vero e un computer. Su iPhone una web app può perdere microfono e
+  audio quando lo schermo si blocca o si passa a un'altra app; la chiave della chiamata segue chi fa parte
+  della chat, quindi se qualcuno viene aggiunto o tolto a chiamata in corso chi entra dopo non si capisce con
+  chi c'era già (vale anche sul computer): la schermata lo dice e basta uscire e rientrare.
 - Per sviluppare la web app servono Node 22 e il target `wasm32-unknown-unknown`: vedi `README.md`.

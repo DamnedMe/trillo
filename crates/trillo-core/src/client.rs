@@ -353,6 +353,11 @@ impl Client {
         Ok(self.store.messages(chat, before_seq, limit, self.me())?)
     }
 
+    /// The calls started in my chats, newest first.
+    pub fn calls(&self, limit: u32) -> ClientResult<Vec<crate::store::CallRecord>> {
+        Ok(self.store.calls(limit)?)
+    }
+
     pub fn read_by(&self, chat: &str, seq: u64) -> ClientResult<u32> {
         Ok(self.store.read_by(chat, seq, self.me())?)
     }

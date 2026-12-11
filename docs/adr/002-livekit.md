@@ -13,3 +13,6 @@ Jitsi o mediasoup: nessun SDK Rust maturo.
 
 **Conseguenze.** Il crate `webrtc-sys` scarica libwebrtc già compilata e su Linux richiede clang 21 per la build.
 Serve una porta UDP aperta sul server e un TURN (Cloudflare) per le reti più chiuse.
+
+**Dal telefono (dicembre 2026).** La web app entra nelle stesse stanze con `livekit-client`, la libreria di LiveKit
+per browser, e con la stessa chiave dei frame: vedi il punto 12 dell'ADR 013.

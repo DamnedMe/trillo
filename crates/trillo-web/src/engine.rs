@@ -138,6 +138,26 @@ pub enum Command {
         event: String,
         answer: Rsvp,
     },
+    /// What it takes to enter the call of a chat. Answer: `url` of the
+    /// media server, a `token` for the room, and the `key` only the chat's
+    /// members can derive (64 hex digits).
+    JoinCall {
+        chat: String,
+    },
+    /// Tells the chat that a call has started (the others' devices ring).
+    /// The page asks for it once it is in the call: nobody is called into
+    /// a room its starter could not enter. Answer: the message's id.
+    AnnounceCall {
+        chat: String,
+        #[serde(default)]
+        video: bool,
+    },
+    /// The calls started in my chats, newest first. Answer: a list with
+    /// `chat_id`, `id`, `sender`, `at` and `video`.
+    Calls {
+        #[serde(default)]
+        limit: Option<u32>,
+    },
 }
 
 /// What the page can ask together with bytes of its own
@@ -493,6 +513,31 @@ impl Engine {
             } => {
                 self.client()?.answer_event(&chat, &event, answer)?;
                 Ok(Value::Null)
+            }
+            Command::JoinCall { chat } => {
+                let ticket = self.client()?.join_call(&chat)?;
+                let key: String = ticket.key.iter().map(|b| format!("{b:02x}")).collect();
+                Ok(json!({ "url": ticket.url, "token": ticket.token, "key": key }))
+            }
+            Command::AnnounceCall { chat, video } => {
+                Ok(json!(self.client()?.send(&chat, Body::Call { video })?.id))
+            }
+            Command::Calls { limit } => {
+                let calls: Vec<Value> = self
+                    .client()?
+                    .calls(limit.unwrap_or(30).min(200))?
+                    .into_iter()
+                    .map(|c| {
+                        json!({
+                            "chat_id": c.chat_id,
+                            "id": c.id,
+                            "sender": c.sender,
+                            "at": c.at,
+                            "video": c.video,
+                        })
+                    })
+                    .collect();
+                Ok(json!(calls))
             }
         }
     }
