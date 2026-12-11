@@ -465,13 +465,12 @@ export component CallWindow inherits Window {
                     clip: true;
                     background: #F7F1EA;
                     Image {
-                        source: @image-url("assets/cip.png");
-                        source-clip-x: 0;
-                        source-clip-y: 61;
-                        source-clip-width: 68;
-                        source-clip-height: 72;
-                        width: 104px;
-                        height: 110px;
+                        source: @image-url("assets/cip-ciao.png");
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 86px;
+                        height: 100px;
+                        image-fit: contain;
                     }
                     }
                 }
