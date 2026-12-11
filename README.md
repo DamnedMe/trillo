@@ -143,12 +143,13 @@ Documentazione in italiano, codice e commenti in inglese.
 ## Pubblicare una versione
 
 1. Aggiorna `version` in `Cargo.toml` e scrivi le novità in una riga in `NOVITA.txt`.
-2. `git tag v0.4.1 && git push origin v0.4.1` (il tag deve corrispondere alla versione). In alternativa, dalla
-   pagina "Releases" di GitHub: "Draft a new release", tag `v0.4.1` su `main`, "Publish release".
+2. Porta il cambio su `main`. Quando la CI di `main` è tutta verde, crea da sola il tag (per esempio `v0.4.2`)
+   e la release su GitHub con gli installer appena provati, e li carica sul server del team: le app installate
+   si aggiornano entro qualche ora. Se un passo fallisce non si rilascia niente; il push successivo con la
+   stessa versione ci riprova.
 
-La CI compila gli installer, li firma e li carica sul server del team: le app installate si aggiornano entro
-qualche ora. Se la CI di `main` è già verde sullo stesso commit, il tag non ricompila nulla: prende gli installer
-di quella build e pubblica in pochi minuti. Conviene quindi creare il tag dopo che la build di `main` è finita. Serve il segreto GitHub `TRILLO_UPDATE_SECRET` (una frase di almeno 20 caratteri, scelta una volta sola):
+Resta possibile anche il rilascio a mano: un tag `v…` che corrisponde alla versione. Se la CI di `main` è già
+verde sullo stesso commit, il tag non ricompila nulla e prende gli installer di quella build. Serve il segreto GitHub `TRILLO_UPDATE_SECRET` (una frase di almeno 20 caratteri, scelta una volta sola):
 vedi [ADR 010](docs/adr/010-aggiornamenti.md).
 
 ## Licenze di terze parti
