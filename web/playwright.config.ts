@@ -17,6 +17,10 @@ export default defineConfig({
       testIgnore: /safari\.spec\.ts/,
       use: {
         ...devices['Pixel 7'],
+        // The whole browser, not the "headless shell" Playwright starts by
+        // default: the shell has no notifications, and the tests of the
+        // phone's notifications would find them unsupported.
+        channel: process.env.TRILLO_CHROMIUM ? undefined : 'chromium',
         // A Chromium already on the machine, when Playwright's own is not installed.
         launchOptions: {
           executablePath: process.env.TRILLO_CHROMIUM || undefined,

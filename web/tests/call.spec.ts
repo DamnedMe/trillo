@@ -75,7 +75,9 @@ test('a call that cannot reach the media server says so and rings nobody', async
   // worker that encrypts the frames and the calls library must pass; a
   // media server on this machine, without TLS, is rightly stopped.
   anna.on('console', (m) => {
-    if (m.type() === 'error' && /Content Security Policy/i.test(m.text()) && !m.text().includes('ws://127.0.0.1'))
+    // (The calls library also asks that server, over plain HTTP, why it
+    // could not connect: stopped the same way.)
+    if (m.type() === 'error' && /Content Security Policy/i.test(m.text()) && !/(ws|http):\/\/127\.0\.0\.1[:/]/.test(m.text()))
       broken.push(m.text());
   });
 
