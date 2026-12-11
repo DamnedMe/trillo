@@ -409,7 +409,7 @@ component Pane inherits Card {
                         alignment: center;
                         spacing: 8px;
                         padding-top: 60px;
-                        Image { source: @image-url("assets/cip-clear.png"); height: 120px; image-fit: contain; }
+                        Image { source: @image-url("assets/cip-clear-piccola.png"); height: 100px; image-fit: contain; }
                         Text { text: "Nessun messaggio, rompi il ghiaccio!"; color: Theme.muted; font-size: 13px; horizontal-alignment: center; }
                         Text { text: "I messaggi sono cifrati: solo chi è in questa chat può leggerli."; color: Theme.muted; font-size: 11px; horizontal-alignment: center; }
                     }
@@ -895,7 +895,7 @@ export component MainWindow inherits Window {
                     VerticalLayout {
                         alignment: center;
                         spacing: 10px;
-                        Image { source: @image-url("assets/cip-clear.png"); height: 160px; image-fit: contain; }
+                        Image { source: @image-url("assets/cip-clear.png"); height: 150px; image-fit: contain; }
                         Text {
                             text: root.state == 0 ? "Collego Trillo…" : root.state == 2 ? "Trillo non riesce a collegarsi" : "Scegli una chat o iniziane una nuova";
                             color: Theme.text;
@@ -1098,7 +1098,7 @@ export component MainWindow inherits Window {
                     padding: 26px;
                     spacing: 14px;
                     alignment: start;
-                    Image { source: @image-url("assets/cip-clear.png"); height: 130px; image-fit: contain; }
+                    Image { source: @image-url("assets/cip-clear-piccola.png"); height: 100px; image-fit: contain; }
                     Text { text: "Chiamata di team"; color: Theme.text; font-size: 22px; font-weight: 700; font-family: "Space Grotesk"; }
                     Text {
                         text: "Tutti i colleghi nella stessa stanza. Audio e video sono cifrati end-to-end con la chiave del gruppo Team: nessuna frase segreta da ricordare.";

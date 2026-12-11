@@ -267,7 +267,7 @@ export component StickerSheet inherits Rectangle {
             if Stk.mine.length == 0: VerticalLayout {
                 alignment: center;
                 spacing: 10px;
-                Image { source: @image-url("assets/cip-clear.png"); height: 96px; image-fit: contain; }
+                Image { source: @image-url("assets/cip-clear-piccola.png"); height: 84px; image-fit: contain; }
                 Text { text: "Ancora nessun adesivo"; color: Theme.text; font-size: 14px; font-weight: 600; horizontal-alignment: center; }
                 Text {
                     text: "Descrivi un'idea: Nano Banana di Google la disegna e Trillo ne fa un adesivo da mandare in chat.";
@@ -653,7 +653,7 @@ export component StickerMaker inherits Dialog {
         if Stk.maker-state == 0: VerticalLayout {
             alignment: center;
             spacing: 8px;
-            Image { source: @image-url("assets/cip-clear.png"); height: 96px; image-fit: contain; opacity: 0.9; }
+            Image { source: @image-url("assets/cip-clear-piccola.png"); height: 84px; image-fit: contain; opacity: 0.9; }
             Text { text: "L'adesivo compare qui"; color: Theme.muted; font-size: 12px; horizontal-alignment: center; }
         }
         if Stk.maker-state == 1: VerticalLayout {
