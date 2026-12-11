@@ -24,6 +24,7 @@ mod engine;
 mod identity;
 mod media;
 mod notify;
+mod photo;
 mod picker;
 mod settings;
 mod setup;

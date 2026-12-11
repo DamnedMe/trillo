@@ -9,6 +9,7 @@ export struct ChatItem {
     title: string,
     initials: string,
     hue: int,
+    photo: image,
     preview: string,
     time: string,
     unread: int,
@@ -50,6 +51,7 @@ export struct MessageItem {
     sender: string,
     initials: string,
     hue: int,
+    photo: image,
     // First of a run by the same person (shows the name) and last (shows
     // the avatar, next to the bottom bubble).
     first: bool,
@@ -118,7 +120,12 @@ export struct PaneData {
     subtitle: string,
     initials: string,
     hue: int,
+    photo: image,
     presence: int,
+    // For the profile card of a chat for two: "Disponibile" and the
+    // person's status line.
+    presence-label: string,
+    status: string,
     group: bool,
     // The chat of the whole team: everybody is in it, nobody is removed.
     team: bool,
@@ -131,6 +138,7 @@ export struct Colleague {
     name: string,
     initials: string,
     hue: int,
+    photo: image,
     presence: int,
     status: string,
     selected: bool,
@@ -163,12 +171,21 @@ export component Avatar inherits Rectangle {
     in property <int> presence: -1;
     in property <bool> group: false;
     in property <length> size: 40px;
+    // The person's profile photo; empty shows the initials.
+    in property <image> photo;
     width: size;
     height: size;
     Rectangle {
         border-radius: root.group ? root.size * 0.32 : root.size / 2;
         background: Palette.bg(root.hue);
-        Text {
+        clip: root.photo.width > 0;
+        if root.photo.width > 0: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.photo;
+            image-fit: cover;
+        }
+        if root.photo.width == 0: Text {
             text: root.initials;
             color: Palette.fg(root.hue);
             font-size: root.size * 0.36;
@@ -271,6 +288,7 @@ export component ChatRow inherits Rectangle {
             y: (parent.height - self.height) / 2;
             initials: root.item.initials;
             hue: root.item.hue;
+            photo: root.item.photo;
             presence: root.item.group ? -1 : root.item.presence;
             group: root.item.group;
             size: 40px;
@@ -565,6 +583,7 @@ export component Bubble inherits Rectangle {
                     y: parent.height - self.height - 18px;
                     initials: root.m.initials;
                     hue: root.m.hue;
+                    photo: root.m.photo;
                     size: 28px;
                 }
             }

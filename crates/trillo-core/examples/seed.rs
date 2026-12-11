@@ -40,6 +40,11 @@ fn main() {
         .set_presence(Presence::Busy, Some("In riunione fino alle 12".into()))
         .unwrap();
     people[2].set_presence(Presence::Available, None).unwrap();
+    // A profile photo for Marco, from a small square JPEG or PNG.
+    if let Ok(path) = std::env::var("TRILLO_SEED_PHOTO") {
+        let photo = std::fs::read(path).expect("foto non letta");
+        people[1].set_photo(Some(&photo)).unwrap();
+    }
 
     // A group with everyone.
     let group = people[0]

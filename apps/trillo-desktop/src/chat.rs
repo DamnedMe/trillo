@@ -11,7 +11,7 @@ use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use chrono::{Datelike, Local, TimeZone};
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 use trillo_core::content::{Body, FileRef};
 use trillo_core::store::{ChatSummary, Message, User};
 use trillo_core::trillo::TrilloLimiter;
@@ -84,6 +84,9 @@ struct Ui {
     link_expires: i64,
     /// What the code on screen says, for a phone that cannot scan it.
     link_address: String,
+    /// Profile photos by their `avatar` id; `None` while it downloads or
+    /// when it could not be had.
+    photos: HashMap<String, Option<Image>>,
 }
 
 /// Whether the main window is open (a call then returns to it when it ends).
@@ -167,6 +170,7 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             link_timer: slint::Timer::default(),
             link_expires: 0,
             link_address: String::new(),
+            photos: HashMap::new(),
         })
     });
     with_ui(|ui| {
@@ -432,6 +436,19 @@ fn wire(w: &MainWindow) {
             status: Some(status.trim().to_string()),
         });
     });
+    w.on_choose_photo(|| {
+        std::thread::spawn(|| {
+            if let Some(path) = rfd::FileDialog::new()
+                .set_title("Scegli la foto profilo")
+                .add_filter("Immagini", &["jpg", "jpeg", "png", "webp"])
+                .pick_file()
+            {
+                let _ =
+                    slint::invoke_from_event_loop(move || command(Command::SetPhoto(Some(path))));
+            }
+        });
+    });
+    w.on_remove_photo(|| command(Command::SetPhoto(None)));
     w.on_edit_members(|pane| {
         with_ui(|ui| {
             let members = ui
@@ -900,6 +917,7 @@ impl Ui {
             Event::Online(on) => self.window.set_online(on),
             Event::Users(users) => {
                 self.users = users.into_iter().map(|u| (u.id.clone(), u)).collect();
+                self.load_photos();
                 self.refresh_me();
                 self.refresh_colleagues();
                 self.refresh_chats();
@@ -1013,7 +1031,15 @@ impl Ui {
             }
             Event::StickerSent { sticker, file } => self.stickers.sent(&sticker, file),
             Event::Sticker { blob, png } => self.stickers.downloaded(&blob, png),
-            Event::Photo { blob, bytes } => self.media.downloaded(&blob, bytes),
+            Event::ChatPhoto { blob, bytes } => self.media.downloaded(&blob, bytes),
+            Event::Photo { avatar, pixels } => {
+                self.photos.insert(avatar, pixels.map(Image::from_rgba8));
+                self.refresh_me();
+                self.refresh_colleagues();
+                self.refresh_chats();
+                self.refresh_pane_headers();
+                self.refresh_pane_messages();
+            }
             Event::Calendar { events, upcoming } => {
                 self.with_cal(|c, w, ctx| c.set_events(w, ctx, events, upcoming));
             }
@@ -1079,7 +1105,31 @@ impl Ui {
             .unwrap_or_else(|| "Un collega".into())
     }
 
+    /// Asks for the photos not seen yet.
+    fn load_photos(&mut self) {
+        let wanted: Vec<String> = self
+            .users
+            .values()
+            .filter_map(|u| u.avatar.clone())
+            .filter(|a| !self.photos.contains_key(a))
+            .collect();
+        for avatar in wanted {
+            self.photos.insert(avatar.clone(), None);
+            self.command(Command::LoadPhoto(avatar));
+        }
+    }
+
+    /// The photo of a colleague, or an empty picture (the initials show).
+    fn photo(&self, user: &str) -> Image {
+        self.users
+            .get(user)
+            .and_then(|u| u.avatar.as_ref())
+            .and_then(|a| self.photos.get(a).cloned().flatten())
+            .unwrap_or_default()
+    }
+
     fn refresh_me(&self) {
+        self.window.set_me_photo(self.photo(&self.me));
         if let Some(me) = self.users.get(&self.me) {
             self.window.set_me_name(me.name.clone().into());
             self.window.set_me_initials(initials(&me.name).into());
@@ -1099,6 +1149,7 @@ impl Ui {
                 name: u.name.clone().into(),
                 initials: initials(&u.name).into(),
                 hue: hue(&u.id),
+                photo: self.photo(&u.id),
                 presence: presence_dot(u.presence),
                 status: u.status.clone().into(),
                 selected: self.selected.contains(&u.id),
@@ -1144,15 +1195,16 @@ impl Ui {
 
     fn chat_item(&self, c: &ChatSummary, open: bool) -> ChatItem {
         let group = c.kind != ChatKind::Direct;
-        let (hue_id, presence) = match (group, self.other_member(c)) {
-            (false, Some(u)) => (u.id.clone(), presence_dot(u.presence)),
-            _ => (c.id.clone(), -1),
+        let (hue_id, presence, photo) = match (group, self.other_member(c)) {
+            (false, Some(u)) => (u.id.clone(), presence_dot(u.presence), self.photo(&u.id)),
+            _ => (c.id.clone(), -1, Image::default()),
         };
         ChatItem {
             id: c.id.clone().into(),
             title: c.title.clone().into(),
             initials: initials(&c.title).into(),
             hue: hue(&hue_id),
+            photo,
             preview: c.last_preview.clone().into(),
             time: short_time(c.last_at).into(),
             unread: c.unread as i32,
@@ -1206,7 +1258,21 @@ impl Ui {
                 .filter(|_| !group)
                 .map(|u| u.id.as_str())
                 .unwrap_or(&c.id)),
+            photo: other
+                .filter(|_| !group)
+                .map(|u| self.photo(&u.id))
+                .unwrap_or_default(),
             presence: other.map(|u| presence_dot(u.presence)).unwrap_or(-1),
+            presence_label: other
+                .filter(|_| !group)
+                .map(|u| capitalized(presence_label(u.presence)))
+                .unwrap_or_default()
+                .into(),
+            status: other
+                .filter(|_| !group)
+                .map(|u| u.status.clone())
+                .unwrap_or_default()
+                .into(),
             group,
             team: c.kind == ChatKind::Team,
             active: c.active,
@@ -1589,7 +1655,7 @@ impl Ui {
             media::Kind::Photo if !self.media.unreadable(&file.blob) => {
                 let title = format!("{} · {}", file.name, human_size(file.size));
                 if self.media.view(&file, &title) {
-                    self.command(Command::LoadPhoto(file.clone()));
+                    self.command(Command::LoadChatPhoto(file.clone()));
                 }
                 self.viewing = Some(file);
             }
@@ -1677,7 +1743,7 @@ impl Ui {
                 && media::kind(file) == media::Kind::Photo
                 && self.media.want(file)
             {
-                self.command(Command::LoadPhoto(file.clone()));
+                self.command(Command::LoadChatPhoto(file.clone()));
             }
             if let Body::Sticker { file, .. } = &m.content.body
                 && self.stickers.want(file)
@@ -1690,6 +1756,24 @@ impl Ui {
             sync_model_by(&p.model, rows.clone(), same_message);
         }
         self.refresh_widgets();
+    }
+
+    /// A profile photo arrived: the bubbles of its owner show it.
+    fn refresh_pane_messages(&self) {
+        for p in &self.panes {
+            for (i, m) in p.raw.iter().enumerate() {
+                if m.sender == self.me || m.sender.is_empty() {
+                    continue;
+                }
+                let photo = self.photo(&m.sender);
+                if let Some(mut row) = p.model.row_data(i)
+                    && row.photo != photo
+                {
+                    row.photo = photo;
+                    p.model.set_row_data(i, row);
+                }
+            }
+        }
     }
 
     /// The photo thread has a photo ready (or found it is not one).
@@ -1921,6 +2005,11 @@ impl Ui {
                 sender: name.clone().into(),
                 initials: initials(&name).into(),
                 hue: hue(&m.sender),
+                photo: if mine || system {
+                    Image::default()
+                } else {
+                    self.photo(&m.sender)
+                },
                 first,
                 last,
                 time: clock(m.at).into(),
@@ -2324,6 +2413,13 @@ fn presence_label(p: Presence) -> &'static str {
         Presence::Away => "assente",
         Presence::Invisible => "offline",
     }
+}
+
+fn capitalized(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
 }
 
 fn local(ms: i64) -> chrono::DateTime<Local> {

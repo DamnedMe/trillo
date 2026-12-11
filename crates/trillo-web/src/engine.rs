@@ -99,6 +99,8 @@ pub enum Command {
         #[serde(default)]
         status: Option<String>,
     },
+    /// Takes my profile photo away (a new one is an [`Upload::SetPhoto`]).
+    RemovePhoto,
     /// The next event on my calendar that is not over, or `null`.
     NextEvent,
     MarkRead {
@@ -191,6 +193,9 @@ pub enum Upload {
     /// 16-bit samples (little endian), one channel, 16 kHz. Answer: the
     /// message's id.
     SendVoice { chat: String },
+    /// Sets my profile photo: the bytes are a small square picture the page
+    /// already cut (JPEG or PNG, at most 512 KB).
+    SetPhoto,
 }
 
 /// What the page can ask to get bytes back ([`Engine::bytes`]).
@@ -201,6 +206,8 @@ pub enum Fetch {
     File { file: FileRef },
     /// A voice message as a WAV file, which every browser plays.
     Voice { file: FileRef },
+    /// A colleague's profile photo: their `avatar`, as it is.
+    Photo { avatar: String },
 }
 
 /// The shortest voice message worth sending: less is a slip of the finger.
@@ -460,6 +467,10 @@ impl Engine {
                 self.client()?.set_presence(presence, status)?;
                 Ok(Value::Null)
             }
+            Command::RemovePhoto => {
+                self.client()?.set_photo(None)?;
+                Ok(Value::Null)
+            }
             Command::NextEvent => Ok(json!(self.client()?.next_event()?.map(EventView::from))),
             Command::MarkRead { chat } => {
                 self.client()?.mark_read(&chat)?;
@@ -593,6 +604,10 @@ impl Engine {
                 };
                 Ok(json!(client.send(&chat, body)?.id))
             }
+            Upload::SetPhoto => {
+                client.set_photo(Some(data))?;
+                Ok(Value::Null)
+            }
             Upload::SendVoice { chat } => {
                 let mut pcm: Vec<i16> = data
                     .as_chunks::<2>()
@@ -625,6 +640,7 @@ impl Engine {
         let client = self.client()?;
         match fetch {
             Fetch::File { file } => client.download(&file),
+            Fetch::Photo { avatar } => client.photo(&avatar),
             Fetch::Voice { file } => {
                 let pcm = voice::decode(&client.download(&file)?)
                     .map_err(|e| ClientError::Other(e.to_string()))?;
