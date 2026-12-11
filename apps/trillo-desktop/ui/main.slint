@@ -351,8 +351,11 @@ component Pane inherits Card {
                         Text { text: root.data.subtitle; color: Theme.muted; font-size: 12px; overflow: elide; }
                     }
                 }
+                // No stretch: the title takes the spare width, so the buttons
+                // sit against the right edge instead of floating mid-header.
                 HorizontalLayout {
-                    alignment: center;
+                    horizontal-stretch: 0;
+                    alignment: end;
                     spacing: root.compact ? 4px : 8px;
                     padding-top: 16px;
                     padding-bottom: 16px;
