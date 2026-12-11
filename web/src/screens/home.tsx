@@ -6,6 +6,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Route } from '../app';
 import type { Chat, User } from '../engine/protocol';
 import { isOnline, presenceLabel, shortTime, startsIn } from '../format';
+import { install, installLater, useInstall } from '../install';
 import type { Session, State } from '../session';
 import { Avatar } from '../ui/avatar';
 import { useLongPress, useRing } from '../ui/hooks';
@@ -139,12 +140,23 @@ function Widgets({ session, state, onTab }: { session: Session; state: State; on
   // Until notifications are on (or the person says "later"), the first
   // widget is the way to them.
   const ask = !later && (state.push === 'off' || state.push === 'needs-home');
-  const count = ask ? 3 : 2;
+  // One question at a time: once notifications are settled, a phone that
+  // can install Trillo as an app (Android) says so in the same place.
+  const app = useInstall();
+  const offer = !ask && app.can && !app.later;
+  const count = ask || offer ? 3 : 2;
   // The question shows itself: when it comes (a moment after the home,
   // once the phone has said whether it can), the strip starts from it.
   useLayoutEffect(() => {
-    if (ask) strip.current?.scrollTo({ left: 0, behavior: 'instant' });
-  }, [ask]);
+    if (ask || offer) strip.current?.scrollTo({ left: 0, behavior: 'instant' });
+  }, [ask, offer]);
+  // The phone asks its own question; a no is remembered, and the way
+  // stays open in the settings.
+  const installNow = () => {
+    void install().then((yes) => {
+      if (!yes) installLater();
+    });
+  };
   const notNow = () => {
     try {
       localStorage.setItem(PUSH_LATER, '1');
@@ -179,6 +191,17 @@ function Widgets({ session, state, onTab }: { session: Session; state: State; on
             </span>
             <span class="tile accent">
               <Icon name={state.push === 'off' ? 'bell' : 'add_box'} size={19} />
+            </span>
+          </button>
+        )}
+        {offer && (
+          <button type="button" class="glass widget press" onClick={installNow}>
+            <span class="two-lines">
+              <span>Trillo come app</span>
+              <b class="display">Installalo su questo telefono</b>
+            </span>
+            <span class="tile accent">
+              <Icon name="add_box" size={19} />
             </span>
           </button>
         )}

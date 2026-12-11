@@ -62,6 +62,11 @@ solo a un'app aggiunta alla schermata Home.
     codice dopo `#`: `web/src/home.ts`), così il collegamento riparte da lì. Se l'icona non porta il codice con
     sé, o è scaduto, lo si copia in Safari e lo si incolla nell'app. Un codice provato una volta non viene
     riprovato a ogni avvio. Chi preferisce può restare in Safari, senza notifiche.
+15. **Su Android Trillo si installa dal browser** (tappa 8). Chrome e i browser suoi parenti dicono alla
+    pagina quando può essere installata; la pagina lo propone da sé (`web/src/install.ts`): un widget in cima
+    alla home, una volta sistemate le notifiche, e una voce in "Tu e impostazioni". Il telefono costruisce
+    un'app vera attorno alla pagina, con icona e notifiche, e la tiene aggiornata: niente file da scaricare,
+    niente chiave di firma. Un no al widget viene ricordato; la voce nelle impostazioni resta.
 
 **Limiti noti.**
 

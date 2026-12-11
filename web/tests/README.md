@@ -41,6 +41,8 @@ cd web && TRILLO_TEST_SECRET=<codice del team di prova> npm test
 - `home.spec.ts`: l'iPhone (un Chromium che si presenta come tale). In Safari la pagina del QR manda alla
   schermata Home e prepara l'icona con il codice; l'icona prova un codice una volta sola; un'icona senza codice
   si collega incollandolo, e alla fine propone le notifiche.
+- `install.spec.ts`: Android. La prova fa la parte del browser che dice "questa pagina si può installare": la
+  home lo propone una volta, un no viene ricordato, e la voce resta nelle impostazioni.
 - `fakes.ts`: un finto abbonamento alle notifiche, per le prove che non ne hanno uno vero.
 
 `TRILLO_CHROMIUM` indica un Chromium già installato, se non si vuole scaricare quello di Playwright

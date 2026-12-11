@@ -4,6 +4,7 @@ import { App } from './app';
 import { Diagnosis } from './diagnosis';
 import { EngineClient } from './engine/client';
 import { startIconHere, wasTried } from './home';
+import { watchInstall } from './install';
 import { isIos, isStandalone } from './push';
 import { Session } from './session';
 import { followPhone } from './theme';
@@ -21,6 +22,7 @@ if (asked.has('prova')) {
 }
 
 followPhone();
+watchInstall();
 const root = document.getElementById('app')!;
 
 if (asked.has('verifica')) {

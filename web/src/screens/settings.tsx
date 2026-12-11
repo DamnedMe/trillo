@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'preact/hooks';
 
 import type { Device, Presence } from '../engine/protocol';
+import { install, useInstall } from '../install';
 import { words, type Session, type State } from '../session';
 import { currentTheme, setTheme, type Theme } from '../theme';
 import { Avatar } from '../ui/avatar';
@@ -41,6 +42,7 @@ export function Settings({ session, state, back }: { session: Session; state: St
   const [asking, setAsking] = useState(false);
   const [pushTrouble, setPushTrouble] = useState('');
   const push = pushLine(state);
+  const app = useInstall();
   const stopPush = () => {
     setPushTrouble('');
     session.disablePush().catch((failure: unknown) => setPushTrouble(`Non riesco a spegnerle: ${words(failure)}`));
@@ -208,6 +210,24 @@ export function Settings({ session, state, back }: { session: Session; state: St
             </button>
           )}
         </section>
+
+        {app.can && (
+          <section class="card block" aria-label="App">
+            <h2 class="label">App</h2>
+            <div class="fact-row">
+              <span class="tile">
+                <Icon name="add_box" size={19} />
+              </span>
+              <span class="two-lines">
+                <b>Trillo come app</b>
+                <span>Con la sua icona, a tutto schermo</span>
+              </span>
+            </div>
+            <button type="button" class="wide soft press" onClick={() => void install()}>
+              Installa Trillo su questo telefono
+            </button>
+          </section>
+        )}
 
         <section class="card block" aria-label="Dispositivi collegati">
           <h2 class="label">Dispositivi collegati</h2>
