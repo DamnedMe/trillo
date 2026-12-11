@@ -38,6 +38,8 @@ export interface Chat {
   last_preview: string;
   unread: number;
   trillo: boolean;
+  /** When I last sent a trillo here (ms since 1970): the next one waits a minute. */
+  my_trillo_at: number | null;
   pinned: boolean;
   muted: boolean;
   active: boolean;
@@ -109,7 +111,7 @@ export interface Message {
   /** One line that stands for it, for the kinds the page cannot show yet. */
   preview: string;
   reactions: { emoji: string; users: string[] }[];
-  tally: { counts: number[]; voters: number; mine: number[] } | null;
+  tally: { counts: number[]; voters: number; mine: number[]; who: string[] } | null;
   event: CalendarEvent | null;
   /** For a message of mine in a list: how many of the others have read it. */
   read_by: number;

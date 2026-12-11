@@ -61,6 +61,8 @@ pub struct ChatView {
     pub last_preview: String,
     pub unread: u32,
     pub trillo: bool,
+    /// When I last sent a trillo here (ms since 1970): the next one waits a minute.
+    pub my_trillo_at: Option<i64>,
     pub pinned: bool,
     pub muted: bool,
     pub active: bool,
@@ -77,6 +79,7 @@ impl From<ChatSummary> for ChatView {
             last_preview: c.last_preview,
             unread: c.unread,
             trillo: c.trillo,
+            my_trillo_at: c.my_trillo_at,
             pinned: c.pinned,
             muted: c.muted,
             active: c.active,
@@ -115,6 +118,7 @@ pub struct TallyView {
     pub counts: Vec<u32>,
     pub voters: u32,
     pub mine: Vec<u16>,
+    pub who: Vec<String>,
 }
 
 impl From<PollTally> for TallyView {
@@ -123,6 +127,7 @@ impl From<PollTally> for TallyView {
             counts: t.counts,
             voters: t.voters,
             mine: t.mine,
+            who: t.who,
         }
     }
 }

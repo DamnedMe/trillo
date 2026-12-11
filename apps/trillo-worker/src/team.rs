@@ -981,6 +981,10 @@ impl Team {
         if info.kind == ChatKind::Team && !body.remove_members.is_empty() {
             return Err(ApiError(403, "dal gruppo del team non si toglie nessuno"));
         }
+        let trillo = body.kind == MessageKind::Application && body.notify == Some(Notify::Trillo);
+        if trillo {
+            self.check_trillo(caller, chat)?;
+        }
         let sql = self.sql();
         let mut epoch = info.epoch;
         if body.kind == MessageKind::Commit {
@@ -1041,6 +1045,12 @@ impl Team {
                 )?;
             }
         }
+        if trillo {
+            sql.exec(
+                "INSERT OR REPLACE INTO trilli(chat_id, user_id, at) VALUES (?, ?, ?)",
+                vec![chat.into(), caller.user.clone().into(), now_ms().into()],
+            )?;
+        }
         if body.kind == MessageKind::Application
             && let Some(about) = body.notify
         {
@@ -1050,6 +1060,23 @@ impl Team {
             seq: seq as u64,
             epoch,
         })
+    }
+
+    /// One trillo a minute per person in each chat (`TRILLO_INTERVAL_MS`):
+    /// the app waits on its own, this stops one that does not.
+    fn check_trillo(&self, caller: &Caller, chat: &str) -> ApiResult<()> {
+        let last = query(
+            &self.sql(),
+            "SELECT at FROM trilli WHERE chat_id = ? AND user_id = ?",
+            vec![chat.into(), caller.user.clone().into()],
+        )?
+        .first()
+        .map(|r| int(r, 0));
+        let left = last.map_or(0, |at| at + trillo_protocol::TRILLO_INTERVAL_MS - now_ms());
+        if left > 0 {
+            return Err(ApiError(429, "aspetta un minuto tra un trillo e l'altro"));
+        }
+        Ok(())
     }
 
     // ---- the event log ---------------------------------------------------
@@ -1322,6 +1349,8 @@ CREATE TABLE IF NOT EXISTS links(
   status TEXT NOT NULL, device_name TEXT, claim_hash BLOB, proof BLOB, new_device TEXT);
 CREATE TABLE IF NOT EXISTS device_start(
   device_id TEXT PRIMARY KEY, seq INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS trilli(
+  chat_id TEXT NOT NULL, user_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
 CREATE TABLE IF NOT EXISTS socket_tickets(
   hash BLOB PRIMARY KEY, device_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
 ";

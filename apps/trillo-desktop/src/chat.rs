@@ -8,13 +8,14 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use chrono::{Datelike, Local, TimeZone};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 use trillo_core::content::{Body, FileRef};
 use trillo_core::store::{ChatSummary, Message, User};
-use trillo_core::trillo::TrilloLimiter;
+use trillo_core::time::now_ms;
+use trillo_core::trillo::{TRILLO_INTERVAL_MS, wait_left_ms};
 use trillo_protocol::{Presence, api::ChatKind};
 
 use crate::calendar::{self, Calendar, Ctx};
@@ -27,7 +28,7 @@ use crate::stickers::{self, Stickers};
 use crate::voice::{self, Voice};
 use crate::{
     Cal, ChatItem, Colleague, Dev, MainWindow, MessageItem, MessageMenu, PaneData, PollOption,
-    Reaction, Stk, WidgetFile,
+    PollVoter, Reaction, Stk, WidgetFile,
 };
 
 /// Most chats on screen at once.
@@ -63,7 +64,10 @@ struct Ui {
     colleague_model: Rc<VecModel<Colleague>>,
     voice: Voice,
     selected: HashSet<String>,
-    limiters: HashMap<String, TrilloLimiter>,
+    trillo_wait_model: Rc<VecModel<f32>>,
+    trillo_left_model: Rc<VecModel<i32>>,
+    /// Redraws the trillo buttons while one is recharging.
+    trillo_timer: slint::Timer,
     toast_timer: slint::Timer,
     /// Chat whose call is being prepared (token and key).
     pending_call: Option<String>,
@@ -121,6 +125,10 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
     let reply_model = Rc::new(VecModel::<SharedString>::default());
     let editing_model = Rc::new(VecModel::<bool>::default());
     let colleague_model = Rc::new(VecModel::<Colleague>::default());
+    let trillo_wait_model = Rc::new(VecModel::<f32>::default());
+    let trillo_left_model = Rc::new(VecModel::<i32>::default());
+    window.set_trillo_waits(ModelRc::from(trillo_wait_model.clone()));
+    window.set_trillo_lefts(ModelRc::from(trillo_left_model.clone()));
     window.set_panes(ModelRc::from(pane_model.clone()));
     window.set_chats(ModelRc::from(chat_model.clone()));
     window.set_reply_texts(ModelRc::from(reply_model.clone()));
@@ -157,7 +165,9 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             colleague_model,
             voice,
             selected: HashSet::new(),
-            limiters: HashMap::new(),
+            trillo_wait_model,
+            trillo_left_model,
+            trillo_timer: slint::Timer::default(),
             calendar: Calendar::new()
                 .remember_reminders(settings::data_dir().join("promemoria.txt")),
             toast_timer: slint::Timer::default(),
@@ -925,6 +935,7 @@ impl Ui {
             }
             Event::Chats(chats) => {
                 self.chats = chats;
+                self.refresh_trillo();
                 self.refresh_chats();
                 self.refresh_pane_headers();
                 // Chats on screen are read as soon as something arrives.
@@ -1289,7 +1300,7 @@ impl Ui {
         }
     }
 
-    fn refresh_replies(&self) {
+    fn refresh_replies(&mut self) {
         let texts: Vec<SharedString> = self
             .panes
             .iter()
@@ -1304,13 +1315,54 @@ impl Ui {
         self.reply_model.set_vec(texts);
         self.editing_model
             .set_vec(self.panes.iter().map(|p| p.editing).collect::<Vec<_>>());
+        self.refresh_trillo();
+    }
+
+    /// How long the trillo button of each pane still recharges; while one
+    /// does, a timer redraws it ten times a second, then stops.
+    fn refresh_trillo(&mut self) {
+        let now = now_ms();
+        let left: Vec<i64> = self
+            .panes
+            .iter()
+            .map(|p| wait_left_ms(self.my_trillo_at(&p.chat), now))
+            .collect();
+        self.trillo_wait_model.set_vec(
+            left.iter()
+                .map(|&ms| ms as f32 / TRILLO_INTERVAL_MS as f32)
+                .collect::<Vec<_>>(),
+        );
+        self.trillo_left_model.set_vec(
+            left.iter()
+                .map(|&ms| (ms as u64).div_ceil(1000) as i32)
+                .collect::<Vec<_>>(),
+        );
+        let resting = left.iter().any(|&ms| ms > 0);
+        if !resting {
+            self.trillo_timer.stop();
+        } else if !self.trillo_timer.running() {
+            self.trillo_timer.start(
+                slint::TimerMode::Repeated,
+                Duration::from_millis(100),
+                || {
+                    with_ui(|ui| ui.refresh_trillo());
+                },
+            );
+        }
+    }
+
+    fn my_trillo_at(&self, chat: &str) -> Option<i64> {
+        self.chats
+            .iter()
+            .find(|c| c.id == chat)
+            .and_then(|c| c.my_trillo_at)
     }
 
     fn pane_chat(&self, pane: usize) -> Option<String> {
         self.panes.get(pane).map(|p| p.chat.clone())
     }
 
-    fn shown_changed(&self) {
+    fn shown_changed(&mut self) {
         self.command(Command::Show(
             self.panes.iter().map(|p| p.chat.clone()).collect(),
         ));
@@ -1573,18 +1625,26 @@ impl Ui {
     }
 
     fn send_trillo(&mut self, chat: &str) {
-        let limiter = self.limiters.entry(chat.to_string()).or_default();
-        let now = Instant::now();
-        if limiter.try_send(now) {
-            self.command(Command::Send {
-                chat: chat.to_string(),
-                body: Body::Trillo,
-            });
-            self.toast("Trillo inviato");
-        } else {
-            let wait = limiter.wait_left(now).as_secs().max(1);
-            self.toast(&format!("Aspetta {wait} secondi prima del prossimo trillo"));
+        let now = now_ms();
+        let wait = wait_left_ms(self.my_trillo_at(chat), now);
+        if wait > 0 {
+            let secs = (wait as u64).div_ceil(1000);
+            self.toast(&format!(
+                "Un trillo al minuto: il prossimo tra {secs} {}",
+                if secs == 1 { "secondo" } else { "secondi" }
+            ));
+            return;
         }
+        self.command(Command::Send {
+            chat: chat.to_string(),
+            body: Body::Trillo,
+        });
+        // The button starts recharging now, before the chat list comes back.
+        if let Some(c) = self.chats.iter_mut().find(|c| c.id == chat) {
+            c.my_trillo_at = Some(now);
+        }
+        self.refresh_trillo();
+        self.toast("Trillo inviato");
     }
 
     fn set_reply(&mut self, pane: usize, id: Option<&str>) {
@@ -2091,6 +2151,7 @@ impl Ui {
                     item.kind = 3;
                     item.text = question.clone().into();
                     let tally = m.tally.clone().unwrap_or_default();
+                    let lead = tally.counts.iter().copied().max().unwrap_or(0);
                     let opts: Vec<PollOption> = options
                         .iter()
                         .enumerate()
@@ -2105,19 +2166,44 @@ impl Ui {
                                     votes as f32 / tally.voters as f32
                                 },
                                 mine: tally.mine.contains(&(i as u16)),
+                                leader: lead > 0 && votes == lead,
                             }
                         })
                         .collect();
                     item.poll_options = ModelRc::new(VecModel::from(opts));
-                    let voters = match tally.voters {
-                        0 => "Nessun voto ancora".to_string(),
-                        1 => "1 persona ha votato".to_string(),
-                        n => format!("{n} persone hanno votato"),
-                    };
-                    item.poll_info = if *multiple {
-                        format!("{voters} · più risposte possibili")
+                    // The results show only once I have voted.
+                    let revealed = !tally.mine.is_empty();
+                    item.poll_revealed = revealed;
+                    item.poll_kind = if *multiple {
+                        "SONDAGGIO · PIÙ RISPOSTE"
                     } else {
-                        voters
+                        "SONDAGGIO · UNA RISPOSTA"
+                    }
+                    .into();
+                    let faces: Vec<PollVoter> = tally
+                        .who
+                        .iter()
+                        .take(6)
+                        .map(|id| {
+                            let name = if *id == self.me {
+                                "Tu".to_string()
+                            } else {
+                                self.name_of(id)
+                            };
+                            PollVoter {
+                                initials: initials(&name).into(),
+                                hue: hue(id),
+                            }
+                        })
+                        .collect();
+                    item.poll_voters = ModelRc::new(VecModel::from(faces));
+                    item.poll_info = if !revealed {
+                        "Vota per vedere i risultati".to_string()
+                    } else {
+                        match tally.voters {
+                            1 => "1 persona ha votato · clicca per cambiare".to_string(),
+                            n => format!("{n} persone hanno votato · clicca per cambiare"),
+                        }
                     }
                     .into();
                 }
@@ -2358,8 +2444,18 @@ fn same_message(shown: &MessageItem, new: &MessageItem) -> bool {
     if same_rows(&shown.reactions, &new.reactions) {
         new.reactions = shown.reactions.clone();
     }
-    if same_rows(&shown.poll_options, &new.poll_options) {
+    // A vote changes the options in place, so the bars grow from where
+    // they were instead of being drawn anew.
+    if shown.poll_options.row_count() == new.poll_options.row_count() {
+        for (i, row) in new.poll_options.iter().enumerate() {
+            if shown.poll_options.row_data(i).as_ref() != Some(&row) {
+                shown.poll_options.set_row_data(i, row);
+            }
+        }
         new.poll_options = shown.poll_options.clone();
+    }
+    if same_rows(&shown.poll_voters, &new.poll_voters) {
+        new.poll_voters = shown.poll_voters.clone();
     }
     if same_rows(&shown.waveform, &new.waveform) {
         new.waveform = shown.waveform.clone();

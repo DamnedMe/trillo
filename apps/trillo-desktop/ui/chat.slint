@@ -29,6 +29,14 @@ export struct PollOption {
     votes: int,
     fraction: float,
     mine: bool,
+    // Has the most votes (ties included).
+    leader: bool,
+}
+
+// A face under a poll: someone who voted.
+export struct PollVoter {
+    initials: string,
+    hue: int,
 }
 
 // One emoji under a message: how many put it, and whether I did.
@@ -82,6 +90,11 @@ export struct MessageItem {
     sticker: image,
     poll-options: [PollOption],
     poll-info: string,
+    // "Sondaggio · una risposta".
+    poll-kind: string,
+    // I have voted, so the results show.
+    poll-revealed: bool,
+    poll-voters: [PollVoter],
     // "Letto da 3" under my last message.
     status: string,
     // Voice messages: loudness bars (0 to 1) and length ("0:42").
@@ -811,39 +824,84 @@ export component Bubble inherits Rectangle {
                                 }
                             }
                         }
+                        // A poll: pills to pick from; the results fill in only once
+                        // I have voted, so nobody follows the crowd.
                         if root.m.kind == 3: VerticalLayout {
-                            spacing: 8px;
-                            min-width: 260px;
-                            HorizontalLayout {
-                                spacing: 6px;
-                                Icon { name: Icons.poll; width: 16px; height: 16px; stroke: bubble.ink; }
-                                Text { text: root.m.text; color: bubble.ink; font-weight: 600; font-size: 14px; wrap: word-wrap; }
-                            }
-                            for opt[i] in root.m.poll-options: Rectangle {
-                                height: 36px;
-                                border-radius: 12px;
-                                background: root.m.mine ? #FFFFFF1A : (Theme.dark ? #FFFFFF0F : #FFFFFFB3);
-                                border-width: opt.mine ? 1.5px : 0;
-                                border-color: bubble.ink;
-                                clip: true;
-                                Rectangle {
-                                    x: 0;
-                                    width: parent.width * opt.fraction;
-                                    background: root.m.mine ? #FFFFFF26 : Theme.card2-hover;
-                                    animate width { duration: Theme.smooth; easing: ease-out; }
-                                }
+                            spacing: 10px;
+                            min-width: 280px;
+                            VerticalLayout {
+                                spacing: 4px;
                                 HorizontalLayout {
-                                    padding-left: 12px;
-                                    padding-right: 12px;
-                                    Text { text: opt.label; color: bubble.ink; font-size: 13px; font-weight: opt.mine ? 700 : 500; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                                    Text { text: opt.votes == 1 ? "1 voto" : "\{opt.votes} voti"; color: bubble.soft; font-size: 12px; vertical-alignment: center; }
+                                    spacing: 6px;
+                                    alignment: start;
+                                    Icon { name: Icons.poll; width: 12px; height: 12px; stroke: bubble.soft; y: (parent.height - self.height) / 2; }
+                                    Text { text: root.m.poll-kind; color: bubble.soft; font-size: 11px; font-weight: 700; letter-spacing: 0.6px; }
                                 }
-                                TouchArea {
-                                    mouse-cursor: MouseCursor.pointer;
-                                    clicked => { root.vote(i); }
+                                Text { text: root.m.text; color: bubble.ink; font-family: "Space Grotesk"; font-weight: 700; font-size: 16px; wrap: word-wrap; }
+                            }
+                            VerticalLayout {
+                                spacing: 6px;
+                                for opt[i] in root.m.poll-options: pill := Rectangle {
+                                    height: 44px;
+                                    border-radius: 22px;
+                                    border-width: 1.5px;
+                                    border-color: opt.mine ? bubble.ink : root.m.poll-revealed ? transparent : bubble.ink.with-alpha(0.2);
+                                    background: root.m.poll-revealed ? bubble.ink.with-alpha(0.04) : pill-touch.has-hover ? bubble.ink.with-alpha(0.06) : transparent;
+                                    clip: true;
+                                    animate border-color, background { duration: Theme.quick; }
+                                    Rectangle {
+                                        x: 0;
+                                        width: root.m.poll-revealed ? parent.width * opt.fraction : 0px;
+                                        border-radius: 22px;
+                                        background: bubble.ink.with-alpha(opt.mine ? (root.m.mine ? 0.24 : 0.12) : (root.m.mine ? 0.12 : 0.06));
+                                        animate width { duration: 550ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                                    }
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 8px;
+                                        Text { text: opt.label; color: bubble.ink; font-size: 14px; font-weight: opt.mine ? 700 : 500; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                        if root.m.poll-revealed && opt.leader && !opt.mine: Rectangle {
+                                            y: (parent.height - self.height) / 2;
+                                            height: 20px;
+                                            width: lead.preferred-width + 16px;
+                                            border-radius: 10px;
+                                            background: bubble.ink;
+                                            lead := Text { text: "in testa"; color: (root.m.mine ? Theme.bubble-mine : Theme.dark ? #0A0A0C : #FFFFFF); font-size: 11px; font-weight: 700; x: 8px; vertical-alignment: center; height: parent.height; }
+                                        }
+                                        if opt.mine: Rectangle {
+                                            y: (parent.height - self.height) / 2;
+                                            width: 20px;
+                                            height: 20px;
+                                            border-radius: 10px;
+                                            background: bubble.ink;
+                                            Icon { name: Icons.check; width: 12px; height: 12px; stroke: (root.m.mine ? Theme.bubble-mine : Theme.dark ? #0A0A0C : #FFFFFF); }
+                                        }
+                                        if root.m.poll-revealed: Text { text: "\{round(opt.fraction * 100)}%"; color: bubble.ink; font-size: 13px; font-weight: 700; vertical-alignment: center; horizontal-alignment: right; min-width: 36px; }
+                                    }
+                                    pill-touch := TouchArea {
+                                        mouse-cursor: MouseCursor.pointer;
+                                        clicked => { root.vote(i); }
+                                    }
                                 }
                             }
-                            Text { text: root.m.poll-info; color: bubble.soft; font-size: 11px; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                if root.m.poll-revealed && root.m.poll-voters.length > 0: HorizontalLayout {
+                                    spacing: -5px;
+                                    for v in root.m.poll-voters: Rectangle {
+                                        width: 20px;
+                                        height: 20px;
+                                        border-radius: 10px;
+                                        border-width: 1.5px;
+                                        border-color: (root.m.mine ? Theme.bubble-mine : Theme.dark ? #1A1B22 : #F4F4F6);
+                                        background: Palette.bg(v.hue);
+                                        Text { text: v.initials; color: Palette.fg(v.hue); font-size: 8px; font-weight: 700; }
+                                    }
+                                }
+                                Text { text: root.m.poll-info; color: bubble.soft; font-size: 11px; vertical-alignment: center; }
+                            }
                         }
                     }
                 }

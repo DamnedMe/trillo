@@ -18,8 +18,11 @@ import { otherOf } from './home';
 
 /** Messages of one person this close together read as one turn. */
 const SAME_TURN_MS = 5 * 60_000;
-/** A trillo is a tap on the shoulder, not a drum roll. */
-const TRILLO_REST_MS = 5_000;
+/**
+ * A trillo is a tap on the shoulder, not a drum roll: one a minute per
+ * person in each chat (`TRILLO_INTERVAL_MS` in trillo-protocol).
+ */
+const TRILLO_INTERVAL_MS = 60_000;
 /** The reactions one tap away; any other emoji comes from the keyboard. */
 const QUICK_REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
 /** The most answers a poll takes. */
@@ -118,7 +121,7 @@ export function Conversation({
   const me = state.account?.user_id;
 
   const [draft, setDraft] = useState('');
-  const [resting, setResting] = useState(false);
+  const [sending, setSending] = useState(false);
   const [shook, setShook] = useState(false);
   const [failure, setFailure] = useState('');
   const [over, setOver] = useState<Over | null>(null);
@@ -173,17 +176,23 @@ export function Conversation({
   };
 
   const trillo = async () => {
-    if (resting) return;
-    setResting(true);
+    const left = trilloLeft(chat?.my_trillo_at ?? null, Date.now());
+    if (left > 0) {
+      setFailure(`Un trillo al minuto: il prossimo tra ${secondsLabel(left)}.`);
+      return;
+    }
+    if (sending) return;
+    setSending(true);
     setShook(true);
     setFailure('');
     setTimeout(() => setShook(false), 600);
-    setTimeout(() => setResting(false), TRILLO_REST_MS);
     try {
       await session.trillo();
       toLatest();
     } catch {
       setFailure('Il trillo non è partito: controlla la connessione e riprova.');
+    } finally {
+      setSending(false);
     }
   };
 
@@ -373,15 +382,7 @@ export function Conversation({
           </button>
         )}
         {chat && canWrite && (
-          <button
-            type="button"
-            class="icon nudge-button press"
-            aria-label="Manda un trillo"
-            disabled={resting}
-            onClick={() => void trillo()}
-          >
-            <Icon name="bell" size={19} stroke={2.2} />
-          </button>
+          <NudgeButton last={chat.my_trillo_at} busy={sending} onPress={() => void trillo()} />
         )}
       </header>
 
@@ -609,7 +610,7 @@ export function Conversation({
                   <button
                     type="button"
                     class="press nudge"
-                    disabled={resting}
+                    disabled={sending}
                     onClick={() => {
                       close();
                       void trillo();
@@ -921,5 +922,66 @@ function Viewer({
         </button>
       </div>
     </div>
+  );
+}
+
+/** Milliseconds before the next trillo may go, given when the last one went. */
+function trilloLeft(last: number | null, now: number): number {
+  if (last === null) return 0;
+  return Math.max(0, Math.min(TRILLO_INTERVAL_MS, last + TRILLO_INTERVAL_MS - now));
+}
+
+function secondsLabel(ms: number): string {
+  const seconds = Math.ceil(ms / 1000);
+  return seconds === 1 ? '1 secondo' : `${seconds} secondi`;
+}
+
+/**
+ * The trillo bell. After a trillo it recharges for a minute: a magenta ring
+ * fills around a quieter bell (a CSS animation, so nothing ticks while it
+ * runs) and the bell comes back with a little bounce when it is full.
+ */
+function NudgeButton({ last, busy, onPress }: { last: number | null; busy: boolean; onPress: () => void }) {
+  const [now, setNow] = useState(() => Date.now());
+  // The ring is set once per trillo: re-rendering it with a new duration
+  // would make the running animation jump.
+  const ring = useMemo(() => {
+    const left = trilloLeft(last, Date.now());
+    return { from: (left / TRILLO_INTERVAL_MS) * 100, duration: left };
+  }, [last]);
+  const left = Math.min(trilloLeft(last, now), ring.duration);
+  // While it recharges, the seconds in the label move once a second.
+  useEffect(() => {
+    if (left <= 0) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(left, 1000));
+    return () => clearTimeout(timer);
+  }, [now, last, left]);
+  const resting = left > 0;
+  const label = resting ? `Trillo in ricarica, pronto tra ${secondsLabel(left)}` : 'Manda un trillo';
+  return (
+    <button
+      type="button"
+      class={`icon nudge-button press${resting ? ' resting' : ''}`}
+      aria-label={label}
+      title={label}
+      aria-busy={busy}
+      onClick={onPress}
+    >
+      {resting && (
+        <svg class="nudge-ring" viewBox="0 0 44 44" aria-hidden="true">
+          <circle class="track" cx="22" cy="22" r="19" pathLength="100" />
+          <circle
+            key={last}
+            class="charge"
+            cx="22"
+            cy="22"
+            r="19"
+            pathLength="100"
+            style={{ '--from': `${ring.from}`, animationDuration: `${ring.duration}ms` }}
+          />
+        </svg>
+      )}
+      <Icon name="bell" size={resting ? 15 : 19} stroke={2.2} />
+    </button>
   );
 }

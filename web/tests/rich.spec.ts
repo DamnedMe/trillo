@@ -173,13 +173,19 @@ test('two phones exchange everything a chat can hold', async ({ browser, baseURL
   await anna.getByRole('button', { name: 'Crea sondaggio' }).click();
   await expect(anna.getByRole('dialog')).toHaveCount(0);
   const vote = (page: Page, option: string) => page.locator('.poll-option').filter({ hasText: option });
+  // The results stay hidden until one has voted.
+  await expect(anna.locator('.poll')).toContainText('Vota per vedere i risultati', { timeout: 30_000 });
+  await expect(anna.locator('.poll-count')).toHaveCount(0);
   await vote(bruno, 'Trattoria').click({ timeout: 30_000 });
-  await expect(vote(anna, 'Trattoria').locator('.poll-count')).toHaveText('1', { timeout: 30_000 });
+  await expect(vote(bruno, 'Trattoria').locator('.poll-count')).toHaveText('100%');
   await vote(bruno, 'Panino al parco').click();
-  await expect(vote(anna, 'Panino al parco').locator('.poll-count')).toHaveText('1', { timeout: 30_000 });
-  await expect(vote(anna, 'Trattoria').locator('.poll-count')).toHaveText('0');
-  await expect(anna.locator('.poll')).toContainText('1 persona ha votato');
   await expect(vote(bruno, 'Panino al parco')).toHaveAttribute('aria-pressed', 'true');
+  // Anna votes too, and now sees Bruno's choice next to hers.
+  await vote(anna, 'Trattoria').click();
+  await expect(vote(anna, 'Panino al parco').locator('.poll-count')).toHaveText('50%', { timeout: 30_000 });
+  await expect(vote(anna, 'Trattoria').locator('.poll-count')).toHaveText('50%');
+  await expect(anna.locator('.poll')).toContainText('2 persone hanno votato');
+  await expect(anna.locator('.poll-faces .avatar')).toHaveCount(2);
 
   // A meeting of Bruno's: Anna says yes from the chat and finds it in her calendar.
   await bruno.getByRole('button', { name: /^Allega/ }).click();
