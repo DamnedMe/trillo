@@ -22,6 +22,7 @@ mod emoji;
 mod emoji_font;
 mod engine;
 mod identity;
+mod media;
 mod notify;
 mod picker;
 mod settings;

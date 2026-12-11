@@ -938,7 +938,7 @@ pub fn open_page(page: i32) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn open_url(url: &str) -> std::io::Result<()> {
+pub(crate) fn open_url(url: &str) -> std::io::Result<()> {
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else {
@@ -959,7 +959,7 @@ fn open_url(url: &str) -> std::io::Result<()> {
 }
 
 #[cfg(windows)]
-fn open_url(url: &str) -> std::io::Result<()> {
+pub(crate) fn open_url(url: &str) -> std::io::Result<()> {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();

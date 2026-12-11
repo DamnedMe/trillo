@@ -43,6 +43,8 @@ notify-rust = "4"
 # Copy message text (Wayland and X11 on Linux).
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 qrcode = { version = "0.15", default-features = false }
+# Photos in the chats (the formats phones and PCs send them in).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 
 [target.'cfg(windows)'.dependencies]
 # Groups the window with the Start menu shortcut, names its notifications

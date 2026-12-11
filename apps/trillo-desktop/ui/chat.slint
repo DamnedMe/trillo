@@ -63,6 +63,15 @@ export struct MessageItem {
     file-name: string,
     file-info: string,
     file-ext: string,
+    // A file shown as what it is: 0 a file, 1 a photo (in the bubble),
+    // 2 a video (a tile that opens the player).
+    media: int,
+    // The photo (empty while it loads), the size it is drawn at, and what
+    // the empty box says meanwhile.
+    picture: image,
+    picture-width: length,
+    picture-height: length,
+    picture-note: string,
     reactions: [Reaction],
     // A message of only emoji is shown large, without a bubble: the font
     // size in pixels, or 0 for a normal message.
@@ -579,6 +588,8 @@ export component Bubble inherits Rectangle {
                     property <bool> jumbo: root.m.kind == 0 && root.m.jumbo > 0;
                     // Emoji and stickers sit on the background itself.
                     property <bool> bare: jumbo || root.m.kind == 8;
+                    // A photo or a video fills the bubble almost to its edge.
+                    property <bool> media: root.m.kind == 1 && root.m.media > 0;
                     border-radius: 18px;
                     background: bare ? transparent : root.m.mine ? Theme.bubble-mine : Theme.bubble-other;
                     property <color> ink: bare ? Theme.text : root.m.mine ? Theme.bubble-mine-text : Theme.text;
@@ -596,12 +607,14 @@ export component Bubble inherits Rectangle {
                         }
                     }
                     VerticalLayout {
-                        padding: bubble.bare ? 2px : 12px;
-                        padding-top: bubble.bare ? 0px : 9px;
-                        padding-bottom: bubble.bare ? 0px : 9px;
+                        padding: bubble.bare ? 2px : bubble.media ? 4px : 12px;
+                        padding-top: bubble.bare ? 0px : bubble.media ? 4px : 9px;
+                        padding-bottom: bubble.bare ? 0px : bubble.media ? 4px : 9px;
                         spacing: 6px;
                         if root.m.forwarded != "": HorizontalLayout {
                             spacing: 4px;
+                            padding-left: bubble.media ? 8px : 0px;
+                            padding-top: bubble.media ? 4px : 0px;
                             Icon { name: Icons.forward; width: 13px; height: 13px; stroke: bubble.soft; }
                             Text { text: "Inoltrato da " + root.m.forwarded; color: bubble.soft; font-size: 11px; }
                         }
@@ -646,7 +659,64 @@ export component Bubble inherits Rectangle {
                                 }
                             }
                         }
-                        if root.m.kind == 1: HorizontalLayout {
+                        if root.m.kind == 1 && root.m.media == 1: Rectangle {
+                            width: root.m.picture-width;
+                            height: root.m.picture-height;
+                            border-radius: 14px;
+                            clip: true;
+                            background: root.m.mine ? #FFFFFF1F : Theme.card2;
+                            accessible-role: button;
+                            accessible-label: "Foto " + root.m.file-name;
+                            accessible-action-default => { root.file-clicked(); }
+                            if root.m.picture.width == 0: VerticalLayout {
+                                alignment: center;
+                                spacing: 6px;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    Icon { name: Icons.photo; width: 26px; height: 26px; stroke: bubble.soft; }
+                                }
+                                Text { text: root.m.picture-note; color: bubble.soft; font-size: 12px; horizontal-alignment: center; }
+                            }
+                            Image {
+                                source: root.m.picture;
+                                width: 100%;
+                                height: 100%;
+                                image-fit: cover;
+                            }
+                        }
+                        if root.m.kind == 1 && root.m.media == 2: Rectangle {
+                            width: 260px;
+                            height: 164px;
+                            border-radius: 14px;
+                            clip: true;
+                            background: #18181B;
+                            accessible-role: button;
+                            accessible-label: "Video " + root.m.file-name;
+                            accessible-action-default => { root.file-clicked(); }
+                            Rectangle {
+                                width: 54px;
+                                height: 54px;
+                                y: (parent.height - self.height) / 2 - 10px;
+                                border-radius: 27px;
+                                background: hover.has-hover ? #FFFFFF : #FFFFFFD9;
+                                animate background { duration: Theme.quick; }
+                                Icon { x: 18px; name: Icons.play; width: 22px; height: 22px; stroke: #18181B; fill: #18181B; }
+                            }
+                            VerticalLayout {
+                                x: 0px;
+                                width: parent.width;
+                                height: 46px;
+                                y: parent.height - self.height;
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                padding-bottom: 10px;
+                                spacing: 1px;
+                                alignment: end;
+                                Text { text: root.m.file-name; color: #FFFFFF; font-size: 12px; font-weight: 600; overflow: elide; }
+                                Text { text: root.m.file-info; color: #FFFFFFA6; font-size: 11px; }
+                            }
+                        }
+                        if root.m.kind == 1 && root.m.media == 0: HorizontalLayout {
                             spacing: 10px;
                             Rectangle {
                                 width: 40px;
@@ -662,11 +732,18 @@ export component Bubble inherits Rectangle {
                                 Text { text: root.m.file-info; color: bubble.soft; font-size: 11px; }
                             }
                         }
-                        if root.m.kind == 1 && root.m.text != "": Text {
-                            text: root.m.text;
-                            color: bubble.ink;
-                            font-size: 14px;
-                            wrap: word-wrap;
+                        if root.m.kind == 1 && root.m.text != "": HorizontalLayout {
+                            padding-left: bubble.media ? 8px : 0px;
+                            padding-right: bubble.media ? 8px : 0px;
+                            padding-bottom: bubble.media ? 4px : 0px;
+                            // As wide as the photo, never wider.
+                            max-width: bubble.media ? max(root.m.picture-width, 260px) : 10000px;
+                            Text {
+                                text: root.m.text;
+                                color: bubble.ink;
+                                font-size: 14px;
+                                wrap: word-wrap;
+                            }
                         }
                         if root.m.kind == 2: voice := HorizontalLayout {
                             property <bool> active: VoiceState.playing-id == root.m.id;

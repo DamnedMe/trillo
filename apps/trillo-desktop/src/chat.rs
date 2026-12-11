@@ -20,6 +20,7 @@ use trillo_protocol::{Presence, api::ChatKind};
 use crate::calendar::{self, Calendar, Ctx};
 use crate::devices;
 use crate::engine::{self, Command, Event, LinkStep};
+use crate::media::{self, Media};
 use crate::notify;
 use crate::settings::{self, Settings};
 use crate::stickers::{self, Stickers};
@@ -72,6 +73,10 @@ struct Ui {
     pending_direct_call: Option<(String, bool)>,
     calendar: Calendar,
     stickers: Stickers,
+    /// Photos and videos shown in the chats.
+    media: Media,
+    /// The photo open large over the window.
+    viewing: Option<FileRef>,
     /// Asks the engine how the link of a phone is going, once a second
     /// from the moment a code is out to the end.
     link_timer: slint::Timer,
@@ -128,6 +133,7 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
         &settings,
         |loaded| post(move |ui| ui.sticker_loaded(loaded)),
     );
+    let media = Media::new(&window, |loaded| post(move |ui| ui.photo_loaded(loaded)));
     let voice = Voice::new(&window);
     window.show()?;
 
@@ -156,6 +162,8 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             update: None,
             pending_direct_call: None,
             stickers,
+            media,
+            viewing: None,
             link_timer: slint::Timer::default(),
             link_expires: 0,
             link_address: String::new(),
@@ -280,12 +288,25 @@ fn wire(w: &MainWindow) {
         with_ui(|ui| ui.vote(pane as usize, id.as_str(), option as u16));
     });
     w.on_file(|pane, id| {
-        with_ui(|ui| ui.save_file(pane as usize, id.as_str()));
+        with_ui(|ui| ui.file_clicked(pane as usize, id.as_str()));
     });
     w.on_widget_file(|id| {
         with_ui(|ui| {
             let pane = ui.window.get_focused_pane().max(0) as usize;
-            ui.save_file(pane, id.as_str());
+            ui.file_clicked(pane, id.as_str());
+        });
+    });
+    w.on_viewer_close(|| {
+        with_ui(|ui| {
+            ui.viewing = None;
+            ui.media.closed();
+        });
+    });
+    w.on_viewer_save(|| {
+        with_ui(|ui| {
+            if let Some(file) = ui.viewing.clone() {
+                save_dialog(file);
+            }
         });
     });
     w.on_react(|pane, id, emoji| {
@@ -992,6 +1013,7 @@ impl Ui {
             }
             Event::StickerSent { sticker, file } => self.stickers.sent(&sticker, file),
             Event::Sticker { blob, png } => self.stickers.downloaded(&blob, png),
+            Event::Photo { blob, bytes } => self.media.downloaded(&blob, bytes),
             Event::Calendar { events, upcoming } => {
                 self.with_cal(|c, w, ctx| c.set_events(w, ctx, events, upcoming));
             }
@@ -1370,6 +1392,7 @@ impl Ui {
         let keepable = self.message(pane, id).is_some_and(|m| {
             matches!(&m.content.body, Body::Sticker { file, .. } if !self.stickers.has(&file.blob))
         });
+        let saveable = item.kind == 1 && item.media > 0;
         self.window.set_msg_menu(MessageMenu {
             pane: pane as i32,
             id: item.id.clone(),
@@ -1379,6 +1402,7 @@ impl Ui {
             copyable: item.copyable,
             forwardable: item.forwardable,
             keepable,
+            saveable,
         });
     }
 
@@ -1422,6 +1446,7 @@ impl Ui {
                     target: id.to_string(),
                 },
             }),
+            "save" => self.save_file(pane, id),
             "keep-sticker" => {
                 let Body::Sticker { file, label } = &m.content.body else {
                     return;
@@ -1553,6 +1578,29 @@ impl Ui {
         });
     }
 
+    /// A click on a file: a photo opens large, a video in the player, any
+    /// other file asks where to save it.
+    fn file_clicked(&mut self, pane: usize, id: &str) {
+        let file = match self.message(pane, id).map(|m| &m.content.body) {
+            Some(Body::File { file, .. }) => file.clone(),
+            _ => return self.save_file(pane, id),
+        };
+        match media::kind(&file) {
+            media::Kind::Photo if !self.media.unreadable(&file.blob) => {
+                let title = format!("{} · {}", file.name, human_size(file.size));
+                if self.media.view(&file, &title) {
+                    self.command(Command::LoadPhoto(file.clone()));
+                }
+                self.viewing = Some(file);
+            }
+            media::Kind::Video => {
+                self.toast("Apro il video…");
+                self.command(Command::PlayVideo(file));
+            }
+            _ => save_dialog(file),
+        }
+    }
+
     fn save_file(&mut self, pane: usize, id: &str) {
         let file = self.panes.get(pane).and_then(|p| {
             p.raw
@@ -1623,8 +1671,14 @@ impl Ui {
     fn set_messages(&mut self, chat: &str, messages: Vec<Message>, read_by_last: u32) {
         let rows = self.message_items(chat, &messages, read_by_last);
         // The stickers whose picture is not here yet are fetched: from the
-        // disk, or from the server the first time.
+        // disk, or from the server the first time. Photos too.
         for m in messages.iter().filter(|m| !m.deleted) {
+            if let Body::File { file, .. } = &m.content.body
+                && media::kind(file) == media::Kind::Photo
+                && self.media.want(file)
+            {
+                self.command(Command::LoadPhoto(file.clone()));
+            }
             if let Body::Sticker { file, .. } = &m.content.body
                 && self.stickers.want(file)
             {
@@ -1636,6 +1690,60 @@ impl Ui {
             sync_model_by(&p.model, rows.clone(), same_message);
         }
         self.refresh_widgets();
+    }
+
+    /// The photo thread has a photo ready (or found it is not one).
+    fn photo_loaded(&mut self, loaded: media::Loaded) {
+        let Some(blob) = self.media.loaded(loaded) else {
+            return;
+        };
+        // Rows and messages go one to one.
+        for p in &self.panes {
+            for (i, m) in p.raw.iter().enumerate() {
+                if let Body::File { file, .. } = &m.content.body
+                    && file.blob == blob
+                    && !m.deleted
+                    && let Some(mut row) = p.model.row_data(i)
+                    && row.kind == 1
+                {
+                    self.fill_media(&mut row, file);
+                    p.model.set_row_data(i, row);
+                }
+            }
+        }
+    }
+
+    /// How a file shows: as a photo, a video or a file.
+    fn fill_media(&self, item: &mut MessageItem, file: &FileRef) {
+        item.media = match media::kind(file) {
+            media::Kind::Photo if !self.media.unreadable(&file.blob) => 1,
+            media::Kind::Video => 2,
+            _ => 0,
+        };
+        if item.media != 1 {
+            item.picture = Default::default();
+            return;
+        }
+        match self.media.shown(&file.blob) {
+            Some(shown) => {
+                item.picture = shown.picture;
+                item.picture_width = shown.width;
+                item.picture_height = shown.height;
+                item.picture_note = Default::default();
+            }
+            None => {
+                let (w, h) = media::fit(0, 0);
+                item.picture = Default::default();
+                item.picture_width = w;
+                item.picture_height = h;
+                item.picture_note = if file.size > media::LARGEST_SHOWN {
+                    format!("Foto · {} · clic per vederla", human_size(file.size))
+                } else {
+                    "Caricamento…".to_string()
+                }
+                .into();
+            }
+        }
     }
 
     /// The picture thread has a picture ready.
@@ -1866,6 +1974,7 @@ impl Ui {
                     item.text = caption.clone().into();
                     item.forwarded = forwarded_from.clone().unwrap_or_default().into();
                     fill_file(&mut item, file);
+                    self.fill_media(&mut item, file);
                 }
                 Body::Voice {
                     file,
