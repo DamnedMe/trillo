@@ -1691,6 +1691,34 @@ a.button {
   justify-content: flex-end;
 }
 
+/* Dragged to the left, a message is answered: the page still scrolls up and
+   down under the finger, sideways is the message's own. */
+.turn:has(.swipe-reply) {
+  position: relative;
+  touch-action: pan-y;
+}
+
+/* The arrow that shows from behind a message dragged to the left. */
+.swipe-reply {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  width: 32px;
+  height: 32px;
+  margin-top: -16px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  opacity: var(--swipe, 0);
+  transform: scale(calc(0.5 + var(--swipe, 0) * 0.5));
+  transition:
+    opacity 0.12s,
+    transform 0.12s;
+  pointer-events: none;
+}
+
 /* Messages of one turn sit closer than two turns do. */
 .turn:not(.last) {
   margin-bottom: -6px;

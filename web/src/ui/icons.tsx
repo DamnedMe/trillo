@@ -162,6 +162,12 @@ const SHAPES = {
       <path d="m4 18 5.5-5 3.5 3 3-2.5 4 4" />
     </>
   ),
+  camera: (
+    <>
+      <path d="M4 8a2 2 0 0 1 2-2h2l1.5-2h5L16 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" />
+      <circle cx="12" cy="12.5" r="3.5" />
+    </>
+  ),
   download: <path d="M12 4v11M7 11l5 5 5-5M5 20h14" />,
   reply: (
     <>
