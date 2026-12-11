@@ -84,7 +84,10 @@ test('the address of a QR code links the phone, which can then sign itself out',
   // The chats so far come over from the computer before the app opens.
   await expect(page.getByRole('heading', { name: 'Tutto pronto' })).toBeVisible({ timeout: 60_000 });
   await expect(page.locator('.first')).toContainText(/con \d+ messaggi/);
-  await page.getByRole('button', { name: 'Apri Trillo' }).click();
+  // The link ends by offering notifications, which can wait (turning them
+  // on is in push.spec.ts and home.spec.ts).
+  await expect(page.getByRole('button', { name: 'Attiva le notifiche' })).toBeVisible();
+  await page.getByRole('button', { name: 'Più tardi' }).click();
   await expect(page.getByRole('tablist', { name: 'Sezioni' })).toBeVisible({ timeout: 60_000 });
 
   // The phone is the same person: in the computer's own chat, what it

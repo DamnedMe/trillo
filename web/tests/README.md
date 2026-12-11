@@ -31,6 +31,17 @@ cd web && TRILLO_TEST_SECRET=<codice del team di prova> npm test
   con la fotocamera finta di Chromium si chiamano con il video, cifrati, e ognuno deve vedere l'altro.
 - `link.spec.ts`: un browser si collega, con il codice del QR, all'account di quel "computer" e scrive come la
   stessa persona (ADR 014). Senza `TRILLO_TEST_SECRET` viene saltata.
+- `push.spec.ts`: le notifiche (ADR 015). La prova fa da servizio di notifiche: un telefono attiva le notifiche
+  e va fuori schermo, un altro gli scrive, e ciò che il server manda viene aperto con la chiave del browser
+  (una decifratura scritta a parte, con `node:crypto`), controllato nella firma del lasciapassare e nel testo
+  (il nome di chi scrive, mai il messaggio), poi consegnato al service worker, che deve mostrarlo. Il server va
+  avviato con `--var TRILLO_PUSH_LOCAL:1`: senza, rifiuta un servizio di notifiche su `127.0.0.1` (è un'impostazione solo per le prove: sul server vero non
+  va messa). Senza
+  `TRILLO_TEST_SECRET` viene saltata.
+- `home.spec.ts`: l'iPhone (un Chromium che si presenta come tale). In Safari la pagina del QR manda alla
+  schermata Home e prepara l'icona con il codice; l'icona prova un codice una volta sola; un'icona senza codice
+  si collega incollandolo, e alla fine propone le notifiche.
+- `fakes.ts`: un finto abbonamento alle notifiche, per le prove che non ne hanno uno vero.
 
 `TRILLO_CHROMIUM` indica un Chromium già installato, se non si vuole scaricare quello di Playwright
 (`npx playwright install chromium`).

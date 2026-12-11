@@ -22,6 +22,7 @@ import type {
   User,
 } from './engine/protocol';
 import { durationLabel, LARGEST_FILE, Media } from './media';
+import { Push, setBadge, type PushStatus } from './push';
 
 /** How many messages of a conversation are read at a time. */
 const PAGE = 60;
@@ -98,6 +99,8 @@ export interface State {
   incoming: Incoming | null;
   /** The calls of my chats, newest first, once asked for. */
   calls: CallRecord[] | null;
+  /** Where this phone stands with notifications. */
+  push: PushStatus;
 }
 
 type Part = 'users' | 'chats' | 'event';
@@ -124,10 +127,13 @@ export class Session {
     call: null,
     incoming: null,
     calls: null,
+    push: 'checking',
   };
 
   /** Files, pictures and voice messages, decrypted. */
   readonly media: Media;
+  /** Notifications for when Trillo is closed. */
+  readonly push: Push;
 
   private readonly listeners = new Set<() => void>();
   private keys = 0;
@@ -139,11 +145,28 @@ export class Session {
 
   constructor(private readonly engine: EngineClient) {
     this.media = new Media(engine);
+    this.push = new Push(engine, () => {
+      this.set({ push: this.push.status });
+      this.rest();
+    });
     engine.listen(this.onNotice);
     document.addEventListener('visibilitychange', () => {
+      this.rest();
       // Back in front of the person: what is on screen has now been read.
       if (document.visibilityState === 'visible' && this.state.open) void this.read(this.state.open.id);
     });
+  }
+
+  /**
+   * Off screen, a phone with notifications lets go of its live connection:
+   * that is how the server knows to send them (and a phone in a pocket
+   * stops the page anyway). In a call the connection stays, because the
+   * call's keys change with the chat's. Back on screen, it reconnects.
+   */
+  private rest(): void {
+    if (this.state.phase !== 'ready') return;
+    const away = document.visibilityState === 'hidden' && this.push.status === 'on' && !this.inCall;
+    void this.engine.listenLive(!away).catch(() => {});
   }
 
   subscribe(listener: () => void): () => void {
@@ -189,11 +212,13 @@ export class Session {
       // Linked a moment ago and closed before the chats came over.
       if ((await this.engine.call('history_state')).waiting) {
         this.set({ account, phase: 'history' });
+        void this.push.start();
         return;
       }
       // What the archive already has is shown at once; the news follows.
       await this.reload('users', 'chats', 'event');
       this.set({ account, phase: 'ready' });
+      void this.push.start();
       void this.catchUp();
     } catch (error) {
       const failure = error instanceof EngineError ? error.failure : undefined;
@@ -220,6 +245,7 @@ export class Session {
     this.set({ account });
     await this.catchUp();
     this.set({ phase: 'ready' });
+    void this.push.start();
   }
 
   /** Creates a new person of the team on this phone, with the team code. */
@@ -242,7 +268,12 @@ export class Session {
   /** Asks whether the computer said yes; once it has, the chats come over. */
   async linkCollect(): Promise<'waiting' | 'refused' | 'linked'> {
     const end = await this.engine.call('link_collect');
-    if (end.state === 'linked') this.set({ account: end.account, phase: 'history' });
+    if (end.state === 'linked') {
+      this.set({ account: end.account, phase: 'history' });
+      // By the time the chats have come over, "Tutto pronto" knows
+      // whether this phone can be asked about notifications.
+      void this.push.start();
+    }
     return end.state;
   }
 
@@ -266,7 +297,11 @@ export class Session {
   private async reload(...parts: Part[]): Promise<void> {
     const patch: Partial<State> = {};
     if (parts.includes('users')) patch.users = await this.engine.call('users');
-    if (parts.includes('chats')) patch.chats = await this.engine.call('chats');
+    if (parts.includes('chats')) {
+      patch.chats = await this.engine.call('chats');
+      // On Trillo's icon: how many chats wait to be read.
+      setBadge(patch.chats.filter((chat) => chat.active && !chat.muted && (chat.unread > 0 || chat.trillo)).length);
+    }
     if (parts.includes('event')) {
       patch.nextEvent = await this.engine.call('next_event');
       const shown = this.state.calendar;
@@ -276,6 +311,25 @@ export class Session {
       }
     }
     this.set(patch);
+  }
+
+  /**
+   * Trillo open but not on screen, and connected (in a call): the server
+   * sends no notification, so the page shows one. Same rules as the
+   * server's: nothing on "do not disturb", and from a silenced chat only
+   * calls and trilli.
+   */
+  private tellOffScreen(message: Message): void {
+    if (document.visibilityState !== 'hidden' || this.push.status !== 'on') return;
+    if (message.sender === this.state.account?.user_id || this.me?.presence === 'do_not_disturb') return;
+    const kind = message.content.type;
+    const about = kind === 'call' ? 'call' : kind === 'trillo' ? 'trillo' : 'message';
+    if (!message.preview || ['vote', 'reaction', 'edit', 'delete'].includes(kind)) return;
+    const chat = this.state.chats.find((c) => c.id === message.chat_id);
+    if (chat?.muted && about === 'message') return;
+    const name = this.user(message.sender)?.name ?? 'Trillo';
+    const title = chat && chat.kind !== 'direct' ? `${name} · ${chat.title}` : name;
+    void this.push.show(title, message.preview, message.chat_id, about);
   }
 
   private async reloadOpen(chat: string): Promise<void> {
@@ -310,6 +364,7 @@ export class Session {
             this.ringFor(update.message);
             if (this.state.calls) void this.loadCalls().catch(() => {});
           }
+          this.tellOffScreen(update.message);
           break;
         case 'changed':
           parts.add('chats');
@@ -548,6 +603,20 @@ export class Session {
   async setMuted(chat: string, muted: boolean): Promise<void> {
     await this.engine.call('set_muted', { chat, muted });
     await this.reload('chats');
+    // The server keeps the list of silenced chats: it sends no
+    // notification for their messages.
+    void this.push.refresh();
+  }
+
+  // ---- notifications -----------------------------------------------------
+
+  /** From a tap: asks the person and switches notifications on. */
+  enablePush(): Promise<void> {
+    return this.push.enable();
+  }
+
+  disablePush(): Promise<void> {
+    return this.push.disable();
   }
 
   /** Marks a chat as read without opening it. */
@@ -631,6 +700,7 @@ export class Session {
     this.live = null;
     this.callRun++;
     this.set({ call: picture.problem ? { ...call, phase: 'over', picture: null, message: picture.problem } : null });
+    this.rest();
   }
 
   /** Leaves the call, or closes what is left of one on screen. */
@@ -640,6 +710,7 @@ export class Session {
     this.callRun++;
     this.set({ call: null });
     await live?.leave().catch(() => {});
+    this.rest();
   }
 
   /** Puts the call's screen away, or brings it back. */
@@ -739,6 +810,8 @@ export class Session {
     const device = this.state.account?.device_id;
     if (!device) return;
     await this.engine.call('remove_device', { device });
+    await this.push.forget();
+    setBadge(0);
     // The engine holds the archive's files open: it must go first.
     this.engine.stop();
     // The browser lets go of the files a moment after the engine stops.

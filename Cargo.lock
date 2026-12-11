@@ -8359,6 +8359,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "trillo-push"
+version = "0.3.0"
+dependencies = [
+ "aes-gcm",
+ "base64 0.22.1",
+ "hkdf 0.13.0",
+ "p256",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "trillo-server"
 version = "0.3.0"
 dependencies = [
@@ -8436,10 +8450,12 @@ name = "trillo-worker"
 version = "0.3.0"
 dependencies = [
  "ed25519-dalek",
+ "getrandom 0.2.17",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "trillo-protocol",
+ "trillo-push",
  "trillo-tokens",
  "trillo-update",
  "wasm-bindgen",

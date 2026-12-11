@@ -85,6 +85,8 @@ function post(message: Reply | Notice, transfer: Transferable[] = []): void {
 let socket: WebSocket | undefined;
 let retryMs = RETRY_FIRST_MS;
 let pinger: ReturnType<typeof setInterval> | undefined;
+/** The page asked for silence: Trillo is not on screen (see `listenLive`). */
+let asleep = false;
 
 function sync(): void {
   if (!engine) return;
@@ -95,7 +97,7 @@ function sync(): void {
 }
 
 function connect(): void {
-  if (socket || !engine) return;
+  if (socket || !engine || asleep) return;
   let url: string | undefined;
   try {
     url = engine.socket_url();
@@ -127,6 +129,20 @@ function connect(): void {
   };
 }
 
+/**
+ * Closes the live connection, or opens it again. Closed, the server knows
+ * this phone is not listening and sends it notifications instead.
+ */
+function listenLive(on: boolean): void {
+  asleep = !on;
+  if (on) {
+    retryMs = RETRY_FIRST_MS;
+    connect();
+  } else {
+    socket?.close();
+  }
+}
+
 // ---- requests from the page ---------------------------------------------
 
 self.onmessage = async (e: MessageEvent<Request>) => {
@@ -151,6 +167,10 @@ self.onmessage = async (e: MessageEvent<Request>) => {
         }
         break;
       }
+      case 'live':
+        listenLive(request.on);
+        post({ id: request.id, ok: true, value: null });
+        break;
       case 'upload': {
         const answer = JSON.parse(
           engine!.call_with(JSON.stringify(request.command), new Uint8Array(request.data)),

@@ -25,10 +25,23 @@ function useSession(session: Session): State {
   return session.state;
 }
 
-export function App({ session, linkCode }: { session: Session; linkCode: string | null }) {
+export function App({
+  session,
+  linkCode,
+  homeFirst,
+  openChat,
+}: {
+  session: Session;
+  linkCode: string | null;
+  /** An iPhone with Trillo in a browser tab: it goes on the Home Screen first. */
+  homeFirst: boolean;
+  /** The chat of the notification that opened Trillo, if one did. */
+  openChat: string | null;
+}) {
   const state = useSession(session);
   const [route, setRoute] = useState<Route>(HOME);
   const [tab, setTab] = useState<Tab>('chat');
+  const [wanted, setWanted] = useState<string | null>(openChat);
 
   // Each screen above the home is one step of the browser's history, so
   // that the phone's own "back" (the button, or the swipe from the edge)
@@ -59,9 +72,34 @@ export function App({ session, linkCode }: { session: Session; linkCode: string 
     else session.closeChat();
   }, [ready, chat, session]);
 
+  // A notification tapped while Trillo is open: the service worker says
+  // which chat it was about.
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    const onMessage = (e: MessageEvent) => {
+      const told = e.data as { trillo?: unknown; chat?: unknown } | null;
+      if (told?.trillo === 'open' && typeof told.chat === 'string') setWanted(told.chat);
+    };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, []);
+
+  // The chat a notification was about opens as soon as this phone has it
+  // (a brand new one arrives a moment after Trillo starts).
+  const known = wanted !== null && state.chats.some((c) => c.id === wanted && c.active);
+  useEffect(() => {
+    if (!ready || !wanted || !known) return;
+    setWanted(null);
+    if (route.name === 'chat' && route.id === wanted) return;
+    // From the home it is one step forward; from anywhere else it takes
+    // that screen's place, so that "back" still leads home.
+    go({ name: 'chat', id: wanted }, route.name !== 'home');
+    setTab('chat');
+  }, [ready, wanted, known]);
+
   if (state.phase === 'starting') return <Starting />;
   if (state.phase === 'broken') return <Broken broken={state.broken!} />;
-  if (state.phase === 'welcome') return <Welcome session={session} linkCode={linkCode} />;
+  if (state.phase === 'welcome') return <Welcome session={session} linkCode={linkCode} homeFirst={homeFirst} />;
   if (state.phase === 'history') return <Arriving session={session} />;
 
   let screen;

@@ -5,7 +5,7 @@
 //! client shows them as "messaggio non supportato" instead of failing.
 
 use serde::{Deserialize, Serialize};
-use trillo_protocol::api::BlobId;
+use trillo_protocol::api::{BlobId, Notify};
 
 /// A message identifier chosen by the sender, unique in the conversation.
 /// Replies, reactions, votes and edits point at it.
@@ -184,6 +184,33 @@ impl Content {
         }
     }
 
+    /// What the phones that have Trillo closed are told about this
+    /// message: the one thing about it the server gets to know. Nothing,
+    /// for what changes another message or makes no noise.
+    pub fn notify(&self) -> Option<Notify> {
+        match self.body {
+            Body::Text { .. }
+            | Body::File { .. }
+            | Body::Voice { .. }
+            | Body::Sticker { .. }
+            | Body::Poll { .. }
+            | Body::Event(_)
+            | Body::EventUpdate { .. }
+            | Body::EventCancel { .. } => Some(Notify::Message),
+            Body::Trillo => Some(Notify::Trillo),
+            Body::Call { video: false } => Some(Notify::Call),
+            Body::Call { video: true } => Some(Notify::VideoCall),
+            Body::Vote { .. }
+            | Body::Reaction { .. }
+            | Body::Rsvp { .. }
+            | Body::Edit { .. }
+            | Body::Delete { .. }
+            | Body::ChatMeta { .. }
+            | Body::Read { .. }
+            | Body::Unsupported => None,
+        }
+    }
+
     /// Plans, moves, calls off or answers an event.
     pub fn is_calendar(&self) -> bool {
         matches!(
@@ -224,6 +251,31 @@ pub fn new_message_id() -> MessageId {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_makes_noise_is_announced_to_closed_phones() {
+        let text = Body::Text {
+            text: "ciao".into(),
+            reply_to: None,
+            forwarded_from: None,
+        };
+        assert_eq!(Content::new(text).notify(), Some(Notify::Message));
+        assert_eq!(Content::new(Body::Trillo).notify(), Some(Notify::Trillo));
+        assert_eq!(
+            Content::new(Body::Call { video: true }).notify(),
+            Some(Notify::VideoCall)
+        );
+        for quiet in [
+            Body::Read { up_to: "m".into() },
+            Body::Reaction {
+                target: "m".into(),
+                emoji: "👍".into(),
+            },
+            Body::Delete { target: "m".into() },
+        ] {
+            assert_eq!(Content::new(quiet).notify(), None);
+        }
+    }
 
     #[test]
     fn round_trip_and_unknown_kinds() {

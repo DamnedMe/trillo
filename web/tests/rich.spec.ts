@@ -200,7 +200,8 @@ test('two phones exchange everything a chat can hold', async ({ browser, baseURL
   await expect(forwarded.locator('.forwarded')).toHaveText(`Inoltrato da ${annaName}`, { timeout: 30_000 });
 
   await anna.getByRole('button', { name: 'Torna alle chat' }).click();
-  await anna.locator('.chat-row').filter({ hasText: brunoName }).click();
+  // By its title: the group's row can still say "Hai aggiunto Bruno…" for a moment.
+  await anna.locator('.chat-row').filter({ has: anna.locator('b', { hasText: brunoName }) }).click();
   await longPress(anna, anna.locator('.turn.mine .bubble').filter({ hasText: 'ciao Bruno, ci sei?' }));
   await anna.getByRole('button', { name: 'Elimina per tutti' }).click();
   await anna.getByRole('dialog').getByRole('button', { name: 'Elimina per tutti' }).click();
@@ -208,7 +209,7 @@ test('two phones exchange everything a chat can hold', async ({ browser, baseURL
 
   // In the list, a long press pins a chat and silences it.
   await bruno.getByRole('button', { name: 'Torna alle chat' }).click();
-  await bruno.locator('.chat-row').filter({ hasText: annaName }).click({ button: 'right' });
+  await bruno.locator('.chat-row').filter({ has: bruno.locator('b', { hasText: annaName }) }).click({ button: 'right' });
   await bruno.getByRole('button', { name: 'Fissa in alto', exact: true }).click();
   await expect(bruno.locator('.chat-row').first()).toContainText(annaName);
   await expect(bruno.locator('.chat-row').first().getByRole('img', { name: 'Fissata in alto' })).toBeVisible();

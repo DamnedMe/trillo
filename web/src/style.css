@@ -1010,6 +1010,8 @@ a.button {
 /* ---- home ------------------------------------------------------------------------ */
 
 .widgets {
+  /* A widget that joins the strip must not push the others out of view. */
+  overflow-anchor: none;
   --wa: 0px;
   --wb: 10px;
   flex-shrink: 0;
@@ -1929,7 +1931,8 @@ a.button {
   color: var(--muted);
 }
 
-.device {
+.device,
+.fact-row {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -3197,4 +3200,75 @@ a.button {
   background: #15803d;
   color: #fff;
   font: 600 13px/1 Inter, system-ui, sans-serif;
+}
+
+/* ---- notifications and the Home Screen -------------------------------------------- */
+
+.steps,
+.facts {
+  list-style: none;
+  margin: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+}
+
+.steps {
+  padding: 8px;
+  gap: 2px;
+  border-radius: 26px;
+  background: var(--card-2);
+}
+
+.steps > li {
+  min-height: 56px;
+  padding: 6px 8px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.step-n {
+  flex-shrink: 0;
+  padding-right: 4px;
+  font-family: var(--display);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.facts {
+  padding: 0 6px;
+  gap: 10px;
+}
+
+.facts > li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.facts > li > svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--accent-text);
+}
+
+.first .facts {
+  padding: 0;
+}
+
+.sheet > .hint {
+  padding: 0 6px;
+}
+
+/* A step's words are read in full, on two lines if they must. */
+.steps .two-lines > b,
+.steps .two-lines > span {
+  white-space: normal;
+  overflow: visible;
 }

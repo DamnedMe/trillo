@@ -187,6 +187,15 @@ export interface Commands {
   /** Tells the chat that a call has started; answers the message's id. */
   announce_call: { args: { chat: string; video: boolean }; value: string };
   calls: { args: { limit?: number }; value: CallRecord[] };
+  /** The server's key for notifications (`applicationServerKey`, base64url). */
+  push_key: { args: object; value: string };
+  /**
+   * Where this phone wants its notifications: the browser's subscription.
+   * Sent again whenever a chat is silenced or not any more: the engine
+   * adds the list of silenced chats, for which the server sends none.
+   */
+  push_subscribe: { args: { endpoint: string; p256dh: string; auth: string }; value: null };
+  push_unsubscribe: { args: object; value: null };
 }
 
 export type CommandName = keyof Commands;
@@ -232,7 +241,9 @@ export type Request =
   | { id: number; kind: 'selftest'; server?: string }
   | { id: number; kind: 'call'; command: { cmd: CommandName } & object }
   | { id: number; kind: 'upload'; command: { cmd: UploadName } & object; data: ArrayBuffer }
-  | { id: number; kind: 'bytes'; command: { cmd: FetchName } & object };
+  | { id: number; kind: 'bytes'; command: { cmd: FetchName } & object }
+  /** Closes (`false`) or reopens the live connection, see `EngineClient.listenLive`. */
+  | { id: number; kind: 'live'; on: boolean };
 
 export type Reply =
   | { id: number; ok: true; value: unknown }

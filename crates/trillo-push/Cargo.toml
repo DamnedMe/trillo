@@ -1,0 +1,19 @@
+[package]
+name = "trillo-push"
+description = "Web Push for Trillo's phones: seals a notification for one browser (RFC 8291) and signs the sender's pass (VAPID, RFC 8292). No I/O, no clock and no random numbers of its own, so it runs in the Cloudflare Worker and is tested on any machine."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The versions the MLS library already brings in: nothing new to audit.
+p256 = { version = "0.13", default-features = false, features = ["arithmetic", "ecdh", "ecdsa"] }
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
+hkdf.workspace = true
+sha2.workspace = true
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

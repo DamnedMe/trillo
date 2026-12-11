@@ -1,6 +1,6 @@
 # ADR 013 · Trillo sul telefono: lo stesso motore, dentro il browser
 
-**Stato:** accettata (dicembre 2026). Descrive le tappe 2, 3, 5 e 6 della fase 7; le tappe seguenti la completeranno.
+**Stato:** accettata (dicembre 2026). Descrive le tappe 2, 3, 5 e 6 della fase 7. La tappa 7 (notifiche e icona sulla Home) è nell'[ADR 015](015-notifiche.md); resta la tappa 8, l'APK per Android.
 
 **Contesto.** Il team vuole Trillo anche sul telefono, iPhone e Android. Su iPhone non esiste un file da
 installare come l'APK: fuori dall'App Store resta solo la web app. Si è deciso quindi di fare una **web app**
@@ -115,7 +115,7 @@ dall'app per computer, che collega il telefono all'account e gli passa la cronol
     - **Squillo.** Un messaggio `call` arrivato da meno di 40 secondi fa comparire in alto, su qualunque
       schermata, chi chiama con "Rispondi" e "Non ora" (e una vibrazione dove il telefono lo permette). Come sul
       computer, "Non disturbare" lo zittisce e una chat silenziata no. Con la pagina chiusa non squilla niente:
-      gli avvisi sono la tappa 7.
+      arriva una notifica (tappa 7, [ADR 015](015-notifiche.md)).
     - **Schermata.** In grande chi parla (o uno schermo condiviso dal computer, o chi si è toccato tra le
       miniature); microfono, fotocamera, cambio tra fotocamera davanti e dietro, uscita. Il "indietro" del
       telefono riduce la chiamata a una striscia verde in cima a ogni schermata, da cui si torna.

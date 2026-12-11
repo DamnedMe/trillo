@@ -114,7 +114,7 @@ jobs:
           release() { cargo run -q -p trillo-update --features cli --bin trillo-release -- "$@"; }
           export TRILLO_UPDATE_SECRET=prova-ci-aggiornamenti-0123456789
           npx --yes wrangler@4 dev --port 8787 --var "TRILLO_UPDATE_PUBKEY:$(release pubkey)" \
-            --var "LIVEKIT_URL:ws://127.0.0.1:7880" > wrangler.log 2>&1 &
+            --var "LIVEKIT_URL:ws://127.0.0.1:7880" --var "TRILLO_PUSH_LOCAL:1" > wrangler.log 2>&1 &
           for i in $(seq 1 90); do curl -sf http://127.0.0.1:8787/health && break; sleep 2; done
           TRILLO_TEST_SERVER=http://127.0.0.1:8787 TRILLO_TEST_SECRET=prova-ci \
             cargo test -p trillo-core --test server -- --nocapture || { cat wrangler.log; exit 1; }

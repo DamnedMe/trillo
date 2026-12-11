@@ -7,6 +7,8 @@ import { words, type Session, type State } from '../session';
 import { currentTheme, setTheme, type Theme } from '../theme';
 import { Avatar } from '../ui/avatar';
 import { Icon } from '../ui/icons';
+import { Sheet } from '../ui/sheet';
+import { PushAsk, pushLine } from './notify';
 
 const STATUSES: { presence: Presence; label: string; desc: string; dot: string }[] = [
   { presence: 'automatic', label: 'Automatico', desc: 'in base alla tua attività', dot: 'online' },
@@ -36,6 +38,13 @@ export function Settings({ session, state, back }: { session: Session; state: St
   const [error, setError] = useState('');
   const [sure, setSure] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [pushTrouble, setPushTrouble] = useState('');
+  const push = pushLine(state);
+  const stopPush = () => {
+    setPushTrouble('');
+    session.disablePush().catch((failure: unknown) => setPushTrouble(`Non riesco a spegnerle: ${words(failure)}`));
+  };
 
   useEffect(() => {
     session.loadDevices().catch(() => {
@@ -161,6 +170,45 @@ export function Settings({ session, state, back }: { session: Session; state: St
           </div>
         </section>
 
+        <section class="card block" aria-label="Notifiche">
+          <h2 class="label">Notifiche</h2>
+          <div class="fact-row">
+            <span class={`tile${state.push === 'on' ? ' accent' : ''}`}>
+              <Icon name={state.push === 'on' ? 'bell' : 'mute'} size={19} />
+            </span>
+            <span class="two-lines">
+              <b>{push.title}</b>
+              <span>{push.desc}</span>
+            </span>
+          </div>
+          {state.push === 'on' && (
+            <p class="hint">
+              Una notifica dice chi ti scrive, non cosa. Con lo stato «Non disturbare» non ne arrivano; da una chat
+              silenziata arrivano solo chiamate e trilli.
+            </p>
+          )}
+          {pushTrouble && (
+            <p class="warning" role="alert">
+              {pushTrouble}
+            </p>
+          )}
+          {state.push === 'on' && (
+            <button type="button" class="wide quiet press" onClick={stopPush}>
+              Spegni le notifiche su questo telefono
+            </button>
+          )}
+          {state.push === 'off' && (
+            <button type="button" class="wide soft press" onClick={() => setAsking(true)}>
+              Attiva le notifiche
+            </button>
+          )}
+          {(state.push === 'needs-home' || state.push === 'blocked') && (
+            <button type="button" class="wide soft press" onClick={() => setAsking(true)}>
+              {state.push === 'blocked' ? 'Come sbloccarle' : 'Come averle'}
+            </button>
+          )}
+        </section>
+
         <section class="card block" aria-label="Dispositivi collegati">
           <h2 class="label">Dispositivi collegati</h2>
           {devices === null && <p class="hint">Leggo l'elenco…</p>}
@@ -217,6 +265,11 @@ export function Settings({ session, state, back }: { session: Session; state: St
           </a>
         </section>
       </div>
+      {asking && (
+        <Sheet title="Notifiche" close={() => setAsking(false)}>
+          <PushAsk session={session} state={state} done={() => setAsking(false)} />
+        </Sheet>
+      )}
     </main>
   );
 }

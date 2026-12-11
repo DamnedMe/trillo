@@ -5,7 +5,10 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 
 import type { StartFailure } from '../engine/protocol';
 import { words, type Session } from '../session';
-import { Logo } from '../ui/icons';
+import { codeIn, linkAddress, markTried } from '../home';
+import { isIos, isStandalone } from '../push';
+import { Icon, Logo } from '../ui/icons';
+import { HomeSteps, PushFacts } from './notify';
 
 /** How this device is called in the list of devices. */
 function deviceName(): string {
@@ -67,25 +70,73 @@ export function Broken({ broken }: { broken: { failure?: StartFailure; message: 
 type Step =
   | { name: 'intro'; note?: string }
   | { name: 'form' }
-  | { name: 'linking' }
+  /** An iPhone in a browser tab: how to put Trillo on the Home Screen. */
+  | { name: 'home' }
+  /** Added: what to do now, and the code to carry over by hand if need be. */
+  | { name: 'home-done' }
+  /** In the app on the Home Screen: the code copied in Safari goes here. */
+  | { name: 'paste' }
+  | { name: 'linking'; code: string }
   | { name: 'code'; digits: string }
   | { name: 'refused' };
 
-export function Welcome({ session, linkCode }: { session: Session; linkCode: string | null }) {
-  const [step, setStep] = useState<Step>(linkCode ? { name: 'linking' } : { name: 'intro' });
+export function Welcome({
+  session,
+  linkCode,
+  homeFirst,
+}: {
+  session: Session;
+  linkCode: string | null;
+  homeFirst: boolean;
+}) {
+  const [step, setStep] = useState<Step>(
+    homeFirst ? { name: 'home' } : linkCode ? { name: 'linking', code: linkCode } : { name: 'intro' },
+  );
+  const [copied, setCopied] = useState(false);
+  const [pasted, setPasted] = useState('');
+  // On an iPhone, the app on the Home Screen: a code scanned with the
+  // camera opens Safari, and comes here by copy and paste.
+  const fromIcon = isIos() && isStandalone();
 
-  // With a code from the computer's QR, the link starts by itself.
+  // With a code (from the computer's QR, or pasted), the link starts by itself.
+  const linking = step.name === 'linking' ? step.code : null;
   useEffect(() => {
-    if (!linkCode) return;
-    session.linkBegin(linkCode, deviceName()).then(
+    if (!linking) return;
+    markTried(linking);
+    session.linkBegin(linking, deviceName()).then(
       (digits) => setStep({ name: 'code', digits }),
       (error: unknown) =>
         setStep({
           name: 'intro',
-          note: `Il codice inquadrato non vale più (${words(error)}). Sul computer chiedi un «Nuovo codice» e inquadralo.`,
+          note: `Il codice non vale più (${words(error)}). Sul computer chiedi un «Nuovo codice»${
+            fromIcon ? ', inquadralo, copialo e incollalo qui.' : ' e inquadralo.'
+          }`,
         }),
     );
-  }, [linkCode, session]);
+  }, [linking, session]);
+
+  /** Leaves the Home Screen for later: Trillo stays in this browser tab. */
+  const stayInTab = () => {
+    history.replaceState(null, '', location.pathname + location.search);
+    setStep(linkCode ? { name: 'linking', code: linkCode } : { name: 'intro' });
+  };
+  const copyCode = () => {
+    if (!linkCode) return;
+    navigator.clipboard.writeText(linkAddress(linkCode)).then(
+      () => setCopied(true),
+      () => setCopied(false),
+    );
+  };
+  const usePasted = (text: string) => {
+    const code = codeIn(text);
+    if (code) setStep({ name: 'linking', code });
+    else setPasted(text);
+  };
+  const pasteFromPhone = () => {
+    // The phone asks the person before handing over what was copied.
+    navigator.clipboard?.readText().then(usePasted, () => {});
+  };
+  const pastedCode = codeIn(pasted);
 
   // Then the phone waits for the computer's answer.
   const waiting = step.name === 'code';
@@ -123,11 +174,17 @@ export function Welcome({ session, linkCode }: { session: Session; linkCode: str
           <p>
             Per avere qui le tue chat, apri Trillo sul computer, clicca sul tuo profilo in alto a destra, scegli
             «Telefono e dispositivi» e inquadra il codice con la fotocamera.
+            {fromIcon && ' Si apre Safari: lì tocca «Copia il codice», poi torna qui e incollalo.'}
           </p>
           {step.note && (
             <p class="warning" role="alert">
               {step.note}
             </p>
+          )}
+          {fromIcon && (
+            <button type="button" class="wide primary press" onClick={() => setStep({ name: 'paste' })}>
+              Incolla il codice
+            </button>
           )}
           <button type="button" class="wide soft press" onClick={() => setStep({ name: 'form' })}>
             Entra con il codice del team
@@ -138,6 +195,92 @@ export function Welcome({ session, linkCode }: { session: Session; linkCode: str
         </section>
       )}
       {step.name === 'form' && <SignUp session={session} back={() => setStep({ name: 'intro' })} />}
+      {step.name === 'home' && (
+        <section class="card first pop">
+          <Logo size={56} />
+          <h1>Trillo sul tuo iPhone</h1>
+          <p>Aggiungilo alla schermata Home: si apre a tutto schermo come un'app e può mandarti notifiche e trilli.</p>
+          <HomeSteps last={linkCode ? 'Il collegamento riparte da lì' : 'Da lì colleghi il telefono'} />
+          <p class="hint">Niente App Store e nessun costo. Si aggiorna da sola.</p>
+          <button type="button" class="wide primary press" onClick={() => setStep({ name: 'home-done' })}>
+            Fatto, l'ho aggiunta
+          </button>
+          <button type="button" class="wide quiet press" onClick={stayInTab}>
+            Continua in Safari, senza notifiche
+          </button>
+        </section>
+      )}
+      {step.name === 'home-done' && (
+        <section class="card first pop">
+          <Logo size={56} />
+          <h1>Ora apri Trillo dalla nuova icona</h1>
+          <p>
+            {linkCode
+              ? 'Il collegamento riparte da lì: questa pagina di Safari la puoi chiudere.'
+              : 'Da lì colleghi il telefono: questa pagina di Safari la puoi chiudere.'}
+          </p>
+          {linkCode && (
+            <>
+              <p class="fine">
+                Se l'icona ti chiede il codice, copialo da qui e incollalo lì. Vale cinque minuti da quando è comparso
+                sul computer: se è scaduto, chiedine uno nuovo e inquadralo.
+              </p>
+              <button type="button" class="wide soft press" onClick={copyCode}>
+                <Icon name={copied ? 'check' : 'copy'} size={18} />
+                {copied ? 'Codice copiato' : 'Copia il codice'}
+              </button>
+            </>
+          )}
+          <button type="button" class="wide quiet press" onClick={() => setStep({ name: 'home' })}>
+            Rivedi i passi
+          </button>
+        </section>
+      )}
+      {step.name === 'paste' && (
+        <form
+          class="card first pop"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (pastedCode) setStep({ name: 'linking', code: pastedCode });
+          }}
+        >
+          <Logo size={56} />
+          <h1>Incolla il codice</h1>
+          <p>
+            Inquadra il codice del computer con la fotocamera: si apre Safari. Lì tocca «Fatto, l'ho aggiunta», poi
+            «Copia il codice», e torna qui.
+          </p>
+          <label class="field">
+            <span>Codice di collegamento</span>
+            <input
+              value={pasted}
+              onInput={(e) => setPasted(e.currentTarget.value)}
+              placeholder="Tieni premuto e scegli Incolla"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck={false}
+              enterkeyhint="go"
+            />
+          </label>
+          {pasted.trim() !== '' && !pastedCode && (
+            <p class="warning" role="alert">
+              Questo non è un codice di collegamento: copialo di nuovo dalla pagina di Safari.
+            </p>
+          )}
+          {pastedCode ? (
+            <button type="submit" class="wide primary press">
+              Collega questo telefono
+            </button>
+          ) : (
+            <button type="button" class="wide primary press" onClick={pasteFromPhone}>
+              Incolla
+            </button>
+          )}
+          <button type="button" class="wide quiet press" onClick={() => setStep({ name: 'intro' })}>
+            Indietro
+          </button>
+        </form>
+      )}
       {step.name === 'linking' && (
         <section class="card first pop" aria-busy="true">
           <Logo size={56} />
@@ -306,6 +449,22 @@ export function Arriving({ session }: { session: Session }) {
     });
   };
 
+  // Asked here, at the end of the link, where it is expected; whoever
+  // says "later" finds it in the settings.
+  const canAsk = session.state.push === 'off';
+  const withPush = () => {
+    setLeaving(true);
+    setTrouble('');
+    // Straight from the tap: the phone shows its question only then.
+    session.enablePush().then(
+      () => open(false),
+      (error: unknown) => {
+        setLeaving(false);
+        setTrouble(`Non riesco ad attivare le notifiche: ${words(error)} Puoi farlo più tardi dalle impostazioni.`);
+      },
+    );
+  };
+
   if (came) {
     return (
       <main class="app center">
@@ -319,14 +478,32 @@ export function Arriving({ session }: { session: Session }) {
                 }.`
               : 'Questo telefono è collegato al tuo account.'}
           </p>
+          {canAsk && (
+            <>
+              <p>Attiva le notifiche per ricevere messaggi, chiamate e trilli anche a schermo spento.</p>
+              <PushFacts />
+            </>
+          )}
           {trouble && (
             <p class="warning" role="alert">
               {trouble}
             </p>
           )}
-          <button type="button" class="wide press" disabled={leaving} onClick={() => open(false)}>
-            Apri Trillo
-          </button>
+          {canAsk ? (
+            <>
+              <button type="button" class="wide primary press" disabled={leaving} onClick={withPush}>
+                <Icon name="bell" size={18} />
+                Attiva le notifiche
+              </button>
+              <button type="button" class="wide quiet press" disabled={leaving} onClick={() => open(false)}>
+                Più tardi
+              </button>
+            </>
+          ) : (
+            <button type="button" class="wide press" disabled={leaving} onClick={() => open(false)}>
+              Apri Trillo
+            </button>
+          )}
         </section>
       </main>
     );

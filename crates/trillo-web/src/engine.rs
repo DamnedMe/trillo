@@ -158,6 +158,19 @@ pub enum Command {
         #[serde(default)]
         limit: Option<u32>,
     },
+    /// The server's key for notifications: what the browser's
+    /// `PushManager.subscribe` wants as `applicationServerKey`.
+    PushKey,
+    /// Where this phone wants its notifications: the three fields of the
+    /// browser's subscription. To be sent again when a chat is silenced or
+    /// not any more: the list of silenced chats goes with it.
+    PushSubscribe {
+        endpoint: String,
+        p256dh: String,
+        auth: String,
+    },
+    /// No more notifications for this phone.
+    PushUnsubscribe,
 }
 
 /// What the page can ask together with bytes of its own
@@ -521,6 +534,19 @@ impl Engine {
             }
             Command::AnnounceCall { chat, video } => {
                 Ok(json!(self.client()?.send(&chat, Body::Call { video })?.id))
+            }
+            Command::PushKey => Ok(json!(self.client()?.push_key()?)),
+            Command::PushSubscribe {
+                endpoint,
+                p256dh,
+                auth,
+            } => {
+                self.client()?.subscribe_push(&endpoint, &p256dh, &auth)?;
+                Ok(Value::Null)
+            }
+            Command::PushUnsubscribe => {
+                self.client()?.unsubscribe_push()?;
+                Ok(Value::Null)
             }
             Command::Calls { limit } => {
                 let calls: Vec<Value> = self

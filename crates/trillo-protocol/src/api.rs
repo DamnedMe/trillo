@@ -60,6 +60,13 @@ pub const HISTORY_PATH: &str = "/api/v1/history";
 /// How long a history nobody collected is kept, in milliseconds.
 pub const HISTORY_LIFETIME_MS: i64 = 24 * 3600 * 1000;
 
+/// A phone's notifications (web push). `GET`: the key a browser subscribes
+/// with ([`PushKey`]). `PUT`: this device's subscription
+/// ([`PushSubscription`]). `DELETE`: no more notifications for this device.
+pub const PUSH_PATH: &str = "/api/v1/push";
+/// The most conversations one device may keep silenced on the server.
+pub const MAX_PUSH_MUTED: usize = 500;
+
 /// Largest encrypted file the server accepts, in bytes.
 pub const MAX_BLOB_SIZE: usize = 50 * 1024 * 1024;
 
@@ -351,6 +358,49 @@ pub struct SendMessage {
     pub add_members: Vec<UserId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub remove_members: Vec<UserId>,
+    /// Whether the phones that have Trillo closed should be told, and of
+    /// what. The server cannot read the message, so the sender says this
+    /// much in clear; nothing, for what makes no noise (a reaction, a
+    /// vote, "read").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify: Option<Notify>,
+}
+
+/// What a notification is about, see [`SendMessage::notify`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Notify {
+    Message,
+    Trillo,
+    Call,
+    VideoCall,
+    /// A kind this server does not know yet: told as a message.
+    #[serde(other)]
+    Other,
+}
+
+/// The key a browser subscribes to notifications with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushKey {
+    /// The server's public key (P-256, uncompressed, `base64url`): the
+    /// `applicationServerKey` of `PushManager.subscribe`.
+    pub key: String,
+}
+
+/// Where a device wants its notifications: what its browser's
+/// `PushManager.subscribe` gave, as its `toJSON` writes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PushSubscription {
+    /// The address at the browser's push service.
+    pub endpoint: String,
+    /// The browser's public key and secret (`base64url`), with which the
+    /// server seals each notification: the push service cannot read them.
+    pub p256dh: String,
+    pub auth: String,
+    /// Conversations this device has silenced: no notification for their
+    /// messages (a call or a trillo still comes through).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub muted: Vec<ChatId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -498,9 +548,11 @@ mod tests {
             welcome_to: vec![],
             add_members: vec![],
             remove_members: vec![],
+            notify: None,
         };
         let json = serde_json::to_string(&msg).unwrap();
         assert!(!json.contains("welcome"), "{json}");
+        assert!(!json.contains("notify"), "{json}");
         assert_eq!(serde_json::from_str::<SendMessage>(&json).unwrap(), msg);
         let with = SendMessage {
             welcome: Some(vec![9, 9]),

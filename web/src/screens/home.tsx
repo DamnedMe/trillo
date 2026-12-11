@@ -1,7 +1,7 @@
 // The home: one widget at a time, the list of chats, and at the bottom
 // the row with Trillo's mark, the three sections and my own avatar.
 
-import { useMemo, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 
 import type { Route } from '../app';
 import type { Chat, User } from '../engine/protocol';
@@ -13,6 +13,7 @@ import { Icon, Logo } from '../ui/icons';
 import { Choice, Sheet } from '../ui/sheet';
 import { Calendar } from './calendar';
 import { CallList } from './calls';
+import { PushAsk } from './notify';
 
 export type Tab = 'chat' | 'calls' | 'calendar';
 const TABS: Tab[] = ['chat', 'calls', 'calendar'];
@@ -40,7 +41,7 @@ export function Home({ session, state, tab, onTab, go }: Props) {
 
   return (
     <main class="app home">
-      {tab === 'chat' && <Widgets state={state} onTab={onTab} />}
+      {tab === 'chat' && <Widgets session={session} state={state} onTab={onTab} />}
       {tab === 'chat' && <ChatList session={session} state={state} go={go} unread={unread} trilli={trilli} />}
       {tab === 'calls' && <CallList session={session} state={state} />}
       {tab === 'calendar' && <Calendar session={session} state={state} />}
@@ -115,14 +116,44 @@ export function Home({ session, state, tab, onTab, go }: Props) {
 
 // ---- widgets --------------------------------------------------------------
 
-function Widgets({ state, onTab }: { state: State; onTab: (tab: Tab) => void }) {
+/** Set when the person said "later" to notifications: the home stops asking. */
+const PUSH_LATER = 'trillo-notifiche-dopo';
+
+function saidLater(): boolean {
+  try {
+    return localStorage.getItem(PUSH_LATER) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function Widgets({ session, state, onTab }: { session: Session; state: State; onTab: (tab: Tab) => void }) {
   const [at, setAt] = useState(0);
   const strip = useRef<HTMLDivElement>(null);
+  const [later, setLater] = useState(saidLater);
+  const [asking, setAsking] = useState(false);
   const me = state.account?.user_id;
   const others = state.users.filter((user) => user.id !== me);
   const online = others.filter((user) => isOnline(user.presence));
   const event = state.nextEvent;
-  const count = 2;
+  // Until notifications are on (or the person says "later"), the first
+  // widget is the way to them.
+  const ask = !later && (state.push === 'off' || state.push === 'needs-home');
+  const count = ask ? 3 : 2;
+  // The question shows itself: when it comes (a moment after the home,
+  // once the phone has said whether it can), the strip starts from it.
+  useLayoutEffect(() => {
+    if (ask) strip.current?.scrollTo({ left: 0, behavior: 'instant' });
+  }, [ask]);
+  const notNow = () => {
+    try {
+      localStorage.setItem(PUSH_LATER, '1');
+    } catch {
+      // No storage: it asks again at the next visit.
+    }
+    setLater(true);
+    setAsking(false);
+  };
 
   // Crisp at rest; while it moves, each widget fades at the line the cards
   // below are aligned to.
@@ -140,6 +171,17 @@ function Widgets({ state, onTab }: { state: State; onTab: (tab: Tab) => void }) 
   return (
     <>
       <div class="widgets" role="group" aria-label="Widget, scorri di lato" ref={strip} onScroll={onScroll}>
+        {ask && (
+          <button type="button" class="glass widget press" onClick={() => setAsking(true)}>
+            <span class="two-lines">
+              <span>{state.push === 'off' ? 'Notifiche spente' : 'Trillo sul tuo iPhone'}</span>
+              <b class="display">{state.push === 'off' ? 'Attivale per non perdere nulla' : 'Aggiungilo alla schermata Home'}</b>
+            </span>
+            <span class="tile accent">
+              <Icon name={state.push === 'off' ? 'bell' : 'add_box'} size={19} />
+            </span>
+          </button>
+        )}
         <button type="button" class="glass widget press" onClick={() => onTab('calendar')}>
           <span class="two-lines">
             <span>{event ? startsIn(event.info.start_ms, event.info.end_ms) : 'Calendario'}</span>
@@ -175,6 +217,11 @@ function Widgets({ state, onTab }: { state: State; onTab: (tab: Tab) => void }) 
           <span key={i} class={i === at ? 'on' : ''} />
         ))}
       </div>
+      {asking && (
+        <Sheet title="Notifiche" close={() => setAsking(false)}>
+          <PushAsk session={session} state={state} done={() => setAsking(false)} later={notNow} />
+        </Sheet>
+      )}
     </>
   );
 }

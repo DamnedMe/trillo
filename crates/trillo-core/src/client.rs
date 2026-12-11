@@ -15,8 +15,8 @@ use trillo_protocol::{
     Presence,
     api::{
         ChatId, ChatKind, ClaimLink, DeviceId, DeviceInfo, Event, EventBody, LinkOutcome,
-        LinkStatus, MAX_BLOB_SIZE, MessageKind, RegisterRequest, SendMessage, UpdateMe,
-        UploadKeyPackages, UserId,
+        LinkStatus, MAX_BLOB_SIZE, MAX_PUSH_MUTED, MessageKind, PushSubscription, RegisterRequest,
+        SendMessage, UpdateMe, UploadKeyPackages, UserId,
     },
 };
 
@@ -368,6 +368,37 @@ impl Client {
 
     pub fn set_muted(&self, chat: &str, muted: bool) -> ClientResult<()> {
         Ok(self.store.set_muted(chat, muted)?)
+    }
+
+    // ---- notifications (a phone's web push) -----------------------------
+
+    /// The key this device's browser subscribes to notifications with.
+    pub fn push_key(&self) -> ClientResult<String> {
+        Ok(self.api.push_key()?.key)
+    }
+
+    /// Tells the server where this device wants its notifications (what
+    /// the browser's `PushManager.subscribe` gave), with the chats silenced
+    /// here: the server sends none for those. To be called again whenever
+    /// a chat is silenced or not any more.
+    pub fn subscribe_push(&self, endpoint: &str, p256dh: &str, auth: &str) -> ClientResult<()> {
+        let muted = self
+            .chats()?
+            .into_iter()
+            .filter(|chat| chat.muted)
+            .map(|chat| chat.id)
+            .take(MAX_PUSH_MUTED)
+            .collect();
+        Ok(self.api.subscribe_push(&PushSubscription {
+            endpoint: endpoint.to_string(),
+            p256dh: p256dh.to_string(),
+            auth: auth.to_string(),
+            muted,
+        })?)
+    }
+
+    pub fn unsubscribe_push(&self) -> ClientResult<()> {
+        Ok(self.api.unsubscribe_push()?)
     }
 
     // ---- sync --------------------------------------------------------------
@@ -1110,6 +1141,7 @@ impl Client {
                     welcome_to,
                     add_members: add,
                     remove_members: remove,
+                    notify: None,
                 },
             );
             match sent {
@@ -1150,6 +1182,7 @@ impl Client {
                 welcome_to: vec![],
                 add_members: vec![],
                 remove_members: vec![],
+                notify: content.notify(),
             },
         )?;
         let me = self.me().to_string();

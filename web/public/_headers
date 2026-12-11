@@ -4,9 +4,11 @@
 # WebAssembly included, and may talk only to this server, plus the calls:
 # a secure WebSocket to the media server (LiveKit), and LiveKit Cloud's
 # list of regions, which lets a call move to another region when one is
-# down. No frames, no forms, no plugins.
+# down. No frames, no forms, no plugins. The manifest may also be one the
+# page writes itself (`data:`): on an iPhone it makes the Home Screen icon
+# start from the link code, see `src/home.ts`.
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' wss: https://*.livekit.cloud; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' wss: https://*.livekit.cloud; worker-src 'self'; manifest-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Cross-Origin-Opener-Policy: same-origin
@@ -15,3 +17,8 @@
 # Vite names these files after their content: they never change.
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
+
+# The service worker (notifications) is asked for again at every visit, so
+# that a new version of it is never held back by a copy the phone kept.
+/sw.js
+  Cache-Control: no-cache

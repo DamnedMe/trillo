@@ -9,6 +9,7 @@
 //! Every SQL read-check-write below runs without an `.await` in between, so
 //! the Workers runtime never interleaves two requests inside it.
 
+mod push;
 mod updates;
 
 use sha2::{Digest, Sha256};
@@ -52,6 +53,9 @@ impl DurableObject for Team {
             && text == "ping"
         {
             ws.send_with_str("pong")?;
+            // When this device last spoke: one that has gone silent gets
+            // a notification instead (see `push.rs`).
+            let _ = ws.serialize_attachment(now_ms() as f64);
         }
         Ok(())
     }
@@ -107,7 +111,7 @@ impl Team {
 
     fn migrate(&self) -> Result<()> {
         let sql = self.sql();
-        let all = [SCHEMA, updates::SCHEMA].concat();
+        let all = [SCHEMA, updates::SCHEMA, push::SCHEMA].concat();
         for stmt in all.split(';').map(str::trim).filter(|s| !s.is_empty()) {
             sql.exec(stmt, None)?;
         }
@@ -229,6 +233,18 @@ impl Team {
                 self.store_blob(&caller, bytes)
             }
             (Method::Get, ["api", "v1", "blobs", id]) => self.load_blob(id),
+            (Method::Get, ["api", "v1", "push"]) => self.push_key(),
+            (Method::Put, ["api", "v1", "push"]) => {
+                // Where its notifications open: the address this device
+                // reached the server at.
+                let origin = req.url()?.origin().ascii_serialization();
+                let body: PushSubscription = json_body(&mut req).await?;
+                self.subscribe_push(&caller, &origin, body)
+            }
+            (Method::Delete, ["api", "v1", "push"]) => {
+                self.unsubscribe_push(&caller.device)?;
+                Ok(Response::empty()?)
+            }
             (Method::Get, ["api", "v1", "updates"]) => self.latest_update(),
             (Method::Get, ["api", "v1", "updates", "files", sha]) => self.update_file(sha),
             _ => Err(ApiError(404, "indirizzo sconosciuto")),
@@ -603,6 +619,7 @@ impl Team {
         }
         sql.exec("DELETE FROM devices WHERE id = ?", vec![device.into()])?;
         self.drop_history(device)?;
+        self.unsubscribe_push(device)?;
         for ws in self.state.get_websockets_with_tag(&format!("d:{device}")) {
             let _ = ws.close(Some(4001), Some("dispositivo scollegato"));
         }
@@ -1006,6 +1023,11 @@ impl Team {
                 )?;
             }
         }
+        if body.kind == MessageKind::Application
+            && let Some(about) = body.notify
+        {
+            self.notify(caller, chat, info.kind, about);
+        }
         ok_json(&Sent {
             seq: seq as u64,
             epoch,
@@ -1121,6 +1143,7 @@ impl Team {
                 &format!("d:{}", caller.device),
             ],
         );
+        let _ = pair.server.serialize_attachment(now_ms() as f64);
         Ok(Response::from_websocket(pair.client)?)
     }
 

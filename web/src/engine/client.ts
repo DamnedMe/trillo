@@ -99,6 +99,15 @@ export class EngineClient {
     return this.ask({ kind: 'bytes', command: { cmd, ...args } }) as Promise<ArrayBuffer>;
   }
 
+  /**
+   * Opens or closes the engine's live connection to the server. Closed
+   * (Trillo is not on screen), the server reaches this phone with
+   * notifications; opened again, the engine catches up at once.
+   */
+  listenLive(on: boolean): Promise<void> {
+    return this.ask({ kind: 'live', on }) as Promise<void>;
+  }
+
   /** Stops the engine for good: its files are closed and let go. */
   stop(): void {
     this.worker.terminate();

@@ -177,6 +177,24 @@ impl Api {
         self.get(DEVICES_PATH)
     }
 
+    /// The key a browser subscribes to notifications with.
+    pub fn push_key(&self) -> ApiResult<PushKey> {
+        self.get(PUSH_PATH)
+    }
+
+    /// Where this device wants its notifications.
+    pub fn subscribe_push(&self, subscription: &PushSubscription) -> ApiResult<()> {
+        let body = encode(subscription)?;
+        self.authed(Method::Put, PUSH_PATH, Some((JSON, &body)), JSON_LIMIT)?;
+        Ok(())
+    }
+
+    /// No more notifications for this device.
+    pub fn unsubscribe_push(&self) -> ApiResult<()> {
+        self.authed(Method::Delete, PUSH_PATH, None, JSON_LIMIT)?;
+        Ok(())
+    }
+
     pub fn remove_device(&self, device: &str) -> ApiResult<()> {
         self.authed(Method::Delete, &device_path(device), None, JSON_LIMIT)?;
         Ok(())
