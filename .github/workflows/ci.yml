@@ -78,6 +78,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libxkbcommon-dev libwayland-dev libfontconfig-dev libudev-dev libv4l-dev libasound2-dev
       - run: cargo fmt --all --check
+      # LiveKit compiled without TLS cannot reach a wss:// server: every call
+      # from the PC ended at once with "TLS support not compiled in" (0.4.1).
+      - name: Le chiamate del PC sanno usare TLS
+        run: |
+          if ! cargo tree -p trillo-desktop -e normal,features -i tokio-tungstenite | grep 'feature "__rustls-tls"' > /dev/null; then
+            echo "::error::LiveKit è compilato senza TLS: le chiamate dal PC non partirebbero"
+            exit 1
+          fi
       - run: cargo clippy --workspace --all-targets --no-default-features --features trillo-desktop/camera,trillo-desktop/sound,trillo-update/cli -- -D warnings
       - run: cargo test --workspace --no-default-features --features trillo-desktop/camera,trillo-desktop/sound,trillo-update/cli
       # The builds start together with these checks instead of after them.
