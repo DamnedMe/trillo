@@ -173,6 +173,7 @@ export interface Commands {
   send_text: { args: { chat: string; text: string }; value: string };
   send_trillo: { args: { chat: string }; value: string };
   set_presence: { args: { presence: Presence; status?: string }; value: null };
+  remove_photo: { args: object; value: null };
   next_event: { args: object; value: CalendarEvent | null };
   mark_read: { args: { chat: string }; value: null };
   send: { args: { chat: string; body: Body }; value: string };
@@ -200,11 +201,13 @@ export interface Commands {
 
 export type CommandName = keyof Commands;
 
-/** The commands that travel with bytes of the page; each answers the message's id. */
+/** The commands that travel with bytes of the page; the sending ones answer the message's id. */
 export interface Uploads {
   send_file: { chat: string; name: string; mime?: string; caption?: string };
   /** The bytes are 16-bit samples, little endian, one channel, 16 kHz. */
   send_voice: { chat: string };
+  /** My profile photo: a small square JPEG the page already cut (answers nothing). */
+  set_photo: object;
 }
 
 export type UploadName = keyof Uploads;
@@ -214,6 +217,8 @@ export interface Fetches {
   file: { file: FileRef };
   /** A voice message as a WAV file. */
   voice: { file: FileRef };
+  /** A colleague's profile photo, by their `avatar`. */
+  photo: { avatar: string };
 }
 
 export type FetchName = keyof Fetches;

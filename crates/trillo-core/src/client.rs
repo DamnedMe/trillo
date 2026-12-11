@@ -1335,6 +1335,33 @@ impl Client {
         Ok(())
     }
 
+    /// Sets my profile photo (a small square JPEG or PNG the app already
+    /// cut and shrank), or takes it away with `None`. Like my name and
+    /// status line, the photo is for the whole team: it is kept on the
+    /// team's server as it is, not end-to-end encrypted.
+    pub fn set_photo(&self, picture: Option<&[u8]>) -> ClientResult<()> {
+        let avatar = match picture {
+            Some(bytes) => {
+                if bytes.is_empty() || bytes.len() > trillo_protocol::api::MAX_PHOTO_SIZE {
+                    return Err(ClientError::Other("la foto è troppo grande".into()));
+                }
+                Some(self.api.upload_blob(bytes)?.blob_id)
+            }
+            None => None,
+        };
+        let me = self.api.update_me(&UpdateMe {
+            avatar: Some(avatar),
+            ..Default::default()
+        })?;
+        self.store.save_user(&me)?;
+        Ok(())
+    }
+
+    /// The bytes of a profile photo (the `avatar` of a colleague).
+    pub fn photo(&self, avatar: &str) -> ClientResult<Vec<u8>> {
+        Ok(self.api.download_blob(avatar)?)
+    }
+
     /// The end-to-end key for a call in this chat.
     pub fn call_key(&self, chat: &str) -> ClientResult<[u8; CALL_KEY_LEN]> {
         Ok(self.mls.call_key(chat, chat)?)
