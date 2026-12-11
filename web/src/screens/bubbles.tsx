@@ -1,0 +1,440 @@
+// What one message looks like: text, a file or a picture, a voice
+// message, a sticker, a poll, a meeting.
+
+import { useEffect, useRef, useState } from 'preact/hooks';
+
+import type { FileRef, Message } from '../engine/protocol';
+import { clock } from '../format';
+import { durationLabel, isPicture, LARGEST_SHOWN, sizeLabel } from '../media';
+import type { Session, State } from '../session';
+import { Avatar } from '../ui/avatar';
+import { useLongPress, useSeen } from '../ui/hooks';
+import { Icon, PlayIcon, Ticks } from '../ui/icons';
+import { EventCard } from './events';
+
+// ---- voice ---------------------------------------------------------------------
+
+/** The voice message that plays, if one does, and how far it is. */
+export interface Player {
+  id: string | null;
+  loading: boolean;
+  /** From 0 to 1. */
+  progress: number;
+  toggle: (id: string, file: FileRef) => void;
+}
+
+/** One player for the whole conversation: a second voice stops the first. */
+export function usePlayer(session: Session, fail: (text: string) => void): Player {
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const [id, setId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [progress, setProgress] = useState(0);
+  // The one asked for last: a download that ends late must not start.
+  const wanted = useRef<string | null>(null);
+
+  useEffect(() => {
+    const element = new Audio();
+    audio.current = element;
+    const onTime = () => setProgress(element.duration > 0 ? element.currentTime / element.duration : 0);
+    const onEnd = () => {
+      wanted.current = null;
+      setId(null);
+      setProgress(0);
+    };
+    element.addEventListener('timeupdate', onTime);
+    element.addEventListener('ended', onEnd);
+    return () => {
+      element.pause();
+      element.removeEventListener('timeupdate', onTime);
+      element.removeEventListener('ended', onEnd);
+    };
+  }, []);
+
+  const toggle = (next: string, file: FileRef) => {
+    const element = audio.current;
+    if (!element) return;
+    element.pause();
+    if (wanted.current === next) {
+      wanted.current = null;
+      setId(null);
+      setLoading(false);
+      return;
+    }
+    wanted.current = next;
+    setId(next);
+    setProgress(0);
+    setLoading(true);
+    session.media
+      .url(file, 'voice')
+      .then(async (url) => {
+        if (wanted.current !== next) return;
+        element.src = url;
+        await element.play();
+        setLoading(false);
+      })
+      .catch((error: unknown) => {
+        if (wanted.current !== next) return;
+        wanted.current = null;
+        setId(null);
+        setLoading(false);
+        // A phone may refuse to play what took a moment to arrive: the
+        // message is here now, and the next tap plays it at once.
+        if (!(error instanceof DOMException && error.name === 'NotAllowedError')) {
+          fail('Il messaggio vocale non si è potuto scaricare: controlla la connessione e riprova.');
+        }
+      });
+  };
+
+  return { id, loading, progress, toggle };
+}
+
+function Voice({ message, mine, session, player }: { message: Message; mine: boolean; session: Session; player: Player }) {
+  const content = message.content;
+  const file = content.file!;
+  const box = useRef<HTMLDivElement>(null);
+  const seen = useSeen(box);
+  // A voice message is small: fetched as soon as it shows, it plays at the tap.
+  useEffect(() => {
+    if (seen) session.media.url(file, 'voice').catch(() => {});
+  }, [seen, file.blob]);
+
+  const playing = player.id === content.id;
+  const bars = content.waveform && content.waveform.length > 0 ? content.waveform : Array<number>(24).fill(90);
+  const reached = playing ? player.progress * bars.length : 0;
+  const duration = durationLabel(content.duration_ms ?? 0);
+  return (
+    <div class={`voice${mine ? ' on-ink' : ''}`} ref={box}>
+      <button
+        type="button"
+        class={`icon play press${playing && player.loading ? ' waiting' : ''}`}
+        aria-label={playing ? 'Ferma il messaggio vocale' : `Ascolta il messaggio vocale, ${duration}`}
+        onClick={() => player.toggle(content.id, file)}
+      >
+        <PlayIcon playing={playing} />
+      </button>
+      <span class="wave" aria-hidden="true">
+        {bars.map((bar, i) => (
+          <span key={i} class={i < reached ? 'done' : ''} style={{ height: `${4 + Math.round((bar / 255) * 22)}px` }} />
+        ))}
+      </span>
+      <span class="voice-time">{duration}</span>
+    </div>
+  );
+}
+
+// ---- files, pictures, stickers ---------------------------------------------------
+
+function Picture({
+  file,
+  session,
+  sticker,
+  label,
+  view,
+}: {
+  file: FileRef;
+  session: Session;
+  sticker?: boolean;
+  label: string;
+  view?: (file: FileRef) => void;
+}) {
+  const box = useRef<HTMLSpanElement>(null);
+  const seen = useSeen(box);
+  const [url, setUrl] = useState('');
+  const [failed, setFailed] = useState(false);
+  const [asked, setAsked] = useState(file.size <= LARGEST_SHOWN);
+  const [tries, setTries] = useState(0);
+
+  useEffect(() => {
+    if (!seen || !asked || url) return;
+    let wanted = true;
+    setFailed(false);
+    session.media.url(file).then(
+      (found) => wanted && setUrl(found),
+      () => wanted && setFailed(true),
+    );
+    return () => {
+      wanted = false;
+    };
+  }, [seen, asked, tries, file.blob]);
+
+  if (url) {
+    const picture = <img src={url} alt={label} draggable={false} onError={() => setFailed(true)} />;
+    if (failed) return <span class="picture-wait">Immagine non leggibile</span>;
+    return sticker ? (
+      <span class="sticker">{picture}</span>
+    ) : (
+      <button type="button" class="picture press" aria-label={`Apri ${label}`} onClick={() => view?.(file)}>
+        {picture}
+      </button>
+    );
+  }
+  return (
+    <span class={sticker ? 'sticker waiting' : 'picture-wait'} ref={box}>
+      {failed ? (
+        <button type="button" class="again press" onClick={() => setTries((n) => n + 1)}>
+          <Icon name="retry" size={13} stroke={2.2} />
+          Non scaricata: riprova
+        </button>
+      ) : !asked ? (
+        <button type="button" class="again calm press" onClick={() => setAsked(true)}>
+          <Icon name="download" size={13} stroke={2.2} />
+          Mostra la foto · {sizeLabel(file.size)}
+        </button>
+      ) : (
+        !sticker && <span class="pulse" aria-label="Scarico la foto" />
+      )}
+    </span>
+  );
+}
+
+function FileCard({ file, session, fail }: { file: FileRef; session: Session; fail: (text: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await session.media.save(file);
+    } catch {
+      fail(`«${file.name}» non si è potuto scaricare: controlla la connessione e riprova.`);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button type="button" class="attachment press" aria-label={`Scarica ${file.name}`} onClick={() => void save()}>
+      <span class="tile">
+        <Icon name={busy ? 'download' : 'file'} size={18} />
+      </span>
+      <span class="two-lines">
+        <b>{file.name}</b>
+        <span>{busy ? 'Scarico…' : `${sizeLabel(file.size)} · cifrato`}</span>
+      </span>
+    </button>
+  );
+}
+
+// ---- polls ------------------------------------------------------------------------
+
+function Poll({ message, session, fail }: { message: Message; session: Session; fail: (text: string) => void }) {
+  const content = message.content;
+  const options = content.options ?? [];
+  const tally = message.tally ?? { counts: [], voters: 0, mine: [] };
+  const [sending, setSending] = useState(false);
+
+  const pick = async (option: number) => {
+    if (sending) return;
+    const had = tally.mine.includes(option);
+    const choices = content.multiple
+      ? had
+        ? tally.mine.filter((mine) => mine !== option)
+        : [...tally.mine, option].sort((a, b) => a - b)
+      : had
+        ? []
+        : [option];
+    setSending(true);
+    try {
+      await session.vote(content.id, choices);
+    } catch {
+      fail('Il voto non è partito: controlla la connessione e riprova.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const voters = tally.voters === 0 ? 'Nessun voto' : tally.voters === 1 ? '1 persona ha votato' : `${tally.voters} persone hanno votato`;
+  return (
+    <div class="poll">
+      <b class="poll-question">{content.question}</b>
+      <div class="poll-options" role="group" aria-label="Risposte">
+        {options.map((option, i) => {
+          const count = tally.counts[i] ?? 0;
+          const mine = tally.mine.includes(i);
+          const share = tally.voters > 0 ? Math.round((count / tally.voters) * 100) : 0;
+          return (
+            <button
+              key={i}
+              type="button"
+              class={`poll-option press${mine ? ' mine' : ''}`}
+              aria-pressed={mine}
+              disabled={sending}
+              onClick={() => void pick(i)}
+            >
+              <span class="poll-fill" style={{ width: `${share}%` }} aria-hidden="true" />
+              <span class="poll-text">{option}</span>
+              <span class="poll-count">
+                {mine && <Icon name="check" size={13} stroke={2.6} />}
+                {count}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <span class="elsewhere">
+        {voters}
+        {content.multiple ? ' · più risposte possibili' : ''}
+      </span>
+    </div>
+  );
+}
+
+// ---- the bubble ---------------------------------------------------------------------
+
+export interface BubbleItem {
+  message: Message;
+  mine: boolean;
+  first: boolean;
+  last: boolean;
+}
+
+/** The message a reply answers, in one line. */
+function Quote({ target, messages, state }: { target: string; messages: Message[]; state: State }) {
+  const found = messages.find((message) => message.content.id === target);
+  if (!found) return <span class="quote">Messaggio precedente</span>;
+  const me = state.account?.user_id;
+  const who = found.sender === me ? 'Tu' : (state.users.find((user) => user.id === found.sender)?.name ?? 'Qualcuno');
+  return (
+    <span class="quote">
+      <b>{who}</b>
+      <span>{found.deleted ? 'Messaggio eliminato' : found.preview}</span>
+    </span>
+  );
+}
+
+export function Bubble({
+  item,
+  group,
+  others,
+  sender,
+  session,
+  state,
+  messages,
+  player,
+  act,
+  view,
+  fail,
+}: {
+  item: BubbleItem;
+  group: boolean;
+  /** How many people could read a message of mine. */
+  others: number;
+  sender: string;
+  session: Session;
+  state: State;
+  /** The messages on screen, to find the one a reply answers. */
+  messages: Message[];
+  player: Player;
+  /** Opens what can be done with a message. */
+  act: (message: Message) => void;
+  /** Opens a picture on the whole screen. */
+  view: (file: FileRef) => void;
+  fail: (text: string) => void;
+}) {
+  const { message, mine, first, last } = item;
+  const content = message.content;
+  const me = state.account?.user_id;
+  const read = message.read_by > 0;
+  const readByAll = group ? message.read_by >= others : read;
+  const press = useLongPress(() => act(message));
+  const sticker = content.type === 'sticker' && !message.deleted && content.file !== undefined;
+
+  let body;
+  if (message.deleted) body = <i class="gone">Messaggio eliminato</i>;
+  else if (content.type === 'text') {
+    body = (
+      <>
+        {content.reply_to && <Quote target={content.reply_to} messages={messages} state={state} />}
+        <span class="text">{content.text}</span>
+      </>
+    );
+  } else if (content.type === 'file' && content.file) {
+    body = (
+      <>
+        {isPicture(content.file) ? (
+          <Picture file={content.file} session={session} label={content.file.name} view={view} />
+        ) : (
+          <FileCard file={content.file} session={session} fail={fail} />
+        )}
+        {content.caption && <span class="text">{content.caption}</span>}
+      </>
+    );
+  } else if (content.type === 'voice' && content.file) {
+    body = <Voice message={message} mine={mine} session={session} player={player} />;
+  } else if (sticker) {
+    body = <Picture file={content.file!} session={session} sticker label={content.label || 'Adesivo'} />;
+  } else if (content.type === 'poll') {
+    body = <Poll message={message} session={session} fail={fail} />;
+  } else if (content.type === 'event' && message.event) {
+    body = <EventCard event={message.event} session={session} me={me} fail={fail} />;
+  } else {
+    body = (
+      <>
+        <span class="text">{message.preview}</span>
+        {content.type === 'call' && <span class="elsewhere">Dal telefono le chiamate arrivano più avanti: per ora rispondi dal computer</span>}
+      </>
+    );
+  }
+
+  const forwarded = !message.deleted && typeof content.forwarded_from === 'string' ? content.forwarded_from : '';
+  return (
+    <div class={`turn msg${mine ? ' mine' : ''}${last ? ' last' : ''}`}>
+      {group && !mine && (last ? <Avatar id={message.sender} name={sender} size="tiny" /> : <span class="avatar-gap" />)}
+      <div class="turn-body">
+        {group && !mine && first && <span class="author">{sender}</span>}
+        <div
+          class={sticker ? 'bubble bare' : 'bubble'}
+          data-kind={message.deleted ? 'gone' : content.type}
+          // What can be done with it opens with a long press, or with Enter.
+          tabIndex={message.deleted ? undefined : 0}
+          aria-haspopup={message.deleted ? undefined : 'dialog'}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && e.target === e.currentTarget && !message.deleted) act(message);
+          }}
+          {...(message.deleted ? {} : press)}
+        >
+          {forwarded && (
+            <span class="forwarded">
+              <Icon name="forward" size={13} stroke={2.2} />
+              Inoltrato da {forwarded}
+            </span>
+          )}
+          {body}
+        </div>
+        {message.reactions.length > 0 && !message.deleted && (
+          <div class="reactions">
+            {message.reactions.map((reaction) => {
+              const own = me !== undefined && reaction.users.includes(me);
+              return (
+                <button
+                  key={reaction.emoji}
+                  type="button"
+                  class={`reaction press${own ? ' own' : ''}`}
+                  aria-pressed={own}
+                  aria-label={`${reaction.emoji}, ${reaction.users.length}`}
+                  onClick={() =>
+                    session.react(content.id, reaction.emoji).catch(() => fail('La reazione non è partita: riprova.'))
+                  }
+                >
+                  <span>{reaction.emoji}</span>
+                  {reaction.users.length}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {last && (
+          <span class="meta">
+            {mine && group && read && <span>Letto da {message.read_by}</span>}
+            {mine && (
+              <span class={`ticks${readByAll ? ' all' : ''}`}>
+                <Ticks read={read} />
+                <span class="sr">{read ? 'Letto' : 'Inviato'}</span>
+              </span>
+            )}
+            {message.edited && !message.deleted && <span>modificato</span>}
+            <time>{clock(message.at)}</time>
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}

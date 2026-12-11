@@ -1,6 +1,6 @@
 # ADR 013 · Trillo sul telefono: lo stesso motore, dentro il browser
 
-**Stato:** accettata (dicembre 2026). Descrive la tappa 2 della fase 7; le tappe seguenti la completeranno.
+**Stato:** accettata (dicembre 2026). Descrive le tappe 2, 3 e 5 della fase 7; le tappe seguenti la completeranno.
 
 **Contesto.** Il team vuole Trillo anche sul telefono, iPhone e Android. Su iPhone non esiste un file da
 installare come l'APK: fuori dall'App Store resta solo la web app. Si è deciso quindi di fare una **web app**
@@ -63,10 +63,39 @@ dall'app per computer, che collega il telefono all'account e gli passa la cronol
     - I messaggi scorrono sotto due barre di vetro. Chromium sfoca solo ciò che sta dietro il vetro stesso e
       attenua la sfocatura verso i bordi: su una barra così bassa il testo sotto restava leggibile. La
       sfocatura la fa quindi uno strato più grande della barra, ritagliato alla sua forma (`web/src/style.css`).
-    - Ciò che il telefono non sa ancora mostrare (file, vocali, adesivi, sondaggi, eventi, chiamate) compare
-      con la sua riga di anteprima e "Per ora si apre dal computer": arriva con le tappe 5 e 6.
+    - Le chiamate non ci sono ancora (tappa 6): un messaggio "chiamata avviata" compare con la sua riga e
+      l'invito a rispondere dal computer.
     - "Entra con il codice del team" crea una persona nuova del team su quel telefono: serve a provare la web
       app prima che il computer sappia mostrare il QR (tappa 4). La strada normale resta il QR.
+
+11. **Il resto della chat** (tappa 5): file e foto, messaggi vocali, adesivi ricevuti, sondaggi, riunioni,
+    risposte, reazioni, modifica, eliminazione, inoltro, e il calendario con la settimana.
+    - **Byte tra pagina e motore.** Oltre a `call` (JSON) il motore ha `call_with` (un comando più dei byte:
+      `send_file`, `send_voice`) e `bytes` (un comando che risponde con dei byte: `file`, `voice`). Tra pagina e
+      worker i byte viaggiano come `ArrayBuffer` trasferiti, senza copie in base64.
+    - **Un solo comando per i messaggi che la pagina sa comporre**: `send` accetta testo (anche in risposta o
+      inoltrato), sondaggio, voto, reazione, modifica, eliminazione, e file, vocali e adesivi già caricati (per
+      inoltrarli senza caricarli due volte). Gli altri tipi li rifiuta. Le riunioni passano da `plan_event`,
+      `answer_event`, `cancel_event`, che fanno gli stessi controlli del computer.
+    - **Vocali.** Il browser registra nel suo formato (`MediaRecorder`); alla fine la pagina decodifica e porta
+      tutto a un canale, 16 kHz, 16 bit (`web/src/voice.ts`), e il motore lo impacchetta come fa il computer
+      (`trillo_media::voice`, senza scheda audio: la crate è usata con le sole funzioni di codifica). Per
+      l'ascolto il motore restituisce un WAV, che ogni browser suona. Un vocale viene scaricato quando compare
+      sullo schermo, così il tocco su "ascolta" lo fa partire subito: un telefono può rifiutare l'audio che
+      parte troppo dopo il tocco.
+    - **File ricevuti.** I byte decifrati diventano indirizzi `blob:` della pagina (`web/src/media.ts`). Solo
+      PNG, JPEG, GIF e WebP ricevono il loro tipo e si vedono nella chat; tutto il resto, SVG compreso, è
+      `application/octet-stream` e si può solo scaricare: niente che un collega manda può aprirsi come pagina
+      di Trillo. Le foto fino a 12 MB si mostrano da sole, le altre al tocco. La pagina tiene in memoria fino a
+      150 MB di file, poi lascia andare i più vecchi.
+    - **Fogli e "indietro".** Azioni su un messaggio, allegati, sondaggio, riunione e foto a tutto schermo
+      salgono dal basso sopra la schermata; ognuno è un passo della cronologia del browser, così il "indietro"
+      del telefono lo chiude. Le azioni su un messaggio si aprono tenendo premuto (o con Invio, da tastiera).
+    - **Scelte fatte qui, da confermare con chi la usa:** il vocale si registra con un tocco e si manda con un
+      altro (non tenendo premuto); nel campo del messaggio non c'è il tasto di emoji e adesivi (le emoji
+      vengono dalla tastiera del telefono, gli adesivi si ricevono e si inoltrano); le reazioni rapide sono sei.
+    - **Prova automatica** (`web/tests/rich.spec.ts`): due telefoni finti, ognuno col suo archivio, si
+      scambiano tutto questo dalle schermate; il microfono è quello finto di Chromium.
 
 **Conseguenze e limiti.**
 

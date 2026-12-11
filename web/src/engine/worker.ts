@@ -76,8 +76,8 @@ const booted: Promise<Started> = (async () => {
 // Reported to whoever asks; not an unhandled rejection in the meantime.
 booted.catch(() => {});
 
-function post(message: Reply | Notice): void {
-  self.postMessage(message);
+function post(message: Reply | Notice, transfer: Transferable[] = []): void {
+  self.postMessage(message, transfer);
 }
 
 // ---- the live connection -------------------------------------------------
@@ -149,6 +149,20 @@ self.onmessage = async (e: MessageEvent<Request>) => {
         if (answer.ok && ['open', 'register', 'link_collect'].includes(request.command.cmd)) {
           connect();
         }
+        break;
+      }
+      case 'upload': {
+        const answer = JSON.parse(
+          engine!.call_with(JSON.stringify(request.command), new Uint8Array(request.data)),
+        ) as { ok: true; value: unknown } | { ok: false; error: string; status?: number };
+        post({ id: request.id, ...answer });
+        break;
+      }
+      case 'bytes': {
+        // The engine throws, in words for the person, when it cannot.
+        const bytes = engine!.bytes(JSON.stringify(request.command));
+        const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+        post({ id: request.id, ok: true, value: buffer }, [buffer]);
         break;
       }
     }

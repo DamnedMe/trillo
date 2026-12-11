@@ -15,6 +15,8 @@ crate-type = ["cdylib", "rlib"]
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 trillo-core.workspace = true
 trillo-crypto.workspace = true
+# Only the voice encoding: no camera, no calls, no sound card.
+trillo-media.workspace = true
 trillo-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true

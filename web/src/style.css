@@ -630,7 +630,10 @@ a.button {
   .shake,
   .bell,
   .splash,
-  .pulse {
+  .pulse,
+  .rise,
+  .fade-in,
+  .play.waiting {
     animation: none;
   }
 
@@ -1928,4 +1931,868 @@ a.button {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+/* ---- sheets ---------------------------------------------------------------------- */
+
+.sheet-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.scrim {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--scrim);
+  cursor: default;
+}
+
+.fade-in {
+  animation: fade-in 0.2s ease backwards;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.sheet {
+  position: relative;
+  max-height: calc(100% - var(--top) - 24px);
+  margin: 0 6px max(6px, calc(var(--bottom) - 12px));
+  padding: 10px 14px 16px;
+  border-radius: 34px;
+  background: var(--menu);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sheet:focus {
+  outline: 0;
+}
+
+.rise {
+  animation: rise 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+}
+
+.grab {
+  align-self: center;
+  width: 40px;
+  height: 5px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--dot-idle);
+}
+
+.sheet-head {
+  padding: 0 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sheet-head h2,
+.sheet-form h2 {
+  margin: 0;
+  font-family: var(--display);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.sheet-form h2 {
+  padding: 0 6px;
+}
+
+.sheet-head p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.sheet-head .over {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.sheet-actions,
+.sheet-form,
+.sheet-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sheet-form {
+  gap: 12px;
+}
+
+.sheet-block {
+  padding: 0 6px;
+}
+
+.sheet-list {
+  margin: 0 -6px;
+  display: flex;
+  flex-direction: column;
+}
+
+.choices {
+  display: flex;
+  flex-direction: column;
+}
+
+.choice {
+  width: 100%;
+  min-height: 52px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 18px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: transparent;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.choice-icon {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  background: var(--card-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.choice.danger {
+  color: var(--off-text);
+}
+
+.choice.danger .choice-icon {
+  background: var(--off);
+}
+
+.quick {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.quick button {
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: var(--card-2);
+  font-size: 23px;
+  line-height: 1;
+}
+
+.quick button.own {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.field select {
+  width: 100%;
+  height: 50px;
+  border: 0;
+  outline: 0;
+  border-radius: 16px;
+  background: var(--card-2);
+  color: var(--text);
+  padding: 0 14px;
+  font: inherit;
+  font-size: 16px;
+}
+
+.field input[type='date'],
+.field input[type='time'] {
+  -webkit-appearance: none;
+  appearance: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.toggle {
+  min-height: 44px;
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.toggle input {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.wide > svg {
+  margin-right: 8px;
+}
+
+.quote-box {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--card-2);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.invited {
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ---- what a message can be ---------------------------------------------------------- */
+
+.bubble {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  outline-offset: 2px;
+}
+
+.bubble.bare {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.bubble[data-kind='poll'],
+.bubble[data-kind='event'] {
+  min-width: min(260px, 100%);
+}
+
+.quote {
+  margin-bottom: 5px;
+  padding: 2px 0 2px 9px;
+  border-left: 3px solid currentColor;
+  border-radius: 2px;
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  line-height: 1.35;
+  opacity: 0.82;
+}
+
+.quote > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.attachment {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.attachment .two-lines > b {
+  font-size: 14px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.attachment .two-lines > span,
+.mine .elsewhere {
+  color: inherit;
+  opacity: 0.72;
+}
+
+.mine .bubble .tile {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+.attachment + .text,
+.picture + .text {
+  margin-top: 6px;
+}
+
+/* Four pixels inside the bubble, with the bubble's own corners. */
+.picture,
+.picture-wait {
+  margin: -5px -9px;
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.turn.last:not(.mine) .bubble > .picture:last-child,
+.turn.last:not(.mine) .bubble > .picture-wait:last-child {
+  border-bottom-left-radius: 3px;
+}
+
+.turn.mine.last .bubble > .picture:last-child,
+.turn.mine.last .bubble > .picture-wait:last-child {
+  border-bottom-right-radius: 3px;
+}
+
+.picture {
+  padding: 0;
+  border: 0;
+  display: block;
+  background: transparent;
+}
+
+.picture img {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  min-width: 96px;
+  min-height: 64px;
+  object-fit: cover;
+}
+
+.picture-wait {
+  width: 220px;
+  max-width: calc(100% + 18px);
+  height: 150px;
+  background: var(--card-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+}
+
+.picture + .text,
+.picture-wait + .text {
+  margin-top: 11px;
+}
+
+.again.calm {
+  background: var(--card-2);
+  color: inherit;
+}
+
+.sticker {
+  width: 132px;
+  height: 132px;
+  display: block;
+}
+
+.sticker img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.voice {
+  min-width: 210px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.play {
+  background: var(--btn-bg);
+  color: var(--btn-text);
+}
+
+.voice.on-ink .play {
+  background: #fff;
+  color: #18181b;
+}
+
+.play.waiting {
+  animation: pulse 0.9s ease-in-out infinite;
+}
+
+.wave {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1px;
+}
+
+.wave span {
+  width: 3px;
+  flex-shrink: 1;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.32;
+}
+
+.wave span.done {
+  opacity: 1;
+}
+
+.voice-time {
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+}
+
+.poll,
+.event-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.poll-question {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.poll-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.poll-option {
+  position: relative;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--card-2);
+  color: inherit;
+  font-size: 14px;
+  text-align: left;
+}
+
+.mine .poll-option,
+.mine .rsvp button {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.poll-option.mine {
+  box-shadow: inset 0 0 0 1.5px currentColor;
+  font-weight: 600;
+}
+
+.poll-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: currentColor;
+  opacity: 0.1;
+  transition: width 0.3s ease;
+}
+
+.poll-text {
+  position: relative;
+  overflow-wrap: anywhere;
+}
+
+.poll-count {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.event-card.off .two-lines > b {
+  text-decoration: line-through;
+}
+
+.rsvp {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.rsvp button {
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--card-2);
+  color: inherit;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.rsvp button[aria-checked='true'] {
+  background: var(--btn-bg);
+  color: var(--btn-text);
+}
+
+.mine .rsvp button[aria-checked='true'] {
+  background: #fff;
+  color: #18181b;
+}
+
+.reactions {
+  margin-top: -1px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.mine .reactions {
+  justify-content: flex-end;
+}
+
+.reaction {
+  height: 30px;
+  padding: 0 9px 0 7px;
+  border: 0;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--other);
+  box-shadow: var(--other-shadow);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.reaction > span {
+  font-size: 15px;
+  line-height: 1;
+}
+
+.reaction.own {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+/* ---- the message field: answering, editing, recording ------------------------------ */
+
+.composer {
+  flex-wrap: wrap;
+}
+
+.icon.quiet {
+  color: var(--muted);
+}
+
+.composer > .icon.quiet:first-child,
+.composer > .context + .icon.quiet {
+  margin-left: -10px;
+}
+
+.context {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 0 2px 2px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+}
+
+.context .two-lines > b {
+  font-size: 13px;
+  color: var(--text);
+}
+
+/* With the line above the field, the messages end that much higher. */
+.conversation.has-context .messages {
+  bottom: calc(var(--bottom) + 29px + 46px);
+}
+
+.composer.recording {
+  padding-left: 6px;
+  gap: 10px;
+}
+
+.composer.recording > .icon.quiet:first-child {
+  margin-left: 0;
+}
+
+.rec-dot {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--busy);
+  transition: transform 0.12s ease;
+}
+
+.rec-time {
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.rec-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ---- a picture on the whole screen ---------------------------------------------------- */
+
+.viewer {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  background: #000;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.viewer img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.viewer-bar {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  top: var(--top);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.viewer-bar > span {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+
+.viewer-bar .icon {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+/* ---- the list of chats: what a long press set ------------------------------------------- */
+
+.chat-row {
+  -webkit-touch-callout: none;
+}
+
+.chat-row-top b {
+  flex: 1;
+  min-width: 0;
+}
+
+.row-mark {
+  flex-shrink: 0;
+  align-self: center;
+  display: flex;
+  color: var(--muted);
+}
+
+.pill.muted {
+  background: var(--card-2);
+  color: var(--muted);
+}
+
+.hint.tip {
+  margin: 10px 10px 4px;
+}
+
+/* ---- calendar ------------------------------------------------------------------------- */
+
+.week {
+  position: relative;
+  flex-shrink: 0;
+  padding: 8px 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.week .panel-head h2 {
+  flex: 1;
+  min-width: 0;
+}
+
+.days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.day-button {
+  height: 66px;
+  padding: 0;
+  border: 0;
+  border-radius: 18px;
+  background: transparent;
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.day-button span {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.day-button b {
+  font-size: 17px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.day-button i {
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+}
+
+.day-button i.has {
+  background: var(--nudge);
+}
+
+.day-button.today {
+  box-shadow: inset 0 0 0 1.5px var(--line);
+}
+
+.day-button[aria-pressed='true'] {
+  background: var(--btn-bg);
+  color: var(--btn-text);
+  box-shadow: none;
+}
+
+.day-button[aria-pressed='true'] span {
+  color: inherit;
+  opacity: 0.75;
+}
+
+.agenda {
+  padding-top: 4px;
+  gap: 14px;
+}
+
+.agenda-day {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.agenda-head {
+  padding: 0 8px 2px 10px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.agenda-head h2 {
+  margin: 0;
+  font: 700 20px/1.2 var(--display);
+}
+
+.agenda-head span {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.agenda-row {
+  width: 100%;
+  min-height: 56px;
+  padding: 6px 10px 6px 14px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--card-2);
+  color: inherit;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+}
+
+.agenda-row.off .two-lines > b {
+  text-decoration: line-through;
+}
+
+.hours {
+  width: 44px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hours b {
+  font-size: 14px;
+}
+
+.hours span,
+.agenda-row .done {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.plan {
+  min-height: 48px;
+  font-size: 14px;
 }

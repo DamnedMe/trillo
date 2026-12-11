@@ -1,7 +1,20 @@
 // The page's handle on the engine: every call is a message to the worker
 // and a promise for its answer.
 
-import type { CommandName, Commands, Notice, Reply, Request, SelfTest, StartFailure, Started } from './protocol';
+import type {
+  CommandName,
+  Commands,
+  FetchName,
+  Fetches,
+  Notice,
+  Reply,
+  Request,
+  SelfTest,
+  StartFailure,
+  Started,
+  UploadName,
+  Uploads,
+} from './protocol';
 
 /** The engine refused or failed; `message` is in words for the person. */
 export class EngineError extends Error {
@@ -49,11 +62,11 @@ export class EngineClient {
     };
   }
 
-  private ask(request: WithoutId<Request>): Promise<unknown> {
+  private ask(request: WithoutId<Request>, transfer: Transferable[] = []): Promise<unknown> {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.worker.postMessage({ id, ...request });
+      this.worker.postMessage({ id, ...request }, transfer);
     });
   }
 
@@ -70,6 +83,20 @@ export class EngineClient {
   /** Runs one command of the engine. */
   call<N extends CommandName>(cmd: N, args?: Commands[N]['args']): Promise<Commands[N]['value']> {
     return this.ask({ kind: 'call', command: { cmd, ...args } }) as Promise<Commands[N]['value']>;
+  }
+
+  /**
+   * Runs a command that travels with bytes; answers the id of the message
+   * it sent. The engine gets a copy: `data` stays good for another try.
+   */
+  upload<N extends UploadName>(cmd: N, args: Uploads[N], data: ArrayBuffer): Promise<string> {
+    const copy = data.slice(0);
+    return this.ask({ kind: 'upload', command: { cmd, ...args }, data: copy }, [copy]) as Promise<string>;
+  }
+
+  /** Runs a command that answers with bytes. */
+  bytes<N extends FetchName>(cmd: N, args: Fetches[N]): Promise<ArrayBuffer> {
+    return this.ask({ kind: 'bytes', command: { cmd, ...args } }) as Promise<ArrayBuffer>;
   }
 
   /** Stops the engine for good: its files are closed and let go. */

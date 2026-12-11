@@ -8425,6 +8425,7 @@ dependencies = [
  "sqlite-wasm-vfs",
  "trillo-core",
  "trillo-crypto",
+ "trillo-media",
  "trillo-protocol",
  "wasm-bindgen",
  "wasm-bindgen-futures",

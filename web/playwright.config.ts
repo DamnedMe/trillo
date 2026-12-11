@@ -18,7 +18,11 @@ export default defineConfig({
       use: {
         ...devices['Pixel 7'],
         // A Chromium already on the machine, when Playwright's own is not installed.
-        launchOptions: { executablePath: process.env.TRILLO_CHROMIUM || undefined },
+        launchOptions: {
+          executablePath: process.env.TRILLO_CHROMIUM || undefined,
+          // A microphone that hums by itself and asks nobody, for the voice messages.
+          args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
+        },
       },
     },
     // Not an iPhone, but the same browser engine family: run on request

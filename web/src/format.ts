@@ -27,7 +27,7 @@ const shortDate = new Intl.DateTimeFormat('it-IT', { day: '2-digit', month: '2-d
 const weekday = new Intl.DateTimeFormat('it-IT', { weekday: 'long' });
 const WEEKDAYS = ['Dom', 'Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab'];
 
-function startOfDay(ms: number): number {
+export function startOfDay(ms: number): number {
   const day = new Date(ms);
   day.setHours(0, 0, 0, 0);
   return day.getTime();
@@ -116,4 +116,60 @@ export function presenceDot(presence: Presence): 'online' | 'busy' | 'away' | nu
 /** Whether somebody can be reached right now. */
 export function isOnline(presence: Presence): boolean {
   return presence === 'automatic' || presence === 'available';
+}
+
+const weekdayDayMonth = new Intl.DateTimeFormat('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
+
+/** When an event is: "Oggi · 15:00–16:00", "Giovedì 12 dicembre · 15:00–16:00". */
+export function whenLabel(startMs: number, endMs: number, now = Date.now()): string {
+  const days = -daysAgo(startMs, now);
+  const day = days === 0 ? 'Oggi' : days === 1 ? 'Domani' : days === -1 ? 'Ieri' : capital(weekdayDayMonth.format(startMs));
+  return `${day} · ${clock(startMs)}–${clock(endMs)}`;
+}
+
+/** The start of the week `ms` falls in (Monday, local time). */
+export function weekStart(ms: number): number {
+  const day = new Date(startOfDay(ms));
+  day.setDate(day.getDate() - ((day.getDay() + 6) % 7));
+  return day.getTime();
+}
+
+/** The same hour, `days` days later (a day is not always 24 hours long). */
+export function addDays(ms: number, days: number): number {
+  const day = new Date(ms);
+  day.setDate(day.getDate() + days);
+  return day.getTime();
+}
+
+const monthYear = new Intl.DateTimeFormat('it-IT', { month: 'long', year: 'numeric' });
+
+/** "Dicembre 2026". */
+export function monthLabel(ms: number): string {
+  return capital(monthYear.format(ms));
+}
+
+/** "Oggi", "Domani", else "Giovedì 12 dicembre". */
+export function agendaDay(ms: number, now = Date.now()): string {
+  const days = -daysAgo(ms, now);
+  if (days === 0) return 'Oggi';
+  if (days === 1) return 'Domani';
+  return capital(weekdayDayMonth.format(ms));
+}
+
+/** The letters of a weekday, Monday first: "Lun". */
+export function weekdayShort(ms: number): string {
+  return WEEKDAYS[new Date(ms).getDay()]!;
+}
+
+/** For a field of type date: "2026-12-11", in local time. */
+export function dateField(ms: number): string {
+  const day = new Date(ms);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}`;
+}
+
+/** For a field of type time: "09:05", in local time. */
+export function timeField(ms: number): string {
+  const day = new Date(ms);
+  return `${String(day.getHours()).padStart(2, '0')}:${String(day.getMinutes()).padStart(2, '0')}`;
 }

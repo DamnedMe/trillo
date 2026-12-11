@@ -5,12 +5,13 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use trillo_core::client::{Client, ClientError, ClientResult, LinkEnd, LinkRequest};
-use trillo_core::content::Body;
+use trillo_core::content::{Body, EventInfo, FileRef, Rsvp};
+use trillo_media::voice;
 use trillo_protocol::Presence;
 use trillo_protocol::api::ChatKind;
 use wasm_bindgen::prelude::*;
 
-use crate::view::{AccountView, ChatView, MessageView, UpdateView, UserView};
+use crate::view::{AccountView, ChatView, EventView, MessageView, UpdateView, UserView};
 
 /// Where this browser keeps the account, inside the pool of files.
 const DATA_DIR: &str = "/trillo";
@@ -103,7 +104,74 @@ pub enum Command {
     MarkRead {
         chat: String,
     },
+    /// Sends a message the page can make by itself: a reply, a reaction,
+    /// a poll, a vote, an edit, a withdrawal, or something forwarded (a
+    /// file goes again with the reference it already has). Answer: its id.
+    Send {
+        chat: String,
+        body: Body,
+    },
+    SetPinned {
+        chat: String,
+        pinned: bool,
+    },
+    SetMuted {
+        chat: String,
+        muted: bool,
+    },
+    /// The events that touch `from_ms..to_ms`, for the calendar.
+    Events {
+        from_ms: i64,
+        to_ms: i64,
+    },
+    /// Plans a meeting for the members of `chat`. Answer: its id.
+    PlanEvent {
+        chat: String,
+        info: EventInfo,
+    },
+    CancelEvent {
+        chat: String,
+        event: String,
+    },
+    AnswerEvent {
+        chat: String,
+        event: String,
+        answer: Rsvp,
+    },
 }
+
+/// What the page can ask together with bytes of its own
+/// ([`Engine::call_with`]).
+#[derive(Debug, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum Upload {
+    /// Sends the bytes as a file. Answer: the message's id.
+    SendFile {
+        chat: String,
+        name: String,
+        #[serde(default)]
+        mime: String,
+        #[serde(default)]
+        caption: String,
+    },
+    /// Sends a voice message: the bytes are what the microphone heard, as
+    /// 16-bit samples (little endian), one channel, 16 kHz. Answer: the
+    /// message's id.
+    SendVoice { chat: String },
+}
+
+/// What the page can ask to get bytes back ([`Engine::bytes`]).
+#[derive(Debug, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum Fetch {
+    /// A file, a picture or a sticker of a message, decrypted.
+    File { file: FileRef },
+    /// A voice message as a WAV file, which every browser plays.
+    Voice { file: FileRef },
+}
+
+/// The shortest voice message worth sending: less is a slip of the finger.
+const SHORTEST_VOICE_MS: u32 = 500;
 
 /// The answer to a command, as JSON.
 #[derive(Serialize)]
@@ -117,6 +185,29 @@ struct Answer {
     /// The server's status code, when the server refused.
     #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<u16>,
+}
+
+/// A result as the JSON the page reads.
+fn answer(result: ClientResult<Value>) -> String {
+    let answer = match result {
+        Ok(value) => Answer {
+            ok: true,
+            value: Some(value),
+            error: None,
+            status: None,
+        },
+        Err(e) => Answer {
+            ok: false,
+            value: None,
+            status: match &e {
+                ClientError::Api(api) => api.status(),
+                _ => None,
+            },
+            error: Some(e.to_string()),
+        },
+    };
+    serde_json::to_string(&answer)
+        .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"risposta non scrivibile\"}".into())
 }
 
 /// The engine. One per worker; create it after [`crate::start`].
@@ -147,33 +238,27 @@ impl Engine {
     /// `{"ok": true, "value": …}` or `{"ok": false, "error": "…"}`.
     /// It never throws.
     pub fn call(&mut self, command: &str) -> String {
-        let answer = match serde_json::from_str::<Command>(command) {
-            Err(e) => Answer {
-                ok: false,
-                value: None,
-                error: Some(format!("comando non valido: {e}")),
-                status: None,
-            },
-            Ok(command) => match self.run(command) {
-                Ok(value) => Answer {
-                    ok: true,
-                    value: Some(value),
-                    error: None,
-                    status: None,
-                },
-                Err(e) => Answer {
-                    ok: false,
-                    value: None,
-                    status: match &e {
-                        ClientError::Api(api) => api.status(),
-                        _ => None,
-                    },
-                    error: Some(e.to_string()),
-                },
-            },
-        };
-        serde_json::to_string(&answer)
-            .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"risposta non scrivibile\"}".into())
+        match serde_json::from_str::<Command>(command) {
+            Err(e) => answer(Err(ClientError::Other(format!("comando non valido: {e}")))),
+            Ok(command) => answer(self.run(command)),
+        }
+    }
+
+    /// Runs one [`Upload`] given as JSON, with the bytes it is about, and
+    /// answers like [`Engine::call`].
+    pub fn call_with(&mut self, command: &str, data: &[u8]) -> String {
+        match serde_json::from_str::<Upload>(command) {
+            Err(e) => answer(Err(ClientError::Other(format!("comando non valido: {e}")))),
+            Ok(upload) => answer(self.upload(upload, data)),
+        }
+    }
+
+    /// Runs one [`Fetch`] given as JSON and gives the bytes. It throws, in
+    /// words for the person, when they cannot be had.
+    pub fn bytes(&mut self, command: &str) -> Result<Vec<u8>, JsError> {
+        let fetch = serde_json::from_str::<Fetch>(command)
+            .map_err(|e| JsError::new(&format!("comando non valido: {e}")))?;
+        self.fetch(fetch).map_err(|e| JsError::new(&e.to_string()))
     }
 
     /// The address of the live connection, for the worker's own WebSocket.
@@ -342,14 +427,135 @@ impl Engine {
                 self.client()?.set_presence(presence, status)?;
                 Ok(Value::Null)
             }
-            Command::NextEvent => Ok(json!(
-                self.client()?
-                    .next_event()?
-                    .map(crate::view::EventView::from)
-            )),
+            Command::NextEvent => Ok(json!(self.client()?.next_event()?.map(EventView::from))),
             Command::MarkRead { chat } => {
                 self.client()?.mark_read(&chat)?;
                 Ok(Value::Null)
+            }
+            Command::Send { chat, body } => {
+                if !matches!(
+                    body,
+                    Body::Text { .. }
+                        | Body::File { .. }
+                        | Body::Voice { .. }
+                        | Body::Sticker { .. }
+                        | Body::Poll { .. }
+                        | Body::Vote { .. }
+                        | Body::Reaction { .. }
+                        | Body::Edit { .. }
+                        | Body::Delete { .. }
+                ) {
+                    return Err(ClientError::Other(
+                        "questo tipo di messaggio non si manda da qui".into(),
+                    ));
+                }
+                if let Body::Poll {
+                    question, options, ..
+                } = &body
+                {
+                    let filled = options.iter().filter(|o| !o.trim().is_empty()).count();
+                    if question.trim().is_empty() || filled < 2 || filled != options.len() {
+                        return Err(ClientError::Other(
+                            "a un sondaggio servono una domanda e almeno due risposte".into(),
+                        ));
+                    }
+                }
+                Ok(json!(self.client()?.send(&chat, body)?.id))
+            }
+            Command::SetPinned { chat, pinned } => {
+                self.client()?.set_pinned(&chat, pinned)?;
+                Ok(Value::Null)
+            }
+            Command::SetMuted { chat, muted } => {
+                self.client()?.set_muted(&chat, muted)?;
+                Ok(Value::Null)
+            }
+            Command::Events { from_ms, to_ms } => {
+                let events: Vec<EventView> = self
+                    .client()?
+                    .events_between(from_ms, to_ms)?
+                    .into_iter()
+                    .map(Into::into)
+                    .collect();
+                Ok(json!(events))
+            }
+            Command::PlanEvent { chat, info } => {
+                Ok(json!(self.client()?.plan_event(&chat, info)?.id))
+            }
+            Command::CancelEvent { chat, event } => {
+                self.client()?.cancel_event(&chat, &event)?;
+                Ok(Value::Null)
+            }
+            Command::AnswerEvent {
+                chat,
+                event,
+                answer,
+            } => {
+                self.client()?.answer_event(&chat, &event, answer)?;
+                Ok(Value::Null)
+            }
+        }
+    }
+
+    fn upload(&mut self, upload: Upload, data: &[u8]) -> ClientResult<Value> {
+        let client = self.client()?;
+        match upload {
+            Upload::SendFile {
+                chat,
+                name,
+                mime,
+                caption,
+            } => {
+                if data.is_empty() {
+                    return Err(ClientError::Other("il file è vuoto".into()));
+                }
+                let name = if name.trim().is_empty() {
+                    "file".to_string()
+                } else {
+                    name
+                };
+                let file = client.upload(&name, &mime, data)?;
+                let body = Body::File {
+                    file,
+                    caption,
+                    forwarded_from: None,
+                };
+                Ok(json!(client.send(&chat, body)?.id))
+            }
+            Upload::SendVoice { chat } => {
+                let mut pcm: Vec<i16> = data
+                    .chunks_exact(2)
+                    .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+                    .collect();
+                pcm.truncate((voice::RATE * voice::MAX_SECONDS) as usize);
+                let duration_ms = voice::duration_ms(&pcm);
+                if duration_ms < SHORTEST_VOICE_MS {
+                    return Err(ClientError::Other(
+                        "il messaggio vocale è troppo corto".into(),
+                    ));
+                }
+                let waveform = voice::waveform(&pcm, voice::WAVEFORM_BARS);
+                // The same name and kind the desktop gives its own.
+                let file =
+                    client.upload("vocale.trv", "audio/x-trillo-voice", &voice::encode(&pcm))?;
+                let body = Body::Voice {
+                    file,
+                    duration_ms,
+                    waveform,
+                };
+                Ok(json!(client.send(&chat, body)?.id))
+            }
+        }
+    }
+
+    fn fetch(&mut self, fetch: Fetch) -> ClientResult<Vec<u8>> {
+        let client = self.client()?;
+        match fetch {
+            Fetch::File { file } => client.download(&file),
+            Fetch::Voice { file } => {
+                let pcm = voice::decode(&client.download(&file)?)
+                    .map_err(|e| ClientError::Other(e.to_string()))?;
+                Ok(voice::to_wav(&pcm))
             }
         }
     }

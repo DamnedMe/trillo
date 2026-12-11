@@ -1,0 +1,217 @@
+import { expect, test, type Browser, type Page } from '@playwright/test';
+
+import { secret } from './computer';
+
+// The smallest picture there is: one transparent pixel.
+const PIXEL = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+/** Collects what must stay empty: script errors, and what the security policy blocks. */
+function watch(page: Page): string[] {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+  return errors;
+}
+
+/** A phone of its own (nothing shared with the others), signed up as `name`. */
+async function phone(browser: Browser, baseURL: string, name: string): Promise<Page> {
+  const context = await browser.newContext({ baseURL, permissions: ['microphone'] });
+  const page = await context.newPage();
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Entra con il codice del team' }).click({ timeout: 60_000 });
+  await page.getByLabel('Il tuo nome').fill(name);
+  await page.getByLabel('Codice del team').fill(secret!);
+  await page.getByRole('button', { name: 'Entra', exact: true }).click();
+  await expect(page.getByRole('tablist', { name: 'Sezioni' })).toBeVisible({ timeout: 60_000 });
+  return page;
+}
+
+/** Opens what can be done with a message: the long press of a phone. */
+async function longPress(page: Page, bubble: ReturnType<Page['locator']>) {
+  await bubble.click({ button: 'right' });
+  await expect(page.getByRole('dialog')).toBeVisible();
+}
+
+test('two phones exchange everything a chat can hold', async ({ browser, baseURL }) => {
+  test.skip(!secret, 'TRILLO_TEST_SECRET non impostato');
+  test.setTimeout(300_000);
+
+  // Names of this run only: the test server keeps the people of earlier runs.
+  const run = Date.now().toString(36);
+  const annaName = `Anna ${run}`;
+  const brunoName = `Bruno ${run}`;
+  const anna = await phone(browser, baseURL!, annaName);
+  const bruno = await phone(browser, baseURL!, brunoName);
+  const errors = [...[anna, bruno].map(watch)];
+
+  // Anna writes to Bruno.
+  await anna.getByRole('button', { name: 'Nuova chat o gruppo' }).click();
+  await anna.locator('.person').filter({ hasText: brunoName }).click();
+  const annaField = anna.getByLabel(`Messaggio per ${brunoName}`);
+  await annaField.fill('ciao Bruno');
+  await annaField.press('Enter');
+  await expect(anna.locator('.turn.mine .bubble')).toHaveText('ciao Bruno');
+
+  // Bruno answers that very message, and likes it.
+  await bruno.locator('.chat-row').filter({ hasText: annaName }).click({ timeout: 30_000 });
+  const first = bruno.locator('.turn:not(.mine) .bubble').filter({ hasText: 'ciao Bruno' });
+  await longPress(bruno, first);
+  await bruno.getByRole('button', { name: 'Rispondi', exact: true }).click();
+  await expect(bruno.locator('.context')).toContainText('Rispondi a Anna');
+  const brunoField = bruno.getByLabel(`Messaggio per ${annaName}`);
+  await brunoField.fill('ciao Anna');
+  await brunoField.press('Enter');
+  const answer = anna.locator('.turn:not(.mine) .bubble').filter({ hasText: 'ciao Anna' });
+  await expect(answer.locator('.quote')).toContainText('ciao Bruno', { timeout: 30_000 });
+  await expect(answer.locator('.quote b')).toHaveText('Tu');
+
+  await longPress(bruno, first);
+  await bruno.getByRole('button', { name: 'Reagisci con 👍' }).click();
+  const liked = anna.locator('.reaction');
+  await expect(liked).toHaveText('👍1', { timeout: 30_000 });
+  await expect(liked).toHaveAttribute('aria-pressed', 'false');
+  // A tap on a reaction joins it.
+  await liked.click();
+  await expect(bruno.locator('.reaction')).toHaveText('👍2', { timeout: 30_000 });
+
+  // Anna changes her words: Bruno sees the new ones, marked as changed.
+  await longPress(anna, anna.locator('.turn.mine .bubble').filter({ hasText: 'ciao Bruno' }));
+  await anna.getByRole('button', { name: 'Modifica', exact: true }).click();
+  await expect(annaField).toHaveValue('ciao Bruno');
+  await annaField.fill('ciao Bruno, ci sei?');
+  await anna.getByRole('button', { name: 'Salva la modifica' }).click();
+  await expect(bruno.locator('.turn:not(.mine) .bubble').first()).toHaveText('ciao Bruno, ci sei?', { timeout: 30_000 });
+  await expect(bruno.locator('.turn:not(.mine) .meta').first()).toContainText('modificato');
+
+  // A picture shows by itself; a file waits for a tap and comes back whole.
+  const send = async (files: { name: string; mimeType: string; buffer: Buffer }[]) => {
+    await anna.getByRole('button', { name: /^Allega/ }).click();
+    const chooser = anna.waitForEvent('filechooser');
+    await anna.getByRole('button', { name: 'Foto o file', exact: true }).click();
+    await (await chooser).setFiles(files);
+  };
+  await send([{ name: 'punto.png', mimeType: 'image/png', buffer: PIXEL }]);
+  const picture = bruno.locator('.picture img');
+  await expect(picture).toBeVisible({ timeout: 30_000 });
+  expect(await picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+  await picture.click();
+  await expect(bruno.getByRole('dialog', { name: 'punto.png' })).toBeVisible();
+  // The phone's own "back" closes the picture and stays in the chat.
+  await bruno.goBack();
+  await expect(bruno.getByRole('dialog')).toHaveCount(0);
+  await expect(brunoField).toBeVisible();
+
+  const notes = 'Appunti della riunione\n'.repeat(40);
+  await send([{ name: 'appunti.txt', mimeType: 'text/plain', buffer: Buffer.from(notes) }]);
+  const card = bruno.getByRole('button', { name: 'Scarica appunti.txt' });
+  await expect(card).toContainText('cifrato', { timeout: 30_000 });
+  const download = bruno.waitForEvent('download');
+  await card.click();
+  const saved = await download;
+  expect(saved.suggestedFilename()).toBe('appunti.txt');
+  const stream = await saved.createReadStream();
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) chunks.push(chunk as Buffer);
+  expect(Buffer.concat(chunks).toString()).toBe(notes);
+
+  // A voice message: recorded on one phone, played on the other.
+  await anna.getByRole('button', { name: 'Registra un messaggio vocale' }).click();
+  await expect(anna.getByRole('timer')).toHaveText('0:02', { timeout: 15_000 });
+  await anna.getByRole('button', { name: 'Invia il messaggio vocale' }).click();
+  const play = bruno.getByRole('button', { name: /^Ascolta il messaggio vocale, 0:0[1-3]$/ });
+  await expect(play).toBeVisible({ timeout: 30_000 });
+  await play.click();
+  await expect(bruno.getByRole('button', { name: 'Ferma il messaggio vocale' })).toBeVisible();
+  // It ends by itself, having moved along its bars.
+  await expect(bruno.locator('.wave .done').first()).toBeVisible();
+  await expect(play).toBeVisible({ timeout: 15_000 });
+
+  // A poll of Anna's; Bruno votes, changes his mind, and both see the count.
+  await anna.getByRole('button', { name: /^Allega/ }).click();
+  await anna.getByRole('button', { name: 'Sondaggio', exact: true }).click();
+  await anna.getByLabel('Domanda', { exact: true }).fill('Dove pranziamo?');
+  await anna.getByLabel('Risposta 1', { exact: true }).fill('Trattoria');
+  await anna.getByLabel('Risposta 2', { exact: true }).fill('Panino al parco');
+  await anna.getByRole('button', { name: 'Crea sondaggio' }).click();
+  await expect(anna.getByRole('dialog')).toHaveCount(0);
+  const vote = (page: Page, option: string) => page.locator('.poll-option').filter({ hasText: option });
+  await vote(bruno, 'Trattoria').click({ timeout: 30_000 });
+  await expect(vote(anna, 'Trattoria').locator('.poll-count')).toHaveText('1', { timeout: 30_000 });
+  await vote(bruno, 'Panino al parco').click();
+  await expect(vote(anna, 'Panino al parco').locator('.poll-count')).toHaveText('1', { timeout: 30_000 });
+  await expect(vote(anna, 'Trattoria').locator('.poll-count')).toHaveText('0');
+  await expect(anna.locator('.poll')).toContainText('1 persona ha votato');
+  await expect(vote(bruno, 'Panino al parco')).toHaveAttribute('aria-pressed', 'true');
+
+  // A meeting of Bruno's: Anna says yes from the chat and finds it in her calendar.
+  await bruno.getByRole('button', { name: /^Allega/ }).click();
+  await bruno.getByRole('button', { name: 'Riunione', exact: true }).click();
+  await bruno.getByLabel('Titolo', { exact: true }).fill('Punto sul preventivo');
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60_000);
+  const two = (n: number) => String(n).padStart(2, '0');
+  await bruno
+    .getByLabel('Giorno', { exact: true })
+    .fill(`${tomorrow.getFullYear()}-${two(tomorrow.getMonth() + 1)}-${two(tomorrow.getDate())}`);
+  await bruno.getByLabel('Dalle', { exact: true }).fill('10:00');
+  await bruno.getByLabel('Alle', { exact: true }).fill('10:30');
+  await bruno.getByRole('button', { name: 'Crea riunione' }).click();
+  await expect(bruno.getByRole('dialog')).toHaveCount(0);
+  const invite = anna.locator('.event-card').filter({ hasText: 'Punto sul preventivo' });
+  await expect(invite).toContainText('Domani · 10:00–10:30', { timeout: 30_000 });
+  await invite.getByRole('radio', { name: 'Sì' }).click();
+  await expect(invite.getByRole('radio', { name: 'Sì' })).toHaveAttribute('aria-checked', 'true');
+  await expect(bruno.locator('.event-card')).toContainText('1 sì', { timeout: 30_000 });
+
+  await anna.getByRole('button', { name: 'Torna alle chat' }).click();
+  await anna.getByRole('tab', { name: 'Calendario' }).click();
+  // Tomorrow is under today in the list; on a Sunday it is in the next week.
+  const row = anna.locator('.agenda-row').filter({ hasText: 'Punto sul preventivo' });
+  if ((await anna.evaluate(() => new Date().getDay())) === 0) {
+    await anna.getByRole('button', { name: 'Settimana successiva' }).click();
+    await anna.getByRole('button', { name: /^Domani/ }).click();
+  }
+  await expect(row).toContainText('Partecipi');
+  await row.click();
+  await expect(anna.getByRole('dialog', { name: 'Punto sul preventivo' })).toContainText(brunoName);
+  await anna.getByRole('button', { name: 'Chiudi', exact: true }).last().click();
+  // Bruno calls it off: Anna's calendar says so by itself.
+  await longPress(bruno, bruno.locator('.bubble[data-kind="event"]'));
+  await bruno.getByRole('button', { name: 'Annulla la riunione' }).click();
+  await expect(row).toContainText('Annullata', { timeout: 30_000 });
+
+  // Bruno forwards Anna's words to a group; then Anna takes them back in the chat.
+  await anna.getByRole('tab', { name: /^Chat/ }).click();
+  await anna.getByRole('button', { name: 'Nuova chat o gruppo' }).click();
+  await anna.getByRole('radio', { name: 'Gruppo' }).click();
+  await anna.locator('.person').filter({ hasText: brunoName }).click();
+  await anna.locator('#nome-gruppo').fill(`Gruppo ${run}`);
+  await anna.getByRole('button', { name: /^Crea il gruppo/ }).click();
+  await expect(anna.getByRole('heading', { name: `Gruppo ${run}` })).toBeVisible({ timeout: 30_000 });
+
+  await longPress(bruno, bruno.locator('.turn:not(.mine) .bubble').first());
+  await bruno.getByRole('button', { name: 'Inoltra', exact: true }).click();
+  await bruno.getByRole('dialog').getByRole('button', { name: new RegExp(`Gruppo ${run}`) }).click({ timeout: 30_000 });
+  const forwarded = anna.locator('.turn:not(.mine) .bubble').filter({ hasText: 'ciao Bruno, ci sei?' });
+  await expect(forwarded.locator('.forwarded')).toHaveText(`Inoltrato da ${annaName}`, { timeout: 30_000 });
+
+  await anna.getByRole('button', { name: 'Torna alle chat' }).click();
+  await anna.locator('.chat-row').filter({ hasText: brunoName }).click();
+  await longPress(anna, anna.locator('.turn.mine .bubble').filter({ hasText: 'ciao Bruno, ci sei?' }));
+  await anna.getByRole('button', { name: 'Elimina per tutti' }).click();
+  await anna.getByRole('dialog').getByRole('button', { name: 'Elimina per tutti' }).click();
+  await expect(bruno.locator('.turn:not(.mine) .bubble').first()).toHaveText('Messaggio eliminato', { timeout: 30_000 });
+
+  // In the list, a long press pins a chat and silences it.
+  await bruno.getByRole('button', { name: 'Torna alle chat' }).click();
+  await bruno.locator('.chat-row').filter({ hasText: annaName }).click({ button: 'right' });
+  await bruno.getByRole('button', { name: 'Fissa in alto', exact: true }).click();
+  await expect(bruno.locator('.chat-row').first()).toContainText(annaName);
+  await expect(bruno.locator('.chat-row').first().getByRole('img', { name: 'Fissata in alto' })).toBeVisible();
+
+  expect(errors.flat()).toEqual([]);
+});

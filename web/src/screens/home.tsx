@@ -8,8 +8,10 @@ import type { Chat, User } from '../engine/protocol';
 import { isOnline, presenceLabel, shortTime, startsIn } from '../format';
 import type { Session, State } from '../session';
 import { Avatar } from '../ui/avatar';
-import { useRing } from '../ui/hooks';
+import { useLongPress, useRing } from '../ui/hooks';
 import { Icon, Logo } from '../ui/icons';
+import { Choice, Sheet } from '../ui/sheet';
+import { Calendar } from './calendar';
 
 export type Tab = 'chat' | 'calls' | 'calendar';
 const TABS: Tab[] = ['chat', 'calls', 'calendar'];
@@ -52,32 +54,7 @@ export function Home({ session, state, tab, onTab, go }: Props) {
           </div>
         </section>
       )}
-      {tab === 'calendar' && (
-        <section class="card panel pop" aria-label="Calendario">
-          <header class="panel-head">
-            <h2>Calendario</h2>
-          </header>
-          {state.nextEvent ? (
-            <div class="event">
-              <span class="tile">
-                <Icon name="calendar" size={20} />
-              </span>
-              <span class="two-lines">
-                <b>{state.nextEvent.info.title}</b>
-                <span>{startsIn(state.nextEvent.info.start_ms, state.nextEvent.info.end_ms)}</span>
-              </span>
-            </div>
-          ) : (
-            <div class="empty">
-              <span class="tile">
-                <Icon name="calendar" size={20} />
-              </span>
-              <p>Nessun evento in programma.</p>
-            </div>
-          )}
-          <p class="hint">Qui vedi il prossimo evento. Il calendario intero arriva con una delle prossime versioni.</p>
-        </section>
-      )}
+      {tab === 'calendar' && <Calendar session={session} state={state} />}
 
       <div class="dock">
         <span class="glass round">
@@ -231,8 +208,16 @@ function ChatList({
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState('');
   const [failure, setFailure] = useState('');
+  // The chat whose choices (pin, mute, read) are open.
+  const [about, setAbout] = useState<string | null>(null);
   const shaking = useRing(state.ring);
   const me = state.account?.user_id;
+  const aboutChat = state.chats.find((chat) => chat.id === about);
+  const choose = (what: string, work: Promise<void>) => {
+    setAbout(null);
+    setFailure('');
+    work.catch(() => setFailure(`${what}: riprova tra un momento.`));
+  };
 
   const wanted = query.trim().toLocaleLowerCase('it');
   const chats = useMemo(
@@ -304,35 +289,16 @@ function ChatList({
         </header>
       )}
       <div class="list fade">
-        {chats.map((chat) => {
-          const other = otherOf(chat, state);
-          return (
-            <button
-              key={chat.id}
-              type="button"
-              class={`chat-row press${chat.trillo ? ' trillo' : ''}${chat.unread > 0 ? ' unread' : ''}${shaking === chat.id ? ' shake' : ''}`}
-              onClick={() => go({ name: 'chat', id: chat.id })}
-            >
-              <Avatar id={other?.id ?? chat.id} name={chat.title} size="row" presence={other?.presence} />
-              <span class="chat-row-text">
-                <span class="chat-row-top">
-                  <b>{chat.title}</b>
-                  <time>{shortTime(chat.last_at)}</time>
-                </span>
-                <span class="chat-row-bottom">
-                  <span class="preview">{chat.trillo ? 'Ti ha mandato un trillo' : chat.last_preview}</span>
-                  {chat.trillo ? (
-                    <span class="bell">
-                      <Icon name="bell" size={17} stroke={2.4} />
-                    </span>
-                  ) : (
-                    chat.unread > 0 && <span class="pill">{chat.unread > 99 ? '99+' : chat.unread}</span>
-                  )}
-                </span>
-              </span>
-            </button>
-          );
-        })}
+        {chats.map((chat) => (
+          <ChatRow
+            key={chat.id}
+            chat={chat}
+            state={state}
+            shaking={shaking === chat.id}
+            open={() => go({ name: 'chat', id: chat.id })}
+            more={() => setAbout(chat.id)}
+          />
+        ))}
         {people.map((user) => (
           <button key={user.id} type="button" class="chat-row press" onClick={() => write(user)}>
             <Avatar id={user.id} name={user.name} size="row" presence={user.presence} />
@@ -355,7 +321,90 @@ function ChatList({
             {failure}
           </p>
         )}
+        {!wanted && state.chats.length > 0 && (
+          <p class="hint tip">Tieni premuta una chat per fissarla, silenziarla o segnarla come letta.</p>
+        )}
       </div>
+      {aboutChat && (
+        <Sheet title={aboutChat.title} close={() => setAbout(null)}>
+          <div class="sheet-head">
+            <h2>{aboutChat.title}</h2>
+          </div>
+          <div class="choices">
+            <Choice
+              icon={<Icon name="pin" size={20} />}
+              label={aboutChat.pinned ? 'Non tenerla più in alto' : 'Fissa in alto'}
+              onClick={() => choose('La chat non è stata spostata', session.setPinned(aboutChat.id, !aboutChat.pinned))}
+            />
+            <Choice
+              icon={<Icon name={aboutChat.muted ? 'bell' : 'mute'} size={20} />}
+              label={aboutChat.muted ? 'Riattiva gli avvisi' : 'Silenzia'}
+              onClick={() => choose('La chat non è stata silenziata', session.setMuted(aboutChat.id, !aboutChat.muted))}
+            />
+            {(aboutChat.unread > 0 || aboutChat.trillo) && (
+              <Choice
+                icon={<Icon name="eye" size={20} />}
+                label="Segna come letta"
+                onClick={() => choose('La chat non è stata segnata come letta', session.markRead(aboutChat.id))}
+              />
+            )}
+          </div>
+        </Sheet>
+      )}
     </section>
+  );
+}
+
+function ChatRow({
+  chat,
+  state,
+  shaking,
+  open,
+  more,
+}: {
+  chat: Chat;
+  state: State;
+  shaking: boolean;
+  open: () => void;
+  /** Opens the choices about this chat. */
+  more: () => void;
+}) {
+  const other = otherOf(chat, state);
+  const press = useLongPress(more);
+  return (
+    <button
+      type="button"
+      class={`chat-row press${chat.trillo ? ' trillo' : ''}${chat.unread > 0 ? ' unread' : ''}${shaking ? ' shake' : ''}`}
+      onClick={open}
+      {...press}
+    >
+      <Avatar id={other?.id ?? chat.id} name={chat.title} size="row" presence={other?.presence} />
+      <span class="chat-row-text">
+        <span class="chat-row-top">
+          <b>{chat.title}</b>
+          {chat.pinned && (
+            <span class="row-mark" role="img" aria-label="Fissata in alto">
+              <Icon name="pin" size={13} stroke={2.2} />
+            </span>
+          )}
+          {chat.muted && (
+            <span class="row-mark" role="img" aria-label="Silenziata">
+              <Icon name="mute" size={13} stroke={2.2} />
+            </span>
+          )}
+          <time>{shortTime(chat.last_at)}</time>
+        </span>
+        <span class="chat-row-bottom">
+          <span class="preview">{chat.trillo ? 'Ti ha mandato un trillo' : chat.last_preview}</span>
+          {chat.trillo ? (
+            <span class="bell">
+              <Icon name="bell" size={17} stroke={2.4} />
+            </span>
+          ) : (
+            chat.unread > 0 && <span class={`pill${chat.muted ? ' muted' : ''}`}>{chat.unread > 99 ? '99+' : chat.unread}</span>
+          )}
+        </span>
+      </span>
+    </button>
   );
 }

@@ -43,13 +43,60 @@ export interface Chat {
   active: boolean;
 }
 
-/** A message's own content: `type` says which other fields are there. */
+/** Where a file is and how to open it: given back to the engine as it came. */
+export interface FileRef {
+  blob: string;
+  key: string;
+  name: string;
+  size: number;
+  mime?: string;
+}
+
+/** What an event is about and when (milliseconds since 1970). */
+export interface EventInfo {
+  title: string;
+  start_ms: number;
+  end_ms: number;
+  notes?: string;
+  online: boolean;
+  reminder_min: number;
+}
+
+export type Rsvp = 'yes' | 'maybe' | 'no';
+
+/**
+ * A message's own content: `type` says which other fields are there
+ * (`crates/trillo-core/src/content.rs`).
+ */
 export interface Content {
   id: string;
   type: string;
   text?: string;
+  reply_to?: string;
+  forwarded_from?: string;
+  file?: FileRef;
+  caption?: string;
+  duration_ms?: number;
+  waveform?: number[];
+  label?: string;
+  question?: string;
+  options?: string[];
+  multiple?: boolean;
+  video?: boolean;
   [field: string]: unknown;
 }
+
+/** The messages the page can make by itself and hand to `send`. */
+export type Body =
+  | { type: 'text'; text: string; reply_to?: string; forwarded_from?: string }
+  | { type: 'file'; file: FileRef; caption?: string; forwarded_from?: string }
+  | { type: 'voice'; file: FileRef; duration_ms: number; waveform?: number[] }
+  | { type: 'sticker'; file: FileRef; label?: string }
+  | { type: 'poll'; question: string; options: string[]; multiple: boolean }
+  | { type: 'vote'; poll: string; choices: number[] }
+  | { type: 'reaction'; target: string; emoji: string }
+  | { type: 'edit'; target: string; text: string }
+  | { type: 'delete'; target: string };
 
 export interface Message {
   chat_id: string;
@@ -73,10 +120,10 @@ export interface CalendarEvent {
   chat_id: string;
   id: string;
   creator: string;
-  info: { title: string; start_ms: number; end_ms: number; notes?: string; online: boolean; reminder_min: number };
+  info: EventInfo;
   cancelled: boolean;
   invited: string[];
-  answers: { user: string; answer: 'yes' | 'maybe' | 'no' }[];
+  answers: { user: string; answer: Rsvp }[];
 }
 
 export type Update =
@@ -118,9 +165,34 @@ export interface Commands {
   set_presence: { args: { presence: Presence; status?: string }; value: null };
   next_event: { args: object; value: CalendarEvent | null };
   mark_read: { args: { chat: string }; value: null };
+  send: { args: { chat: string; body: Body }; value: string };
+  set_pinned: { args: { chat: string; pinned: boolean }; value: null };
+  set_muted: { args: { chat: string; muted: boolean }; value: null };
+  events: { args: { from_ms: number; to_ms: number }; value: CalendarEvent[] };
+  plan_event: { args: { chat: string; info: EventInfo }; value: string };
+  cancel_event: { args: { chat: string; event: string }; value: null };
+  answer_event: { args: { chat: string; event: string; answer: Rsvp }; value: null };
 }
 
 export type CommandName = keyof Commands;
+
+/** The commands that travel with bytes of the page; each answers the message's id. */
+export interface Uploads {
+  send_file: { chat: string; name: string; mime?: string; caption?: string };
+  /** The bytes are 16-bit samples, little endian, one channel, 16 kHz. */
+  send_voice: { chat: string };
+}
+
+export type UploadName = keyof Uploads;
+
+/** The commands that answer with bytes. */
+export interface Fetches {
+  file: { file: FileRef };
+  /** A voice message as a WAV file. */
+  voice: { file: FileRef };
+}
+
+export type FetchName = keyof Fetches;
 
 /** The engine's self-test, see `crates/trillo-web/src/selftest.rs`. */
 export interface SelfTest {
@@ -143,7 +215,9 @@ export type StartFailure = 'busy' | 'wasm' | 'storage';
 export type Request =
   | { id: number; kind: 'start' }
   | { id: number; kind: 'selftest'; server?: string }
-  | { id: number; kind: 'call'; command: { cmd: CommandName } & object };
+  | { id: number; kind: 'call'; command: { cmd: CommandName } & object }
+  | { id: number; kind: 'upload'; command: { cmd: UploadName } & object; data: ArrayBuffer }
+  | { id: number; kind: 'bytes'; command: { cmd: FetchName } & object };
 
 export type Reply =
   | { id: number; ok: true; value: unknown }

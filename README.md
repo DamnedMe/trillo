@@ -31,7 +31,7 @@ Scritta in Rust, interfaccia in [Slint](https://slint.dev). Gira su Windows 11 e
 | `crates/trillo-update` | Aggiornamenti automatici: manifesto firmato e strumento di rilascio per la CI |
 | `crates/trillo-stickers` | Adesivi: richiesta a Nano Banana (API di Google), ritaglio dello sfondo, controllo dei PNG |
 | `crates/trillo-web` | Il motore per il browser: `trillo-core` compilato in WebAssembly, per la web app del telefono |
-| `web/` | La web app per telefono (TypeScript, Preact, Vite): chat, stato, dispositivi; "Verifica del telefono" a `/?verifica` |
+| `web/` | La web app per telefono (TypeScript, Preact, Vite): chat con file, vocali, sondaggi e riunioni, calendario, stato, dispositivi; "Verifica del telefono" a `/?verifica` |
 | `apps/trillo-desktop` | L'app (binario `trillo`) |
 | `apps/trillo-installer` | L'installer per Windows e Linux (binario `trillo-setup`) |
 | `apps/trillo-server` | Server per lo sviluppo locale (binario `trillo-server`) |

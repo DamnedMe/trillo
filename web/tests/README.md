@@ -19,6 +19,10 @@ cd web && TRILLO_TEST_SECRET=<codice del team di prova> npm test
   `TRILLO_TEST_SECRET` vengono saltate.
 - `chat.spec.ts`: un browser si registra e scambia messaggi cifrati con un "computer" vero
   (`crates/trillo-core/examples/peer.rs`). Senza `TRILLO_TEST_SECRET` viene saltata.
+- `rich.spec.ts`: due telefoni, ognuno col suo archivio, si scambiano dalle schermate tutto ciò che una chat
+  contiene: risposta, reazione, modifica, foto, file (riscaricato e confrontato), messaggio vocale (registrato
+  dal microfono finto di Chromium e riascoltato), sondaggio, riunione con risposta e calendario, inoltro,
+  eliminazione; poi una chat fissata in alto. Senza `TRILLO_TEST_SECRET` viene saltata.
 - `link.spec.ts`: un browser si collega, con il codice del QR, all'account di quel "computer" e scrive come la
   stessa persona (ADR 014). Senza `TRILLO_TEST_SECRET` viene saltata.
 

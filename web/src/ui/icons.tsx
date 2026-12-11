@@ -81,6 +81,64 @@ const SHAPES = {
       <path d="M20 4v7h-7" />
     </>
   ),
+  plus: <path d="M12 5v14M5 12h14" />,
+  mic: (
+    <>
+      <rect x="9" y="2" width="6" height="12" rx="3" />
+      <path d="M5 10a7 7 0 0 0 14 0M12 17v5" />
+    </>
+  ),
+  file: (
+    <>
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <path d="M14 2v6h6" />
+    </>
+  ),
+  picture: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <circle cx="9" cy="10" r="1.8" />
+      <path d="m4 18 5.5-5 3.5 3 3-2.5 4 4" />
+    </>
+  ),
+  download: <path d="M12 4v11M7 11l5 5 5-5M5 20h14" />,
+  reply: (
+    <>
+      <path d="m9 17-5-5 5-5" />
+      <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect x="9" y="9" width="12" height="12" rx="2.5" />
+      <path d="M5 15V5a2 2 0 0 1 2-2h8" />
+    </>
+  ),
+  trash: (
+    <>
+      <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12" />
+      <path d="M9 7V4h6v3" />
+    </>
+  ),
+  poll: <path d="M5 20V10M12 20V4M19 20v-7" />,
+  pin: (
+    <>
+      <path d="M12 17v5" />
+      <path d="M8 3h8l-1 6 3 4H6l3-4z" />
+    </>
+  ),
+  mute: (
+    <>
+      <path d="M8.6 3.4A6 6 0 0 1 18 8c0 3 .6 5.1 1.3 6.5M6.3 6.3A6 6 0 0 0 6 8c0 7-3 9-3 9h14" />
+      <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0M3 3l18 18" />
+    </>
+  ),
+  eye: (
+    <>
+      <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" />
+      <circle cx="12" cy="12" r="3" />
+    </>
+  ),
 } satisfies Record<string, ComponentChildren>;
 
 export type IconName = keyof typeof SHAPES;
@@ -135,6 +193,22 @@ export function Ticks({ read }: { read: boolean }) {
     >
       <path d="M1.5 6l3 3 6-7" />
       {read && <path d="M8.5 8.5l.5.5 6-7" />}
+    </svg>
+  );
+}
+
+/** The two solid shapes of a player. */
+export function PlayIcon({ playing, size = 15 }: { playing: boolean; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      {playing ? (
+        <>
+          <rect x="6" y="5" width="4" height="14" rx="1" />
+          <rect x="14" y="5" width="4" height="14" rx="1" />
+        </>
+      ) : (
+        <path d="M7 4.5v15a1 1 0 0 0 1.5.9l12-7.5a1 1 0 0 0 0-1.8l-12-7.5A1 1 0 0 0 7 4.5z" />
+      )}
     </svg>
   );
 }

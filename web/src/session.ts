@@ -6,27 +6,39 @@
 import { EngineError, type EngineClient } from './engine/client';
 import type {
   Account,
+  Body,
   CalendarEvent,
   Chat,
   Device,
+  EventInfo,
   Message,
   Notice,
   Presence,
+  Rsvp,
   StartFailure,
   Update,
   User,
 } from './engine/protocol';
+import { durationLabel, LARGEST_FILE, Media } from './media';
 
 /** How many messages of a conversation are read at a time. */
 const PAGE = 60;
 /** Where the engine keeps the archive (the pool of `crates/trillo-web`). */
 const ARCHIVE_DIR = '.trillo';
 
+/** What a message on its way is made of, kept for another try. */
+type Job =
+  | { kind: 'text'; text: string; replyTo?: string }
+  | { kind: 'file'; file: Blob; name: string }
+  | { kind: 'voice'; pcm: ArrayBuffer };
+
 /** A message of mine on its way: shown at once, gone when the server has it. */
 export interface Outgoing {
   key: number;
+  /** What stands for it on screen meanwhile. */
   text: string;
   failed: boolean;
+  job: Job;
 }
 
 export interface OpenChat {
@@ -47,6 +59,8 @@ export interface State {
   live: boolean;
   open: OpenChat | null;
   nextEvent: CalendarEvent | null;
+  /** The days the calendar shows, and their events once read. */
+  calendar: { fromMs: number; toMs: number; events: CalendarEvent[] } | null;
   /** The devices of the account, once asked for. */
   devices: Device[] | null;
   /** The last trillo that arrived, to shake its chat once. */
@@ -71,15 +85,20 @@ export class Session {
     live: false,
     open: null,
     nextEvent: null,
+    calendar: null,
     devices: null,
     ring: null,
   };
+
+  /** Files, pictures and voice messages, decrypted. */
+  readonly media: Media;
 
   private readonly listeners = new Set<() => void>();
   private keys = 0;
   private rings = 0;
 
   constructor(private readonly engine: EngineClient) {
+    this.media = new Media(engine);
     engine.listen(this.onNotice);
     document.addEventListener('visibilitychange', () => {
       // Back in front of the person: what is on screen has now been read.
@@ -208,7 +227,14 @@ export class Session {
     const patch: Partial<State> = {};
     if (parts.includes('users')) patch.users = await this.engine.call('users');
     if (parts.includes('chats')) patch.chats = await this.engine.call('chats');
-    if (parts.includes('event')) patch.nextEvent = await this.engine.call('next_event');
+    if (parts.includes('event')) {
+      patch.nextEvent = await this.engine.call('next_event');
+      const shown = this.state.calendar;
+      if (shown) {
+        const events = await this.engine.call('events', { from_ms: shown.fromMs, to_ms: shown.toMs });
+        patch.calendar = { ...shown, events };
+      }
+    }
     this.set(patch);
   }
 
@@ -306,13 +332,30 @@ export class Session {
     }));
   }
 
-  /** Sends a text to the open conversation. */
-  async send(text: string): Promise<void> {
+  private queue(text: string, job: Job): void {
     const chat = this.state.open?.id;
     if (!chat) return;
     const key = ++this.keys;
-    this.setOpen(chat, (open) => ({ ...open, outgoing: [...open.outgoing, { key, text, failed: false }] }));
-    await this.deliver(chat, key, text);
+    this.setOpen(chat, (open) => ({ ...open, outgoing: [...open.outgoing, { key, text, failed: false, job }] }));
+    void this.deliver(chat, key, job);
+  }
+
+  /** Sends a text to the open conversation, as an answer to `replyTo` if given. */
+  send(text: string, replyTo?: string): void {
+    this.queue(text, { kind: 'text', text, replyTo });
+  }
+
+  /** Sends a file or a picture to the open conversation. */
+  sendFile(file: File): void {
+    if (file.size === 0) throw new Error(`«${file.name}» è vuoto.`);
+    if (file.size > LARGEST_FILE) throw new Error(`«${file.name}» supera i 50 MB.`);
+    this.queue(`📎 ${file.name}`, { kind: 'file', file, name: file.name });
+  }
+
+  /** Sends what the microphone heard (16-bit samples, one channel, 16 kHz). */
+  sendVoice(pcm: ArrayBuffer): void {
+    const ms = (pcm.byteLength / 2 / 16_000) * 1000;
+    this.queue(`🎤 Messaggio vocale (${durationLabel(ms)})`, { kind: 'voice', pcm });
   }
 
   /** Tries again a message that did not leave. */
@@ -324,12 +367,32 @@ export class Session {
       ...now,
       outgoing: now.outgoing.map((out) => (out.key === key ? { ...out, failed: false } : out)),
     }));
-    await this.deliver(open.id, key, waiting.text);
+    await this.deliver(open.id, key, waiting.job);
   }
 
-  private async deliver(chat: string, key: number, text: string): Promise<void> {
+  /** Gives up a message that did not leave. */
+  drop(key: number): void {
+    const open = this.state.open;
+    if (open) this.setOpen(open.id, (now) => ({ ...now, outgoing: now.outgoing.filter((out) => out.key !== key) }));
+  }
+
+  private async deliver(chat: string, key: number, job: Job): Promise<void> {
     try {
-      await this.engine.call('send_text', { chat, text });
+      switch (job.kind) {
+        case 'text':
+          await this.engine.call('send', { chat, body: { type: 'text', text: job.text, reply_to: job.replyTo } });
+          break;
+        case 'file':
+          await this.engine.upload(
+            'send_file',
+            { chat, name: job.name, mime: job.file.type },
+            await job.file.arrayBuffer(),
+          );
+          break;
+        case 'voice':
+          await this.engine.upload('send_voice', { chat }, job.pcm);
+          break;
+      }
     } catch {
       this.setOpen(chat, (open) => ({
         ...open,
@@ -341,6 +404,111 @@ export class Session {
     await this.reloadOpen(chat);
     this.setOpen(chat, (open) => ({ ...open, outgoing: open.outgoing.filter((out) => out.key !== key) }));
     await this.reload('chats');
+  }
+
+  /** Sends to `chat` something that shows at once when it has left. */
+  private async post(chat: string, body: Body): Promise<void> {
+    await this.engine.call('send', { chat, body });
+    if (this.state.open?.id === chat) await this.reloadOpen(chat);
+    await this.reload('chats');
+  }
+
+  private get openId(): string {
+    const chat = this.state.open?.id;
+    if (!chat) throw new Error('Nessuna chat aperta.');
+    return chat;
+  }
+
+  /** Puts my reaction on a message, or takes it back if it is there. */
+  react(target: string, emoji: string): Promise<void> {
+    return this.post(this.openId, { type: 'reaction', target, emoji });
+  }
+
+  /** My whole choice in a poll; none takes the vote back. */
+  vote(poll: string, choices: number[]): Promise<void> {
+    return this.post(this.openId, { type: 'vote', poll, choices });
+  }
+
+  /** New words for a message of mine. */
+  edit(target: string, text: string): Promise<void> {
+    return this.post(this.openId, { type: 'edit', target, text });
+  }
+
+  /** Takes a message of mine back, for everybody. */
+  remove(target: string): Promise<void> {
+    return this.post(this.openId, { type: 'delete', target });
+  }
+
+  poll(question: string, options: string[], multiple: boolean): Promise<void> {
+    return this.post(this.openId, { type: 'poll', question, options, multiple });
+  }
+
+  /** Sends a copy of a message to another chat, saying who wrote it. */
+  async forward(message: Message, to: string): Promise<void> {
+    const content = message.content;
+    const author = content.forwarded_from ?? this.user(message.sender)?.name ?? 'Qualcuno';
+    let body: Body;
+    if (content.type === 'text') body = { type: 'text', text: content.text ?? '', forwarded_from: author };
+    else if (content.type === 'file' && content.file) {
+      body = { type: 'file', file: content.file, caption: content.caption, forwarded_from: author };
+    } else if (content.type === 'voice' && content.file) {
+      body = {
+        type: 'voice',
+        file: content.file,
+        duration_ms: content.duration_ms ?? 0,
+        waveform: content.waveform,
+      };
+    } else if (content.type === 'sticker' && content.file) {
+      body = { type: 'sticker', file: content.file, label: content.label };
+    } else throw new Error('Questo messaggio non si può inoltrare.');
+    await this.post(to, body);
+  }
+
+  // ---- calendar ---------------------------------------------------------------
+
+  /** Reads the events of these days, and keeps them up to date. */
+  async showCalendar(fromMs: number, toMs: number): Promise<void> {
+    const events = await this.engine.call('events', { from_ms: fromMs, to_ms: toMs });
+    this.set({ calendar: { fromMs, toMs, events } });
+  }
+
+  private async afterCalendar(chat: string): Promise<void> {
+    if (this.state.open?.id === chat) await this.reloadOpen(chat);
+    await this.reload('chats', 'event');
+  }
+
+  /** Plans a meeting for the members of `chat`. */
+  async planEvent(chat: string, info: EventInfo): Promise<void> {
+    await this.engine.call('plan_event', { chat, info });
+    await this.afterCalendar(chat);
+  }
+
+  async answerEvent(chat: string, event: string, answer: Rsvp): Promise<void> {
+    await this.engine.call('answer_event', { chat, event, answer });
+    await this.afterCalendar(chat);
+  }
+
+  /** Calls off a meeting I planned. */
+  async cancelEvent(chat: string, event: string): Promise<void> {
+    await this.engine.call('cancel_event', { chat, event });
+    await this.afterCalendar(chat);
+  }
+
+  // ---- the list of chats ----------------------------------------------------------
+
+  async setPinned(chat: string, pinned: boolean): Promise<void> {
+    await this.engine.call('set_pinned', { chat, pinned });
+    await this.reload('chats');
+  }
+
+  async setMuted(chat: string, muted: boolean): Promise<void> {
+    await this.engine.call('set_muted', { chat, muted });
+    await this.reload('chats');
+  }
+
+  /** Marks a chat as read without opening it. */
+  async markRead(chat: string): Promise<void> {
+    await this.read(chat);
   }
 
   /** Sends the nudge to the open conversation. */
