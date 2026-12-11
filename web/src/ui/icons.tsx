@@ -242,10 +242,12 @@ export function Logo({ size = 32, loading = false }: { size?: number; loading?: 
       <g class="echo two">
         <path d={BUBBLE} fill="#F9A8D4" opacity=".55" transform="translate(8 -5)" />
       </g>
-      <path class="ink" d={BUBBLE} />
-      <circle class="dot" cx="50" cy="60" r="5.5" />
-      <circle class="dot" cx="64" cy="60" r="5.5" />
-      <circle class="dot" cx="78" cy="60" r="5.5" />
+      <g class="body">
+        <path class="ink" d={BUBBLE} />
+        <circle class="dot" cx="50" cy="60" r="5.5" />
+        <circle class="dot" cx="64" cy="60" r="5.5" />
+        <circle class="dot" cx="78" cy="60" r="5.5" />
+      </g>
     </svg>
   );
 }

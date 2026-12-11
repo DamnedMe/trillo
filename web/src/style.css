@@ -615,7 +615,8 @@ a.button {
 
 /* The loader while the engine starts: centred on its own (the column would
    stretch it to full width otherwise). The two magenta echoes come out from
-   behind the bubble and the three dots type, as in a chat. */
+   behind the bubble, then grow and fade like the sound of a trillo while the
+   bubble rings once; the three dots type, as in a chat. */
 .splash {
   align-self: center;
   display: flex;
@@ -634,18 +635,30 @@ a.button {
   color: var(--muted);
 }
 
+/* Origins in the logo's own units: 50 49 is the bubble's centre, 50 70 its tail. */
+.logo.loading .echo,
+.logo.loading .body {
+  transform-box: view-box;
+  transform-origin: 50px 49px;
+}
+
 .logo.loading .echo.one {
-  animation: echo-one 2.4s cubic-bezier(0.3, 0.7, 0.3, 1) infinite;
+  animation: echo-one 2.6s cubic-bezier(0.3, 0.7, 0.3, 1) infinite;
 }
 
 .logo.loading .echo.two {
-  animation: echo-two 2.4s cubic-bezier(0.3, 0.7, 0.3, 1) infinite;
+  animation: echo-two 2.6s cubic-bezier(0.3, 0.7, 0.3, 1) infinite;
+}
+
+.logo.loading .body {
+  transform-origin: 50px 70px;
+  animation: ring-once 2.6s ease-in-out infinite;
 }
 
 .logo.loading .dot {
   transform-box: fill-box;
   transform-origin: center;
-  animation: typing 1.2s ease-in-out infinite;
+  animation: typing 1.3s ease-in-out infinite;
 }
 
 .logo.loading .dot:nth-of-type(2) {
@@ -656,39 +669,58 @@ a.button {
   animation-delay: 0.3s;
 }
 
+/* Each echo grows around the bubble's centre: the translate undoes the
+   scaling of its offset, so the waves stay concentric. */
 @keyframes echo-one {
   0%,
-  8% {
+  6% {
     transform: translate(8px, -6px);
     opacity: 0;
   }
-  30%,
-  78% {
+  26%,
+  52% {
     transform: none;
     opacity: 1;
   }
-  96%,
+  92%,
   100% {
-    transform: translate(8px, -6px);
+    transform: translate(14px, -10.5px) scale(1.75);
     opacity: 0;
   }
 }
 
 @keyframes echo-two {
   0%,
-  14% {
+  12% {
     transform: translate(-8px, 5px);
     opacity: 0;
   }
-  36%,
-  74% {
+  32%,
+  58% {
     transform: none;
     opacity: 1;
   }
-  92%,
+  98%,
   100% {
-    transform: translate(-8px, 5px);
+    transform: translate(-16px, 10px) scale(2);
     opacity: 0;
+  }
+}
+
+@keyframes ring-once {
+  0%,
+  50%,
+  72%,
+  100% {
+    transform: none;
+  }
+  54%,
+  62% {
+    transform: rotate(7deg);
+  }
+  58%,
+  66% {
+    transform: rotate(-7deg);
   }
 }
 
