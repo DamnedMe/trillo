@@ -16,8 +16,11 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
-  # A release tag points at a commit that main has usually built and tested
-  # already: then the release takes that run's installers instead of
+  # Releases start in two ways. On main, a push that brings a new version
+  # (Cargo.toml says 0.4.2 and there is no tag v0.4.2 yet) releases it by
+  # itself once every job is green: the tag and the GitHub release are made
+  # by this run, from what it just built. Or by hand: a release tag points
+  # at a commit that main has usually built and tested already: then the release takes that run's installers instead of
   # building and testing everything again (about 20 minutes saved). Without
   # such a run (main still running, or red), the tag builds as before.
   prepara:
@@ -28,9 +31,22 @@ jobs:
       contents: read
     outputs:
       run: ${{ steps.verde.outputs.run }}
+      nuova: ${{ steps.versione.outputs.nuova }}
+      versione: ${{ steps.versione.outputs.versione }}
     steps:
       - uses: actions/checkout@v5
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Versione
+        id: versione
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          echo "versione=$V" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ] \
+            && ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$V" > /dev/null 2>&1; then
+            echo "nuova=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Versione nuova $V: se tutto è verde, questa build la rilascia."
+          fi
       - name: Il tag corrisponde alla versione
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -421,9 +437,10 @@ jobs:
   release:
     name: Rilascio
     if: >-
-      always() && startsWith(github.ref, 'refs/tags/v') && needs.prepara.result == 'success'
+      always() && (startsWith(github.ref, 'refs/tags/v') || needs.prepara.outputs.nuova == 'true')
+      && needs.prepara.result == 'success'
       && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
-    needs: [prepara, check, linux, windows, android]
+    needs: [prepara, check, worker, linux, windows, android]
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -448,6 +465,7 @@ jobs:
         env:
           TRILLO_UPDATE_SECRET: ${{ secrets.TRILLO_UPDATE_SECRET }}
           TRILLO_SERVER_URL: ${{ vars.TRILLO_SERVER_URL || 'https://trillo.damiantateo.workers.dev' }}
+          VERSIONE: ${{ needs.prepara.outputs.versione }}
         run: |
           if [ -z "$TRILLO_UPDATE_SECRET" ]; then
             echo "::warning::Manca il segreto TRILLO_UPDATE_SECRET: versione non pubblicata per gli aggiornamenti automatici."
@@ -456,12 +474,18 @@ jobs:
           tar -xzf Trillo-Setup-Linux.tar.gz
           chmod +x trillo-release
           ./trillo-release publish \
-            --server "$TRILLO_SERVER_URL" --version "${GITHUB_REF_NAME#v}" \
+            --server "$TRILLO_SERVER_URL" --version "$VERSIONE" \
             --notes "$(tr '\n' ' ' < NOVITA.txt | sed 's/ *$//')" \
             --file windows-x86_64=Trillo-Setup.exe --file linux-x86_64=Trillo-Setup \
             --file android=Trillo.apk
+      # On a tag made by hand the release is usually there already; from
+      # main this creates the tag on this commit and the release with it.
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: v${{ needs.prepara.outputs.versione }}
+          target_commitish: ${{ github.sha }}
+          name: Trillo ${{ needs.prepara.outputs.versione }}
+          body_path: NOVITA.txt
           files: |
             Trillo-Setup.exe
             Trillo-Setup-Linux.tar.gz
