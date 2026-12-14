@@ -43,6 +43,13 @@ pub enum Command {
         path: PathBuf,
         caption: String,
     },
+    /// A file that is not on the disk (a pasted picture).
+    SendBytes {
+        chat: String,
+        name: String,
+        bytes: Vec<u8>,
+        caption: String,
+    },
     /// A recorded voice message, already encoded.
     SendVoice {
         chat: String,
@@ -91,6 +98,8 @@ pub enum Command {
         presence: Presence,
         status: Option<String>,
     },
+    /// Changes my name for the whole team.
+    SetName(String),
     /// Sets my profile photo from a picture on disk, or takes it away.
     SetPhoto(Option<std::path::PathBuf>),
     /// Downloads a colleague's profile photo (answered with [`Event::Photo`]).
@@ -103,6 +112,15 @@ pub enum Command {
         chat: String,
         muted: bool,
     },
+    SetArchived {
+        chat: String,
+        archived: bool,
+    },
+    /// "Elimina per me": a group still going is left, any other chat is
+    /// emptied and hidden on all my devices.
+    DeleteForMe(String),
+    /// Deletes a group I created for everyone.
+    DeleteForEveryone(String),
     /// Join the call of a chat (answered with [`Event::CallReady`]); with
     /// `announce`, the chat is told that a call started.
     JoinCall {
@@ -148,8 +166,8 @@ pub enum Command {
     /// The dialog was closed: a request still open is given up.
     LinkStop,
     Sync,
-    /// The updater downloaded a release (from its own thread).
-    UpdateReady(crate::update::Ready),
+    /// Where automatic updates stand (from the updater's own thread).
+    UpdateStatus(crate::update::Status),
     Quit,
 }
 
@@ -237,8 +255,9 @@ pub enum Event {
     Error(String),
     /// Something worked; a short sentence for the user.
     Notice(String),
-    /// A newer Trillo is downloaded and checked.
-    UpdateReady(crate::update::Ready),
+    /// Where automatic updates stand; `Ready` once a newer Trillo is
+    /// downloaded and checked.
+    UpdateStatus(crate::update::Status),
 }
 
 /// The steps of linking a phone, as the window shows them.
@@ -326,8 +345,8 @@ fn run(start: Start, rx: Receiver<Command>, tx: Sender<Command>, emit: &dyn Fn(E
 
     // Releases are checked with this device's account, on their own thread.
     let update_tx = tx.clone();
-    crate::update::start(client.api().clone(), move |ready| {
-        let _ = update_tx.send(Command::UpdateReady(ready));
+    crate::update::start(client.api().clone(), move |status| {
+        let _ = update_tx.send(Command::UpdateStatus(status));
     });
 
     let _live = Live::start(
@@ -492,6 +511,12 @@ impl Engine<'_> {
                 path,
                 caption,
             } => self.send_file(&chat, &path, caption),
+            Command::SendBytes {
+                chat,
+                name,
+                bytes,
+                caption,
+            } => self.send_bytes(&chat, name, bytes, caption),
             Command::SendVoice {
                 chat,
                 data,
@@ -597,6 +622,11 @@ impl Engine<'_> {
                 .client
                 .set_presence(presence, status)
                 .map_err(|e| format!("stato non cambiato: {e}")),
+            Command::SetName(name) => self
+                .client
+                .set_name(&name)
+                .map_err(|e| format!("nome non cambiato: {e}"))
+                .map(|()| self.publish(true)),
             Command::SetPhoto(path) => {
                 let picture = match path {
                     Some(path) => std::fs::read(&path)
@@ -637,6 +667,18 @@ impl Engine<'_> {
                 .client
                 .set_muted(&chat, muted)
                 .map_err(|e| e.to_string()),
+            Command::SetArchived { chat, archived } => self
+                .client
+                .set_archived(&chat, archived)
+                .map_err(|e| e.to_string()),
+            Command::DeleteForMe(chat) => self
+                .client
+                .delete_for_me(&chat)
+                .map_err(|e| format!("chat non eliminata: {e}")),
+            Command::DeleteForEveryone(chat) => self
+                .client
+                .delete_for_everyone(&chat)
+                .map_err(|e| format!("gruppo non eliminato: {e}")),
             Command::JoinCall {
                 chat,
                 video,
@@ -686,8 +728,8 @@ impl Engine<'_> {
                 .client
                 .answer_event(&chat, &event, answer)
                 .map_err(|e| format!("risposta non inviata: {e}")),
-            Command::UpdateReady(ready) => {
-                (self.emit)(Event::UpdateReady(ready));
+            Command::UpdateStatus(status) => {
+                (self.emit)(Event::UpdateStatus(status));
                 Ok(())
             }
             Command::Devices => self.devices(),
@@ -850,6 +892,16 @@ impl Engine<'_> {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "file".into());
+        self.send_bytes(chat, name, bytes, caption)
+    }
+
+    fn send_bytes(
+        &mut self,
+        chat: &str,
+        name: String,
+        bytes: Vec<u8>,
+        caption: String,
+    ) -> Result<(), String> {
         let mime = mime_for(&name);
         let file = self
             .client

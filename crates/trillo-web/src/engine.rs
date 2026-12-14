@@ -121,6 +121,19 @@ pub enum Command {
         chat: String,
         muted: bool,
     },
+    SetArchived {
+        chat: String,
+        archived: bool,
+    },
+    /// "Elimina per me": a group still going is left, any other chat is
+    /// emptied and hidden on all my devices.
+    DeleteForMe {
+        chat: String,
+    },
+    /// Deletes a group I created, for everyone.
+    DeleteForEveryone {
+        chat: String,
+    },
     /// The events that touch `from_ms..to_ms`, for the calendar.
     Events {
         from_ms: i64,
@@ -512,6 +525,18 @@ impl Engine {
             }
             Command::SetMuted { chat, muted } => {
                 self.client()?.set_muted(&chat, muted)?;
+                Ok(Value::Null)
+            }
+            Command::SetArchived { chat, archived } => {
+                self.client()?.set_archived(&chat, archived)?;
+                Ok(Value::Null)
+            }
+            Command::DeleteForMe { chat } => {
+                self.client()?.delete_for_me(&chat)?;
+                Ok(Value::Null)
+            }
+            Command::DeleteForEveryone { chat } => {
+                self.client()?.delete_for_everyone(&chat)?;
                 Ok(Value::Null)
             }
             Command::Events { from_ms, to_ms } => {

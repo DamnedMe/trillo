@@ -15,8 +15,8 @@ use trillo_protocol::{
     Presence,
     api::{
         ChatId, ChatKind, ClaimLink, DeviceId, DeviceInfo, Event, EventBody, LinkOutcome,
-        LinkStatus, MAX_BLOB_SIZE, MAX_PUSH_MUTED, MessageKind, PushSubscription, RegisterRequest,
-        SendMessage, UpdateMe, UploadKeyPackages, UserId,
+        LinkStatus, MAX_BLOB_SIZE, MAX_PUSH_MUTED, MessageKind, MyChat, PushSubscription,
+        RegisterRequest, SendMessage, UpdateMe, UploadKeyPackages, UserId,
     },
 };
 
@@ -92,6 +92,12 @@ pub struct Client {
     /// The messages up to this event came with the history another device
     /// handed over: received again, they are not applied twice.
     history_through: u64,
+    /// The server's list of my chats is worth a look (who created each,
+    /// groups deleted while this device ran an older Trillo).
+    chats_stale: bool,
+    /// Colleagues who left a group: as one who stays, this device takes
+    /// their devices out of its MLS group (see [`Client::sync`]).
+    leaving: Vec<(ChatId, UserId)>,
 }
 
 /// Where a newly linked device keeps the key of the history it waits for.
@@ -254,6 +260,8 @@ impl Client {
             // Something may have been left half done at the last exit.
             devices_changed: true,
             history_through,
+            chats_stale: true,
+            leaving: vec![],
         }))
     }
 
@@ -316,6 +324,8 @@ impl Client {
             deferred: vec![],
             devices_changed: false,
             history_through: 0,
+            chats_stale: true,
+            leaving: vec![],
         };
         client.upload_key_packages(KEY_PACKAGE_TARGET, true)?;
         Ok(client)
@@ -339,8 +349,12 @@ impl Client {
         Ok(self.store.users()?)
     }
 
+    /// The chat list, without the chats deleted for me (archived ones are
+    /// in it, marked).
     pub fn chats(&self) -> ClientResult<Vec<ChatSummary>> {
-        Ok(self.store.chats(self.me())?)
+        let mut chats = self.store.chats(self.me())?;
+        chats.retain(|c| !c.hidden);
+        Ok(chats)
     }
 
     pub fn chat(&self, chat: &str) -> ClientResult<Option<ChatSummary>> {
@@ -420,6 +434,20 @@ impl Client {
         }
         let mut updates = std::mem::take(&mut self.deferred);
         updates.extend(self.pull()?);
+        if std::mem::take(&mut self.chats_stale) {
+            match self.refresh_chats() {
+                Ok(true) => updates.push(Update::Chats),
+                Ok(false) => {}
+                Err(e) => {
+                    tracing::warn!("elenco delle chat non controllato: {e}");
+                    self.chats_stale = true;
+                }
+            }
+        }
+        if !self.leaving.is_empty() {
+            self.take_out_who_left();
+            updates.append(&mut self.deferred);
+        }
         if std::mem::take(&mut self.devices_changed) {
             match self.sync_devices() {
                 Ok(true) => updates.push(Update::Chats),
@@ -495,6 +523,8 @@ impl Client {
                 }
                 self.store.save_chat(chat_id, *kind, event.at)?;
                 self.sync_members(chat_id)?;
+                // Who created it: the server says.
+                self.chats_stale = true;
                 // Let in by another device of mine: I was in this chat
                 // already, there is nothing to tell.
                 if event.sender_user != self.account.user_id {
@@ -609,8 +639,21 @@ impl Client {
                                 .map(|u| self.store.user_name(u))
                                 .collect::<Vec<String>>()
                         };
+                        for i in &added {
+                            // Back in after leaving.
+                            self.store.forget_left(chat_id, &i.user_id)?;
+                        }
                         let added = people(&added, &before);
-                        let removed = people(&removed, &after);
+                        // Who left on their own was told of already.
+                        let mut quiet = vec![];
+                        for i in &removed {
+                            if self.store.has_left(chat_id, &i.user_id)? {
+                                self.store.forget_left(chat_id, &i.user_id)?;
+                                quiet.push(i.user_id.clone());
+                            }
+                        }
+                        quiet.extend(after.iter().cloned());
+                        let removed = people(&removed, &quiet);
                         if !added.is_empty() {
                             let team = self.store.chat_kind(chat_id)? == Some(ChatKind::Team);
                             let text = if team {
@@ -646,8 +689,217 @@ impl Client {
                     Incoming::Ignored => {}
                 }
             }
+            EventBody::Left { chat_id } => {
+                if self.store.chat_kind(chat_id)?.is_none() {
+                    return Ok(());
+                }
+                if event.sender_user == self.account.user_id {
+                    // I left, from this device or another of mine.
+                    self.drop_chat(chat_id, true)?;
+                } else {
+                    let who = self.store.user_name(&event.sender_user);
+                    self.store
+                        .note_left(chat_id, &event.sender_user, event.seq)?;
+                    self.store.system_message(
+                        chat_id,
+                        event.seq,
+                        event.at,
+                        &format!("{who} è uscito dal gruppo"),
+                    )?;
+                    self.sync_members(chat_id)?;
+                    let entry = (chat_id.clone(), event.sender_user.clone());
+                    if !self.leaving.contains(&entry) {
+                        self.leaving.push(entry);
+                    }
+                }
+                updates.push(Update::Chats);
+            }
+            EventBody::ChatDeleted { chat_id } => {
+                if self.store.chat_kind(chat_id)?.is_none() {
+                    return Ok(());
+                }
+                let mine = event.sender_user == self.account.user_id;
+                self.drop_chat(chat_id, mine)?;
+                if !mine {
+                    let who = self.store.user_name(&event.sender_user);
+                    self.store.set_gone(chat_id)?;
+                    self.store.system_message(
+                        chat_id,
+                        event.seq,
+                        event.at,
+                        &format!("{who} ha eliminato il gruppo"),
+                    )?;
+                }
+                updates.push(Update::Chats);
+            }
+            EventBody::MyChat {
+                chat_id,
+                archived,
+                cleared_through,
+            } => {
+                if self.store.chat_kind(chat_id)?.is_none() {
+                    return Ok(());
+                }
+                if let Some(through) = cleared_through {
+                    self.store.clear_chat(chat_id, *through)?;
+                    self.store.set_hidden(chat_id, true)?;
+                }
+                if let Some(archived) = archived {
+                    self.store.set_archived(chat_id, *archived)?;
+                }
+                updates.push(Update::Chats);
+            }
         }
         Ok(())
+    }
+
+    /// Nothing of a chat stays on this device: its messages go, its MLS
+    /// group goes, and (`hide`) it leaves the list too.
+    fn drop_chat(&mut self, chat: &str, hide: bool) -> ClientResult<()> {
+        self.store.clear_chat(chat, u64::MAX)?;
+        self.store.set_active(chat, false)?;
+        if hide {
+            self.store.set_hidden(chat, true)?;
+        }
+        if self.mls.has_group(chat)? {
+            self.mls.delete_group(chat)?;
+        }
+        self.leaving.retain(|(c, _)| c != chat);
+        Ok(())
+    }
+
+    /// Takes the devices of colleagues who left out of the MLS groups. Any
+    /// member who stays may do it and the first wins: the others find
+    /// nothing left to remove.
+    fn take_out_who_left(&mut self) {
+        for (chat, user) in std::mem::take(&mut self.leaving) {
+            let done = self.commit(&chat, |client| {
+                if !client.mls.has_group(&chat)? {
+                    return Ok(None);
+                }
+                let devices: Vec<Identity> = client
+                    .mls
+                    .members(&chat)?
+                    .into_iter()
+                    .filter(|i| i.user_id == user)
+                    .collect();
+                Ok(client
+                    .mls
+                    .remove_members(&chat, &devices)?
+                    .map(|c| (c, vec![], vec![], vec![user.clone()])))
+            });
+            if done.is_ok() {
+                // Out of the group now: nothing more to remember.
+                let _ = self.store.forget_left(&chat, &user);
+            }
+            if let Err(e) = done {
+                tracing::warn!(chat, "uscita di {user} non ancora registrata: {e}");
+                if !matches!(e, ClientError::Api(ApiError::Status { .. })) {
+                    self.leaving.push((chat, user));
+                }
+            }
+        }
+    }
+
+    /// Learns from the server who created each chat; a group it no longer
+    /// lists while this device is still inside was deleted while an older
+    /// Trillo ran here, which could not hear of it. True if the list changed.
+    pub fn refresh_chats(&mut self) -> ClientResult<bool> {
+        let listed = self.api.chats()?;
+        for info in &listed {
+            if let Some(owner) = &info.created_by {
+                self.store.set_owner(&info.chat_id, owner)?;
+            }
+        }
+        let mut changed = false;
+        for chat in self.store.chats(self.me())? {
+            if chat.kind == ChatKind::Group
+                && chat.active
+                && !listed.iter().any(|i| i.chat_id == chat.id)
+                && self.mls.has_group(&chat.id)?
+            {
+                self.drop_chat(&chat.id, false)?;
+                self.store.set_gone(&chat.id)?;
+                self.store.system_message(
+                    &chat.id,
+                    self.store.cursor()?,
+                    now_ms(),
+                    "Il gruppo è stato eliminato",
+                )?;
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+
+    // ---- archive and delete --------------------------------------------------
+
+    /// Archives a chat, or brings it back among the others, here and on my
+    /// other devices.
+    pub fn set_archived(&self, chat: &str, archived: bool) -> ClientResult<()> {
+        self.store.set_archived(chat, archived)?;
+        let told = self.api.my_chat(
+            chat,
+            &MyChat {
+                archived: Some(archived),
+                cleared_through: None,
+            },
+        );
+        if let Err(e) = told {
+            tracing::warn!(chat, "archiviata solo qui: {e}");
+        }
+        Ok(())
+    }
+
+    /// "Elimina per me". A group still going is left (the others see that
+    /// I left); a chat for two, or a group that is over, is emptied and
+    /// hidden on all my devices, and comes back if somebody writes.
+    pub fn delete_for_me(&mut self, chat: &str) -> ClientResult<()> {
+        let Some(summary) = self.store.chat(self.me(), chat)? else {
+            return Ok(());
+        };
+        if summary.kind == ChatKind::Team && summary.active {
+            return Err(ClientError::Other(
+                "il gruppo del team non si può eliminare".into(),
+            ));
+        }
+        if summary.kind == ChatKind::Group && summary.active {
+            self.api.leave_chat(chat)?;
+            return self.drop_chat(chat, true);
+        }
+        let through = self.store.cursor()?;
+        self.store.clear_chat(chat, through)?;
+        self.store.set_hidden(chat, true)?;
+        let told = self.api.my_chat(
+            chat,
+            &MyChat {
+                archived: None,
+                cleared_through: Some(through),
+            },
+        );
+        if let Err(e) = told {
+            tracing::warn!(chat, "eliminata solo qui: {e}");
+        }
+        Ok(())
+    }
+
+    /// Whether I may delete this group for everyone: I created it.
+    pub fn may_delete_for_everyone(&self, chat: &ChatSummary) -> bool {
+        chat.kind == ChatKind::Group && chat.active && chat.owner.as_deref() == Some(self.me())
+    }
+
+    /// "Elimina il gruppo per tutti": only who created it, never the team.
+    pub fn delete_for_everyone(&mut self, chat: &str) -> ClientResult<()> {
+        let Some(summary) = self.store.chat(self.me(), chat)? else {
+            return Ok(());
+        };
+        if !self.may_delete_for_everyone(&summary) {
+            return Err(ClientError::Other(
+                "solo chi ha creato il gruppo può eliminarlo per tutti".into(),
+            ));
+        }
+        self.api.delete_chat(chat)?;
+        self.drop_chat(chat, true)
     }
 
     fn sync_members(&self, chat: &str) -> ClientResult<()> {
@@ -659,7 +911,14 @@ impl Client {
             .collect();
         users.sort();
         users.dedup();
-        Ok(self.store.set_members(chat, &users)?)
+        // Who left is out already, even before somebody commits it.
+        let mut present = Vec::with_capacity(users.len());
+        for user in users {
+            if !self.store.has_left(chat, &user)? {
+                present.push(user);
+            }
+        }
+        Ok(self.store.set_members(chat, &present)?)
     }
 
     /// Brings the colleague list up to date (the event log has it too, but
@@ -694,6 +953,8 @@ impl Client {
     /// The direct chat with a colleague, created if needed.
     pub fn open_direct(&mut self, other: &str) -> ClientResult<ChatId> {
         if let Some(chat) = self.store.direct_chat_with(self.me(), other)? {
+            // Deleted for me earlier: writing again brings it back.
+            self.store.set_hidden(&chat, false)?;
             return Ok(chat);
         }
         self.create_chat(ChatKind::Direct, &[other.to_string()], None)
@@ -710,6 +971,7 @@ impl Client {
         let chat = info.chat_id;
         self.mls.create_group(&chat)?;
         self.store.save_chat(&chat, kind, now_ms())?;
+        self.store.set_owner(&chat, self.me())?;
         self.sync_members(&chat)?;
         if members.is_empty() {
             // Only me: my other devices all the same.
@@ -738,6 +1000,10 @@ impl Client {
             .collect();
         if users.is_empty() {
             return Ok(());
+        }
+        for user in &users {
+            // Back in after leaving.
+            self.store.forget_left(chat, user)?;
         }
         let before = self.store.members(chat)?;
         let Some(seq) = self.bring_in(chat, &users)? else {
@@ -1354,6 +1620,20 @@ impl Client {
         let me = self.api.update_me(&UpdateMe {
             presence: Some(presence),
             status_text: status,
+            ..Default::default()
+        })?;
+        self.store.save_user(&me)?;
+        Ok(())
+    }
+
+    /// Changes my name, as the whole team sees it.
+    pub fn set_name(&self, name: &str) -> ClientResult<()> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(ClientError::Other("il nome non può essere vuoto".into()));
+        }
+        let me = self.api.update_me(&UpdateMe {
+            display_name: Some(name.to_string()),
             ..Default::default()
         })?;
         self.store.save_user(&me)?;
