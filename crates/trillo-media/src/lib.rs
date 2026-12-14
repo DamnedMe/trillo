@@ -272,8 +272,8 @@ mod tests {
         let (w, h, stride) = (640u32, 400u32, 640 * 4 + 8);
         let mut data = vec![0u8; stride * h as usize];
         for row in data.chunks_exact_mut(stride) {
-            for px in row[..w as usize * 4].chunks_exact_mut(4) {
-                px.copy_from_slice(&[200, 100, 10, 255]);
+            for px in row[..w as usize * 4].as_chunks_mut::<4>().0 {
+                *px = [200, 100, 10, 255];
             }
         }
         let t = Thumbnail::from_bgra(&data, w, h, stride).unwrap();
