@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod api;
+pub mod links;
 
 /// Version of the client/server protocol. Bump it on any breaking change.
 pub const PROTOCOL_VERSION: u32 = 2;

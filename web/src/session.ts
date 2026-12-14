@@ -15,12 +15,14 @@ import type {
   EventInfo,
   Message,
   Notice,
+  PagePreview,
   Presence,
   Rsvp,
   StartFailure,
   Update,
   User,
 } from './engine/protocol';
+import { smallPicture } from './links';
 import { durationLabel, LARGEST_FILE, Media, squarePhoto } from './media';
 import { photoSource } from './ui/avatar';
 import { Push, setBadge, type PushStatus } from './push';
@@ -31,8 +33,14 @@ const PAGE = 60;
 const ARCHIVE_DIR = '.trillo';
 
 /** What a message on its way is made of, kept for another try. */
+/** A link's preview read for a message being written, with its picture made small. */
+export interface ReadyPreview {
+  page: PagePreview;
+  picture: ArrayBuffer | null;
+}
+
 type Job =
-  | { kind: 'text'; text: string; replyTo?: string }
+  | { kind: 'text'; text: string; replyTo?: string; link?: ReadyPreview }
   | { kind: 'file'; file: Blob; name: string }
   | { kind: 'voice'; pcm: ArrayBuffer };
 
@@ -445,9 +453,19 @@ export class Session {
     void this.deliver(chat, key, job);
   }
 
-  /** Sends a text to the open conversation, as an answer to `replyTo` if given. */
-  send(text: string, replyTo?: string): void {
-    this.queue(text, { kind: 'text', text, replyTo });
+  /**
+   * Sends a text to the open conversation, as an answer to `replyTo` if
+   * given, with the preview of its first link if one was read.
+   */
+  send(text: string, replyTo?: string, link?: ReadyPreview): void {
+    this.queue(text, { kind: 'text', text, replyTo, link });
+  }
+
+  /** What a page says about itself, read by the server for this phone. */
+  async preview(url: string): Promise<ReadyPreview> {
+    const page = await this.engine.call('preview', { url });
+    const picture = page.image ? await smallPicture(page.image, page.image_mime ?? '') : null;
+    return { page: { ...page, image: undefined }, picture };
   }
 
   /** Sends a file or a picture to the open conversation. */
@@ -485,7 +503,21 @@ export class Session {
     try {
       switch (job.kind) {
         case 'text':
-          await this.engine.call('send', { chat, body: { type: 'text', text: job.text, reply_to: job.replyTo } });
+          if (job.link) {
+            const { page, picture } = job.link;
+            await this.engine.upload(
+              'send_linked',
+              {
+                chat,
+                text: job.text,
+                reply_to: job.replyTo,
+                link: { url: page.url, title: page.title, description: page.description, site: page.site },
+              },
+              picture ?? new ArrayBuffer(0),
+            );
+          } else {
+            await this.engine.call('send', { chat, body: { type: 'text', text: job.text, reply_to: job.replyTo } });
+          }
           break;
         case 'file':
           await this.engine.upload(

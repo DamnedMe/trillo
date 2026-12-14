@@ -87,6 +87,7 @@ fn main() {
                 text: "Il cliente conferma la call di giovedì alle 15:00.".into(),
                 reply_to: None,
                 forwarded_from: Some("Sara".into()),
+                link: None,
             },
         )
         .unwrap();

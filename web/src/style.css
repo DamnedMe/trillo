@@ -2968,6 +2968,141 @@ a.button {
   color: #18181b;
 }
 
+/* ---- links: underlined in the text, a glass tile under the bubble (option C) ------- */
+
+.bubble a.link {
+  color: var(--accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+
+.mine .bubble a.link {
+  color: inherit;
+}
+
+.link-tile {
+  width: min(280px, 100%);
+  margin-top: -2px;
+  border-radius: 20px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  box-shadow: var(--other-shadow);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.link-picture {
+  position: relative;
+  height: 140px;
+  display: block;
+  background: var(--card-2);
+}
+
+.link-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.link-picture::after {
+  content: '';
+  position: absolute;
+  inset: 40% 0 0;
+  background: linear-gradient(to bottom, transparent, rgba(0, 0, 0, 0.62));
+}
+
+.link-picture > b {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 10px;
+  z-index: 1;
+  color: #fff;
+  font-size: 14px;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.link-words {
+  padding: 12px 14px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.link-words > b {
+  font-size: 14px;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.link-words > span {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.link-foot {
+  padding: 9px 10px 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.link-letter {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.link-site {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.link-open {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--btn-bg);
+  color: var(--btn-text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
 .reactions {
   margin-top: -1px;
   display: flex;
@@ -3037,6 +3172,62 @@ a.button {
 /* With the line above the field, the messages end that much higher. */
 .conversation.has-context .messages {
   bottom: calc(var(--bottom) + 29px + 46px);
+}
+
+/* The link preview above the field (option C). */
+.link-draft {
+  width: 100%;
+  min-height: 52px;
+  padding: 0 0 4px 2px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+}
+
+.link-draft .two-lines {
+  flex: 1;
+  min-width: 0;
+}
+
+.link-draft .two-lines > small {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
+
+.link-draft .two-lines > b {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.link-thumb {
+  width: 46px;
+  height: 46px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.link-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.conversation.has-link .messages {
+  bottom: calc(var(--bottom) + 29px + 56px);
+}
+
+.conversation.has-link.has-context .messages {
+  bottom: calc(var(--bottom) + 29px + 46px + 56px);
 }
 
 .composer.recording {

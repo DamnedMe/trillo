@@ -72,6 +72,26 @@ export interface EventInfo {
 
 export type Rsvp = 'yes' | 'maybe' | 'no';
 
+/** The preview of a text's first link, made by who sent it. */
+export interface LinkPreview {
+  url: string;
+  title: string;
+  description?: string;
+  site?: string;
+  /** The page's picture, small, stored encrypted like a file. */
+  image?: FileRef;
+}
+
+/** A page read by the server for this phone (`image` in base64). */
+export interface PagePreview {
+  url: string;
+  title: string;
+  description: string;
+  site: string;
+  image?: string;
+  image_mime?: string;
+}
+
 /**
  * A message's own content: `type` says which other fields are there
  * (`crates/trillo-core/src/content.rs`).
@@ -82,6 +102,7 @@ export interface Content {
   text?: string;
   reply_to?: string;
   forwarded_from?: string;
+  link?: LinkPreview;
   file?: FileRef;
   caption?: string;
   duration_ms?: number;
@@ -185,6 +206,8 @@ export interface Commands {
   next_event: { args: object; value: CalendarEvent | null };
   mark_read: { args: { chat: string }; value: null };
   send: { args: { chat: string; body: Body }; value: string };
+  /** A page read by the server: the browser cannot read other sites. */
+  preview: { args: { url: string }; value: PagePreview };
   set_pinned: { args: { chat: string; pinned: boolean }; value: null };
   set_muted: { args: { chat: string; muted: boolean }; value: null };
   set_archived: { args: { chat: string; archived: boolean }; value: null };
@@ -221,6 +244,13 @@ export interface Uploads {
   send_voice: { chat: string };
   /** My profile photo: a small square JPEG the page already cut (answers nothing). */
   set_photo: object;
+  /** A text with its link's preview; the bytes are its picture made small, or none. */
+  send_linked: {
+    chat: string;
+    text: string;
+    reply_to?: string;
+    link: { url: string; title: string; description: string; site: string };
+  };
 }
 
 export type UploadName = keyof Uploads;

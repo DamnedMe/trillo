@@ -43,6 +43,8 @@ pub const SOCKET_TICKET_PATH: &str = "/api/v1/socket/ticket";
 pub const SOCKET_TICKET_LIFETIME_MS: i64 = 60 * 1000;
 /// `POST` raw encrypted bytes, `GET /api/v1/blobs/{id}` to download.
 pub const BLOBS_PATH: &str = "/api/v1/blobs";
+/// A page read by the server for a phone: `?url=` the address (see [`PagePreview`]).
+pub const PREVIEW_PATH: &str = "/api/v1/preview";
 
 /// `POST` (signed in): asks to link one more device to your account, see
 /// [`LinkCreated`]. The steps that follow are under `/api/v1/links/{id}`.
@@ -528,6 +530,24 @@ pub struct EventsPage {
 pub struct BlobUploaded {
     pub blob_id: BlobId,
     pub size: u64,
+}
+
+/// `GET /api/v1/preview?url=…`: what a page says about itself, read by the
+/// server for a phone (a browser cannot read other sites). The computer
+/// reads pages itself and never asks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PagePreview {
+    pub url: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub site: String,
+    /// The page's picture as it came (the phone makes it small), and its type.
+    #[serde(default, with = "b64", skip_serializing_if = "Vec::is_empty")]
+    pub image: Vec<u8>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub image_mime: String,
 }
 
 /// Base64 (standard alphabet, padded) for `Vec<u8>` fields.

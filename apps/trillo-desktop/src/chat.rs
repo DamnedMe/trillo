@@ -21,15 +21,16 @@ use trillo_protocol::{Presence, api::ChatKind};
 use crate::attach::{self, Clip, Source, Staged};
 use crate::calendar::{self, Calendar, Ctx};
 use crate::devices;
-use crate::engine::{self, Command, Event, LinkStep};
+use crate::engine::{self, Command, Event, LinkJob, LinkStep};
+use crate::links::{self, Fetched};
 use crate::media::{self, Media};
 use crate::notify;
 use crate::settings::{self, Settings};
 use crate::stickers::{self, Stickers};
 use crate::voice::{self, Voice};
 use crate::{
-    Attachment, Cal, ChatItem, Colleague, Dev, MainWindow, MessageItem, MessageMenu, Opz, PaneData,
-    PollOption, PollVoter, Reaction, SoundChoice, Stk, WidgetFile,
+    Attachment, Cal, ChatItem, Colleague, Dev, LinkStrip, MainWindow, MessageItem, MessageMenu,
+    Opz, PaneData, PollOption, PollVoter, Reaction, SoundChoice, Stk, WidgetFile,
 };
 
 /// Most chats on screen at once.
@@ -47,6 +48,16 @@ struct Pane {
     reply: Option<(String, String)>,
     /// The banner is an edit of my own message, not a reply.
     editing: bool,
+    /// The first link of what is being typed, and whether its preview was
+    /// taken away (it then leaves as a plain link).
+    link: Option<(String, bool)>,
+}
+
+/// A link preview read on this computer while a message is typed.
+enum Preview {
+    Loading,
+    Ready(Box<Fetched>, Image),
+    Failed,
 }
 
 struct Ui {
@@ -98,6 +109,9 @@ struct Ui {
     staged: HashMap<String, Vec<Staged>>,
     next_staged: i32,
     attach_model: Rc<VecModel<ModelRc<Attachment>>>,
+    /// Link previews by address, read while typing (kept for the session).
+    previews: HashMap<String, Preview>,
+    link_model: Rc<VecModel<LinkStrip>>,
     /// While files are dragged over the window: which chat they would go to.
     drop_timer: slint::Timer,
 }
@@ -148,6 +162,8 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
     window.set_colleagues(ModelRc::from(colleague_model.clone()));
     let attach_model = Rc::new(VecModel::<ModelRc<Attachment>>::default());
     window.set_attachments(ModelRc::from(attach_model.clone()));
+    let link_model = Rc::new(VecModel::<LinkStrip>::default());
+    window.set_link_strips(ModelRc::from(link_model.clone()));
     window.set_me_name(settings.name.clone().into());
     window.set_me_initials(initials(&settings.name).into());
     wire(&window);
@@ -199,6 +215,8 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             staged: HashMap::new(),
             next_staged: 1,
             attach_model,
+            previews: HashMap::new(),
+            link_model,
             drop_timer: slint::Timer::default(),
         })
     });
@@ -344,6 +362,15 @@ fn wire(w: &MainWindow) {
     w.on_paste(|pane| with_ui(|ui| ui.paste(pane as usize)).unwrap_or(false));
     w.on_remove_attachment(|pane, id| {
         with_ui(|ui| ui.remove_attachment(pane as usize, id));
+    });
+    w.on_composer_edited(|pane, text| {
+        with_ui(|ui| ui.composer_edited(pane as usize, text.as_str()));
+    });
+    w.on_drop_link(|pane| {
+        with_ui(|ui| ui.drop_link(pane as usize));
+    });
+    w.on_open_link(|url| {
+        with_ui(|ui| ui.open_link(url.as_str()));
     });
     wire_drop(w);
     w.on_vote(|pane, id, option| {
@@ -1558,6 +1585,145 @@ impl Ui {
             .set_vec(self.panes.iter().map(|p| p.editing).collect::<Vec<_>>());
         self.refresh_trillo();
         self.refresh_attachments();
+        self.refresh_links();
+    }
+
+    // ---- link previews --------------------------------------------------------
+
+    /// The text of a composer changed: its first link gets a preview,
+    /// read from here in the background.
+    fn composer_edited(&mut self, pane: usize, text: &str) {
+        let Some(p) = self.panes.get_mut(pane) else {
+            return;
+        };
+        let url = if p.editing { None } else { links::first(text) };
+        if p.link.as_ref().map(|l| &l.0) == url.as_ref() {
+            return;
+        }
+        p.link = url.clone().map(|u| (u, false));
+        if let Some(url) = url
+            && !self.previews.contains_key(&url)
+        {
+            // Read only once the writing has paused: typing an address
+            // letter by letter must not ask every site along the way.
+            slint::Timer::single_shot(std::time::Duration::from_millis(700), move || {
+                post(move |ui| ui.read_link(url));
+            });
+        }
+        self.refresh_links();
+    }
+
+    /// Reads the page of a link still in a field, once.
+    fn read_link(&mut self, url: String) {
+        let wanted = self
+            .panes
+            .iter()
+            .any(|p| p.link.as_ref().is_some_and(|l| l.0 == url));
+        if !wanted || self.previews.contains_key(&url) {
+            return;
+        }
+        self.previews.insert(url.clone(), Preview::Loading);
+        std::thread::spawn(move || {
+            let fetched = links::fetch(&url);
+            // Decoded here: the window thread only wraps the pixels.
+            let pixels = fetched
+                .as_ref()
+                .and_then(|f| f.image.as_deref())
+                .and_then(|bytes| image::load_from_memory(bytes).ok())
+                .map(|i| {
+                    let rgba = i.to_rgba8();
+                    slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                        rgba.as_raw(),
+                        rgba.width(),
+                        rgba.height(),
+                    )
+                });
+            post(move |ui| ui.preview_read(url, fetched, pixels));
+        });
+        self.refresh_links();
+    }
+
+    fn preview_read(
+        &mut self,
+        url: String,
+        fetched: Option<Fetched>,
+        pixels: Option<slint::SharedPixelBuffer<slint::Rgba8Pixel>>,
+    ) {
+        let preview = match fetched {
+            Some(f) => Preview::Ready(
+                Box::new(f),
+                pixels.map(Image::from_rgba8).unwrap_or_default(),
+            ),
+            None => Preview::Failed,
+        };
+        self.previews.insert(url, preview);
+        self.refresh_links();
+    }
+
+    /// The X on the preview: the link leaves without it.
+    fn drop_link(&mut self, pane: usize) {
+        if let Some((_, dropped)) = self.panes.get_mut(pane).and_then(|p| p.link.as_mut()) {
+            *dropped = true;
+        }
+        self.refresh_links();
+    }
+
+    fn refresh_links(&mut self) {
+        let rows: Vec<LinkStrip> = self
+            .panes
+            .iter()
+            .map(|p| match &p.link {
+                Some((url, false)) => {
+                    let site = links::domain(url);
+                    let base = LinkStrip {
+                        letter: letter_of(&site).into(),
+                        hue: hue(&site),
+                        site: site.clone().into(),
+                        title: url.clone().into(),
+                        ..Default::default()
+                    };
+                    match self.previews.get(url) {
+                        // Waiting for the pause in the writing, or reading.
+                        None | Some(Preview::Loading) => LinkStrip { state: 1, ..base },
+                        Some(Preview::Ready(f, picture)) => LinkStrip {
+                            state: 2,
+                            title: f.title.clone().into(),
+                            site: f.site.clone().into(),
+                            has_picture: picture.size().width > 0,
+                            picture: picture.clone(),
+                            ..base
+                        },
+                        Some(Preview::Failed) => LinkStrip::default(),
+                    }
+                }
+                _ => LinkStrip::default(),
+            })
+            .collect();
+        self.link_model.set_vec(rows);
+    }
+
+    /// What goes with a text sent from `pane`: the preview read while it
+    /// was typed, or a request to read it now.
+    fn link_job(&mut self, pane: usize, text: &str) -> Option<LinkJob> {
+        let (url, dropped) = self.panes.get_mut(pane)?.link.take()?;
+        if dropped || links::first(text).as_ref() != Some(&url) {
+            return None;
+        }
+        match self.previews.get(&url) {
+            Some(Preview::Ready(f, _)) => Some(LinkJob::Ready((**f).clone())),
+            // Sent before the page was read: the engine reads it.
+            None | Some(Preview::Loading) => Some(LinkJob::Fetch(url)),
+            Some(Preview::Failed) => None,
+        }
+    }
+
+    fn open_link(&mut self, url: &str) {
+        if !links::openable(url) {
+            return;
+        }
+        if let Err(e) = stickers::open_url(url) {
+            self.toast(&format!("link non aperto: {e}"));
+        }
     }
 
     // ---- files waiting above the composer ----------------------------------
@@ -1833,6 +1999,7 @@ impl Ui {
             model,
             reply: None,
             editing: false,
+            link: None,
         };
         let focused = (self.window.get_focused_pane().max(0) as usize).min(self.panes.len());
         if self.panes.is_empty() || (side && self.panes.len() < MAX_PANES) {
@@ -1974,9 +2141,22 @@ impl Ui {
                 text: text.to_string(),
                 reply_to,
                 forwarded_from: None,
+                link: None,
             },
         };
-        self.command(Command::Send { chat, body });
+        let job = if editing {
+            None
+        } else {
+            self.link_job(pane, text)
+        };
+        if let Some(p) = self.panes.get_mut(pane) {
+            p.link = None;
+        }
+        self.refresh_links();
+        match job {
+            Some(link) => self.command(Command::SendLinked { chat, body, link }),
+            None => self.command(Command::Send { chat, body }),
+        }
     }
 
     /// The voice message `id` on screen in `pane`.
@@ -2112,11 +2292,13 @@ impl Ui {
             Body::Text {
                 text,
                 forwarded_from,
+                link,
                 ..
             } => Body::Text {
                 text,
                 reply_to: None,
                 forwarded_from: Some(forwarded_from.unwrap_or(author)),
+                link,
             },
             Body::File {
                 file,
@@ -2330,6 +2512,17 @@ impl Ui {
             {
                 self.command(Command::LoadSticker(file.clone()));
             }
+            if let Body::Text {
+                link:
+                    Some(trillo_core::content::LinkPreview {
+                        image: Some(file), ..
+                    }),
+                ..
+            } = &m.content.body
+                && self.media.want(file)
+            {
+                self.command(Command::LoadChatPhoto(file.clone()));
+            }
         }
         for p in self.panes.iter_mut().filter(|p| p.chat == chat) {
             p.raw = messages.clone();
@@ -2373,8 +2566,41 @@ impl Ui {
                     self.fill_media(&mut row, file);
                     p.model.set_row_data(i, row);
                 }
+                if let Body::Text { link: Some(l), .. } = &m.content.body
+                    && l.image.as_ref().is_some_and(|f| f.blob == blob)
+                    && !m.deleted
+                    && let Some(mut row) = p.model.row_data(i)
+                    && row.link
+                {
+                    self.fill_link(&mut row, l);
+                    p.model.set_row_data(i, row);
+                }
             }
         }
+    }
+
+    /// The preview tile of a text's link.
+    fn fill_link(&self, item: &mut MessageItem, l: &trillo_core::content::LinkPreview) {
+        let domain = links::domain(&l.url);
+        item.link = true;
+        item.link_url = l.url.clone().into();
+        item.link_title = l.title.clone().into();
+        item.link_text = l.description.clone().into();
+        item.link_site = if l.site.is_empty() {
+            domain.clone()
+        } else {
+            l.site.clone()
+        }
+        .into();
+        item.link_letter = letter_of(&domain).into();
+        item.link_hue = hue(&domain);
+        item.link_has_picture = l.image.is_some();
+        item.link_picture = l
+            .image
+            .as_ref()
+            .and_then(|f| self.media.shown(&f.blob))
+            .map(|shown| shown.picture)
+            .unwrap_or_default();
     }
 
     /// How a file shows: as a photo, a video or a file.
@@ -2612,10 +2838,19 @@ impl Ui {
                     text,
                     reply_to,
                     forwarded_from,
+                    link,
                 } => {
                     item.kind = if system { 4 } else { 0 };
                     item.text = text.clone().into();
                     item.forwarded = forwarded_from.clone().unwrap_or_default().into();
+                    if !system && !m.deleted && !links::find(text).is_empty() {
+                        item.has_links = true;
+                        item.rich = slint::StyledText::from_markdown(&links::markdown(text))
+                            .unwrap_or_else(|_| slint::StyledText::from_plain_text(text));
+                    }
+                    if let Some(l) = link.as_ref().filter(|_| !system && !m.deleted) {
+                        self.fill_link(&mut item, l);
+                    }
                     // Only emoji, on its own: shown large.
                     if !system && !m.deleted && reply_to.is_none() && forwarded_from.is_none() {
                         item.jumbo = crate::emoji::jumbo_size(text);
@@ -3002,6 +3237,15 @@ pub fn initials(name: &str) -> String {
 }
 
 /// A stable colour index (0-5) for a person or chat.
+/// The capital letter that stands for a site: "T" for trillo.app.
+fn letter_of(domain: &str) -> String {
+    domain
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_else(|| "·".into())
+}
+
 pub fn hue(id: &str) -> i32 {
     let h = id
         .bytes()

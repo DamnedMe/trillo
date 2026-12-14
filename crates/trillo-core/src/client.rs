@@ -1553,6 +1553,7 @@ impl Client {
                 text: text.to_string(),
                 reply_to: None,
                 forwarded_from: None,
+                link: None,
             },
         )
     }

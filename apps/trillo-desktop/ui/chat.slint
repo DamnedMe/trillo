@@ -120,6 +120,19 @@ export struct MessageItem {
     event-cancelled: bool,
     event-online: bool,
     event-joinable: bool,
+    // A text with links: the same text with them clickable.
+    has-links: bool,
+    rich: styled-text,
+    // The preview of its first link, made by who sent it (see LinkTile).
+    link: bool,
+    link-url: string,
+    link-title: string,
+    link-text: string,
+    link-site: string,
+    link-letter: string,
+    link-hue: int,
+    link-has-picture: bool,
+    link-picture: image,
 }
 
 // Audio state shared by every bubble and composer, updated by a timer so
@@ -426,6 +439,116 @@ component Actions inherits HorizontalLayout {
 }
 
 // One message, with its entry animation.
+// The preview of a link, hooked under the bubble as its own glass tile
+// (board "Anteprima dei link", option C): the picture with the title over
+// it, or the title and two lines without a picture; the site and "Apri".
+component LinkTile inherits Rectangle {
+    in property <MessageItem> m;
+    callback open();
+    width: 300px;
+    height: col.preferred-height;
+    border-radius: 20px;
+    clip: true;
+    background: Theme.dark ? #1A1A1F : #FFFFFFE6;
+    border-width: 1px;
+    border-color: Theme.dark ? #FFFFFF1A : #18181B14;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: Theme.glass-shadow;
+    accessible-role: button;
+    accessible-label: "Apri " + root.m.link-title + ", " + root.m.link-site;
+    accessible-action-default => { root.open(); }
+    touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.open(); } }
+    col := VerticalLayout {
+        if root.m.link-has-picture: Rectangle {
+            height: 150px;
+            clip: true;
+            background: Theme.card2;
+            Image {
+                source: root.m.link-picture;
+                width: 100%;
+                height: 100%;
+                image-fit: cover;
+            }
+            Rectangle {
+                y: parent.height - self.height;
+                height: 96px;
+                background: @linear-gradient(0deg, #000000BF 0%, #00000000 100%);
+            }
+            Text {
+                x: 14px;
+                width: parent.width - 28px;
+                height: min(self.preferred-height, 42px);
+                y: parent.height - self.height - 11px;
+                text: root.m.link-title;
+                color: #FFFFFF;
+                font-size: 15px;
+                font-weight: 700;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+        }
+        if !root.m.link-has-picture: VerticalLayout {
+            padding: 14px;
+            padding-bottom: 2px;
+            spacing: 4px;
+            Text {
+                text: root.m.link-title;
+                color: Theme.text;
+                font-size: 15px;
+                font-weight: 700;
+                wrap: word-wrap;
+                overflow: elide;
+                max-height: 42px;
+            }
+            if root.m.link-text != "": Text {
+                text: root.m.link-text;
+                color: Theme.muted;
+                font-size: 12px;
+                wrap: word-wrap;
+                overflow: elide;
+                max-height: 34px;
+            }
+        }
+        HorizontalLayout {
+            padding: 9px;
+            padding-left: 14px;
+            spacing: 8px;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 9px;
+                background: Palette.bg(root.m.link-hue);
+                Text { text: root.m.link-letter; color: Palette.fg(root.m.link-hue); font-size: 10px; font-weight: 700; }
+            }
+            Text {
+                text: root.m.link-site;
+                color: Theme.muted;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            Rectangle {
+                width: open-label.preferred-width + 34px;
+                height: 30px;
+                border-radius: 15px;
+                background: touch.has-hover ? Theme.button-hover : Theme.button;
+                animate background { duration: Theme.quick; }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 10px;
+                    spacing: 4px;
+                    open-label := Text { text: "Apri"; color: Theme.text; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                    Icon { y: 8px; name: "M7 17 17 7M9 7h8v8"; width: 14px; height: 14px; stroke: Theme.text; }
+                }
+            }
+        }
+    }
+}
+
 export component Bubble inherits Rectangle {
     in property <MessageItem> m;
     in property <bool> group-chat;
@@ -444,6 +567,8 @@ export component Bubble inherits Rectangle {
     callback join();
     // An event: yes, maybe, no, join, open.
     callback event(string);
+    // A link in the text or its preview.
+    callback open-link(string);
     property <bool> shown: false;
     init => { shown = true; }
 
@@ -623,6 +748,10 @@ export component Bubble inherits Rectangle {
                     font-size: 11px;
                     font-weight: 600;
                 }
+                // On its own row, so that a wider preview below does not
+                // stretch it.
+                HorizontalLayout {
+                alignment: root.m.mine ? end : start;
                 bubble := Rectangle {
                     // Only emoji: large, on the background, without a bubble.
                     property <bool> jumbo: root.m.kind == 0 && root.m.jumbo > 0;
@@ -669,7 +798,14 @@ export component Bubble inherits Rectangle {
                                 Text { text: root.m.reply; color: bubble.soft; font-size: 12px; overflow: elide; }
                             }
                         }
-                        if root.m.kind == 0: Text {
+                        if root.m.kind == 0 && root.m.has-links && !root.m.deleted: StyledText {
+                            text: root.m.rich;
+                            default-color: bubble.ink;
+                            default-font-size: 14px;
+                            link-color: root.m.mine ? bubble.ink : (Theme.dark ? #93C5FD : #1D4ED8);
+                            link-clicked(url) => { root.open-link(url); }
+                        }
+                        if root.m.kind == 0 && !(root.m.has-links && !root.m.deleted): Text {
                             text: root.m.deleted ? "Messaggio eliminato" : root.m.text;
                             color: root.m.deleted ? bubble.soft : bubble.ink;
                             font-italic: root.m.deleted;
@@ -911,6 +1047,14 @@ export component Bubble inherits Rectangle {
                                 Text { text: root.m.poll-info; color: bubble.soft; font-size: 11px; vertical-alignment: center; }
                             }
                         }
+                    }
+                }
+                }
+                if root.m.link && !root.m.deleted: HorizontalLayout {
+                    alignment: root.m.mine ? end : start;
+                    LinkTile {
+                        m: root.m;
+                        open => { root.open-link(root.m.link-url); }
                     }
                 }
                 // Reactions: one chip each; a click adds mine or takes it back.

@@ -3,7 +3,8 @@
 
 import { useEffect, useRef, useState } from 'preact/hooks';
 
-import type { FileRef, Message } from '../engine/protocol';
+import type { FileRef, LinkPreview, Message } from '../engine/protocol';
+import { domainOf, findLinks, openable } from '../links';
 import { clock } from '../format';
 import { durationLabel, isPicture, LARGEST_SHOWN, sizeLabel } from '../media';
 import type { Session, State } from '../session';
@@ -337,6 +338,90 @@ function Quote({ target, messages, state }: { target: string; messages: Message[
   );
 }
 
+/** A text with its links clickable; they open in the browser. */
+export function Linked({ text }: { text: string }) {
+  const found = findLinks(text);
+  if (found.length === 0) return <>{text}</>;
+  const parts = [];
+  let at = 0;
+  for (const link of found) {
+    if (link.start > at) parts.push(text.slice(at, link.start));
+    parts.push(
+      <a
+        key={link.start}
+        class="link"
+        href={link.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        // A tap on a link opens it; it does not open the message's actions.
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        {text.slice(link.start, link.end)}
+      </a>,
+    );
+    at = link.end;
+  }
+  if (at < text.length) parts.push(text.slice(at));
+  return <>{parts}</>;
+}
+
+/**
+ * The preview of a text's link, hooked under the bubble as its own glass
+ * tile (board "Anteprima dei link", option C): the picture with the title
+ * over it, or the title and two lines without one; the site and "Apri".
+ */
+function LinkTile({ link, session }: { link: LinkPreview; session: Session }) {
+  const box = useRef<HTMLAnchorElement>(null);
+  const seen = useSeen(box);
+  const [picture, setPicture] = useState('');
+  useEffect(() => {
+    if (!seen || !link.image || picture) return;
+    let wanted = true;
+    session.media.url(link.image).then(
+      (found) => wanted && setPicture(found),
+      () => {},
+    );
+    return () => {
+      wanted = false;
+    };
+  }, [seen, link.image?.blob]);
+  if (!openable(link.url)) return null;
+  const domain = domainOf(link.url);
+  return (
+    <a
+      ref={box}
+      class="link-tile press"
+      href={link.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={`Apri ${link.title}, ${link.site || domain}`}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      {link.image ? (
+        <span class="link-picture" aria-hidden="true">
+          {picture && <img src={picture} alt="" draggable={false} />}
+          <b>{link.title}</b>
+        </span>
+      ) : (
+        <span class="link-words">
+          <b>{link.title}</b>
+          {link.description && <span>{link.description}</span>}
+        </span>
+      )}
+      <span class="link-foot">
+        <span class="link-letter" aria-hidden="true">
+          {domain.slice(0, 1).toUpperCase()}
+        </span>
+        <span class="link-site">{link.site || domain}</span>
+        <span class="link-open" aria-hidden="true">
+          Apri
+          <Icon name="open" size={14} stroke={2.2} />
+        </span>
+      </span>
+    </a>
+  );
+}
+
 export function Bubble({
   item,
   group,
@@ -387,7 +472,9 @@ export function Bubble({
     body = (
       <>
         {content.reply_to && <Quote target={content.reply_to} messages={messages} state={state} />}
-        <span class="text">{content.text}</span>
+        <span class="text">
+          <Linked text={content.text ?? ''} />
+        </span>
       </>
     );
   } else if (content.type === 'file' && content.file) {
@@ -458,6 +545,9 @@ export function Bubble({
           )}
           {body}
         </div>
+        {content.type === 'text' && content.link && !message.deleted && (
+          <LinkTile link={content.link} session={session} />
+        )}
         {message.reactions.length > 0 && !message.deleted && (
           <div class="reactions">
             {message.reactions.map((reaction) => {

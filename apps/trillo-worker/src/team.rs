@@ -9,6 +9,7 @@
 //! Every SQL read-check-write below runs without an `.await` in between, so
 //! the Workers runtime never interleaves two requests inside it.
 
+mod preview;
 mod push;
 mod updates;
 
@@ -241,6 +242,18 @@ impl Team {
                 ok_json(&self.events(&caller, after, limit, version)?)
             }
             (Method::Get, ["api", "v1", "socket"]) => self.open_socket(&req, &caller),
+            (Method::Get, ["api", "v1", "preview"]) => {
+                let url = req.url()?;
+                let wanted = url
+                    .query_pairs()
+                    .find(|(k, _)| k == "url")
+                    .map(|(_, v)| v.into_owned())
+                    .ok_or_else(|| bad("url mancante"))?;
+                match preview::read(&wanted).await {
+                    Some(page) => ok_json(&page),
+                    None => Err(ApiError(422, "anteprima non disponibile")),
+                }
+            }
             (Method::Post, ["api", "v1", "blobs"]) => {
                 let bytes = req.bytes().await?;
                 self.store_blob(&caller, bytes)

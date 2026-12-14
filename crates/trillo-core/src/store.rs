@@ -653,9 +653,18 @@ impl Store {
             }
             Body::Edit { target, text } => {
                 if let Some(mut original) = self.message_content(chat, target, sender)?
-                    && let Body::Text { text: old, .. } = &mut original.body
+                    && let Body::Text {
+                        text: old, link, ..
+                    } = &mut original.body
                 {
                     *old = text.clone();
+                    // A preview stays only while its link is still there.
+                    if link
+                        .as_ref()
+                        .is_some_and(|l| !crate::links::find(text).iter().any(|f| f.url == l.url))
+                    {
+                        *link = None;
+                    }
                     self.db.execute(
                         "UPDATE messages SET body = ?3, edited = 1 WHERE chat_id = ?1 AND id = ?2",
                         [
@@ -696,6 +705,7 @@ impl Store {
                         text: String::new(),
                         reply_to: None,
                         forwarded_from: None,
+                        link: None,
                     },
                 };
                 self.db.execute(
@@ -846,6 +856,7 @@ impl Store {
                 text: text.to_string(),
                 reply_to: None,
                 forwarded_from: None,
+                link: None,
             },
         };
         self.db.execute(
@@ -1063,6 +1074,7 @@ mod tests {
             text: t.into(),
             reply_to: None,
             forwarded_from: None,
+            link: None,
         })
     }
 
