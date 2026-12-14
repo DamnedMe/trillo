@@ -9,6 +9,7 @@ import { Cal, CalendarTab, EventDialog, PlanDialog, NextMeeting } from "calendar
 import { Emo, EmojiTarget, EmojiPicker, ReactionBar } from "emoji.slint";
 import { Stk, StickerSetup, StickerMaker } from "stickers.slint";
 import { Dev, DevicesDialog } from "devices.slint";
+import { Opz, SettingsPage } from "settings.slint";
 
 export { VoiceState }
 
@@ -1960,6 +1961,21 @@ export component MainWindow inherits Window {
 
     if Cal.detail-open: EventDialog {}
     if Cal.plan-open: PlanDialog {}
+
+    // The settings cover the window; the dialogs they open come above.
+    if Opz.open: SettingsPage {
+        me-name: root.me-name;
+        me-initials: root.me-initials;
+        me-hue: root.me-hue;
+        me-presence: root.me-presence;
+        me-photo: root.me-photo;
+        me-status: root.me-status;
+        update-version: root.update-version;
+        choose-photo => { root.choose-photo(); }
+        remove-photo => { root.remove-photo(); }
+        dark-changed(dark) => { root.dark-changed(dark); }
+        apply-update => { root.apply-update(); }
+    }
 
     // Stickers: the key for Google, a new sticker, and throwing one away.
     if Dev.open: DevicesDialog {}

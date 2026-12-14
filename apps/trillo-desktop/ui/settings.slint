@@ -1,0 +1,492 @@
+// The settings, divided into categories: the list on the left, the page of
+// the chosen one on the right (board "A · Elenco delle categorie a
+// sinistra" of the design canvas, chosen by Damian on 2026-12-14).
+
+import { Theme } from "theme.slint";
+import { Icons, Icon, Island } from "widgets.slint";
+import { Avatar, Card } from "chat.slint";
+import { PillButton, LineInput } from "kit.slint";
+import { Dev } from "devices.slint";
+import { Stk } from "stickers.slint";
+
+export global Opz {
+    in-out property <bool> open: false;
+    // profilo, aspetto, dispositivi, adesivi, team, aggiornamento
+    in-out property <string> cat: "profilo";
+
+    // Team e server: what is saved, and the fields while they are edited.
+    in-out property <string> server;
+    in-out property <string> team-secret;
+    in property <bool> busy;
+    in-out property <string> error;
+    callback save-account(string, string);
+    callback save-name(string);
+
+    // Aggiornamento software.
+    in property <string> version;
+    // 0 not checked yet, 1 checking, 2 up to date, 3 downloading,
+    // 4 ready to install, 5 the check failed, 6 this copy does not update.
+    in property <int> update-state;
+    in property <string> update-text;
+    callback check-update();
+    callback open-releases();
+}
+
+component NavRow inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> on;
+    in property <string> badge;
+    callback clicked();
+    height: 44px;
+    border-radius: 14px;
+    background: on ? Theme.button-on : t.has-hover ? Theme.card2-hover : transparent;
+    animate background { duration: Theme.quick; }
+    accessible-role: tab;
+    accessible-label: label;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 12px;
+        Icon { y: 13px; name: root.icon; width: 18px; height: 18px; stroke: root.on ? Theme.button-on-text : Theme.text; }
+        Text {
+            text: root.label;
+            color: root.on ? Theme.button-on-text : Theme.text;
+            font-size: 14px;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        if root.badge != "": Rectangle {
+            y: 18px;
+            width: 8px;
+            height: 8px;
+            border-radius: 4px;
+            background: #22C55E;
+            accessible-role: text;
+            accessible-label: root.badge;
+        }
+    }
+    t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+// A titled group of rows on a soft card.
+component Group inherits VerticalLayout {
+    in property <string> title;
+    spacing: 8px;
+    Text {
+        text: root.title;
+        color: Theme.muted;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.6px;
+    }
+    Rectangle {
+        border-radius: 20px;
+        background: Theme.card2;
+        VerticalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            @children
+        }
+    }
+}
+
+// One row: label and description on the left, the control on the right.
+component Row inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> desc;
+    in property <bool> first: true;
+    min-height: 60px;
+    spacing: 14px;
+    padding-top: 10px;
+    padding-bottom: 10px;
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 1;
+        spacing: 2px;
+        Text { text: root.label; color: Theme.text; font-size: 15px; font-weight: 600; wrap: word-wrap; }
+        if root.desc != "": Text { text: root.desc; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+    }
+    VerticalLayout {
+        alignment: center;
+        @children
+    }
+}
+
+component Line inherits Rectangle {
+    height: 1px;
+    background: Theme.line;
+}
+
+component ThemeChoice inherits Rectangle {
+    in property <string> label;
+    in property <bool> dark-look;
+    in property <bool> on;
+    callback clicked();
+    width: 120px;
+    height: 100px;
+    border-radius: 16px;
+    background: on ? Theme.menu : transparent;
+    border-width: on ? 2px : 0px;
+    border-color: Theme.text;
+    accessible-role: button;
+    accessible-label: label;
+    VerticalLayout {
+        padding: 6px;
+        spacing: 6px;
+        Rectangle {
+            height: 62px;
+            border-radius: 11px;
+            background: root.dark-look ? #030304 : #E9ECF5;
+            Rectangle { x: 8px; y: 8px; width: 26px; height: 46px; border-radius: 7px; background: root.dark-look ? #17181F : #FFFFFF; }
+            Rectangle { x: 40px; y: 8px; width: parent.width - 48px; height: 46px; border-radius: 7px; background: root.dark-look ? #17181F : #FFFFFF; }
+            Rectangle { x: 48px; y: 16px; width: 30px; height: 6px; border-radius: 3px; background: root.dark-look ? #FFFFFF2E : #18181B26; }
+        }
+        Text { text: root.label; color: Theme.text; font-size: 12px; font-weight: 600; horizontal-alignment: center; }
+    }
+    TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+export component SettingsPage inherits Rectangle {
+    in property <string> me-name;
+    in property <string> me-initials;
+    in property <int> me-hue;
+    in property <int> me-presence;
+    in property <image> me-photo;
+    in property <string> me-status;
+    in property <string> update-version;
+    callback choose-photo();
+    callback remove-photo();
+    callback dark-changed(bool);
+    callback apply-update();
+
+    property <string> name-edit: root.me-name;
+
+    // Clicks stay on this page.
+    TouchArea {}
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: Theme.background;
+        image-fit: cover;
+    }
+
+    VerticalLayout {
+        padding-top: 16px;
+        padding-bottom: 16px;
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 16px;
+
+        HorizontalLayout {
+            height: 52px;
+            Island {
+                width: head.preferred-width + 24px;
+                head := HorizontalLayout {
+                    padding-left: 6px;
+                    spacing: 10px;
+                    Rectangle {
+                        y: 6px;
+                        width: 40px;
+                        height: 40px;
+                        border-radius: 20px;
+                        background: bk.has-hover ? Theme.button-hover : Theme.button;
+                        accessible-role: button;
+                        accessible-label: "Torna alle chat";
+                        Icon { name: Icons.chevron-left; width: 18px; height: 18px; stroke: Theme.text; }
+                        bk := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Opz.open = false; } }
+                    }
+                    Text { text: "Impostazioni"; color: Theme.text; font-family: "Space Grotesk"; font-size: 19px; font-weight: 700; vertical-alignment: center; }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+
+        HorizontalLayout {
+            spacing: 16px;
+            vertical-stretch: 1;
+
+            // The categories.
+            Card {
+                width: 272px;
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 4px;
+                    HorizontalLayout {
+                        padding: 8px;
+                        padding-bottom: 16px;
+                        spacing: 12px;
+                        Avatar { initials: root.me-initials; hue: root.me-hue; photo: root.me-photo; presence: root.me-presence; size: 52px; }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            Text { text: root.me-name; color: Theme.text; font-size: 16px; font-weight: 700; overflow: elide; }
+                            if root.me-status != "": Text { text: root.me-status; color: Theme.muted; font-size: 13px; overflow: elide; }
+                        }
+                    }
+                    NavRow { icon: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"; label: "Profilo"; on: Opz.cat == "profilo"; clicked => { Opz.cat = "profilo"; } }
+                    NavRow { icon: Theme.dark ? Icons.moon : Icons.sun; label: "Aspetto"; on: Opz.cat == "aspetto"; clicked => { Opz.cat = "aspetto"; } }
+                    NavRow { icon: Icons.smartphone; label: "Dispositivi"; on: Opz.cat == "dispositivi"; clicked => { Opz.cat = "dispositivi"; Dev.shown(); } }
+                    NavRow { icon: Icons.smile; label: "Adesivi"; on: Opz.cat == "adesivi"; clicked => { Opz.cat = "adesivi"; } }
+                    NavRow { icon: Icons.users; label: "Team e server"; on: Opz.cat == "team"; clicked => { Opz.cat = "team"; } }
+                    NavRow {
+                        icon: "M21 12a9 9 0 1 1-3-6.7L21 8 M21 3v5h-5";
+                        label: "Aggiornamento software";
+                        on: Opz.cat == "aggiornamento";
+                        badge: root.update-version != "" ? "Nuova" : "";
+                        clicked => { Opz.cat = "aggiornamento"; }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    Text { x: 12px; text: "Trillo " + Opz.version; color: Theme.muted; font-size: 12px; }
+                }
+            }
+
+            // The page of the chosen category.
+            Card {
+                horizontal-stretch: 1;
+                Flickable {
+                    content-height: page.preferred-height;
+                    page := VerticalLayout {
+                        width: min(parent.width, 760px);
+                        x: (parent.width - self.width) / 2;
+                        height: self.preferred-height;
+                        padding-left: 32px;
+                        padding-right: 32px;
+                        padding-top: 28px;
+                        padding-bottom: 40px;
+                        spacing: 22px;
+
+                        VerticalLayout {
+                            spacing: 6px;
+                            Text {
+                                text: Opz.cat == "profilo" ? "Profilo"
+                                    : Opz.cat == "aspetto" ? "Aspetto"
+                                    : Opz.cat == "dispositivi" ? "Dispositivi"
+                                    : Opz.cat == "adesivi" ? "Adesivi"
+                                    : Opz.cat == "team" ? "Team e server"
+                                    : "Aggiornamento software";
+                                color: Theme.text;
+                                font-family: "Space Grotesk";
+                                font-size: 28px;
+                                font-weight: 700;
+                            }
+                            Text {
+                                text: Opz.cat == "profilo" ? "Come ti vedono i colleghi."
+                                    : Opz.cat == "aspetto" ? "Le modifiche si vedono subito e si salvano da sole."
+                                    : Opz.cat == "dispositivi" ? "Dove hai fatto l'accesso. Ogni dispositivo ha le sue chiavi."
+                                    : Opz.cat == "adesivi" ? "Gli adesivi si creano con Google Gemini, con la tua chiave."
+                                    : Opz.cat == "team" ? "Il server a cui si collega Trillo. Cambiarlo serve di rado."
+                                    : "Trillo si aggiorna da solo dal server del team: qui vedi a che punto è.";
+                                color: Theme.muted;
+                                font-size: 14px;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        // ---- Profilo
+                        if Opz.cat == "profilo": Group {
+                            title: "IL TUO PROFILO";
+                            Row {
+                                label: "Foto profilo";
+                                desc: "Si vede nelle chat e nel tuo profilo, per tutto il team";
+                                HorizontalLayout {
+                                    alignment: end;
+                                    spacing: 8px;
+                                    if root.me-photo.width > 0: PillButton { text: "Togli"; clicked => { root.remove-photo(); } }
+                                    PillButton { text: root.me-photo.width > 0 ? "Cambia foto" : "Aggiungi foto"; clicked => { root.choose-photo(); } }
+                                }
+                            }
+                            Line {}
+                            Row {
+                                label: "Il tuo nome";
+                                desc: "Come compari ai colleghi";
+                                HorizontalLayout {
+                                    alignment: end;
+                                    spacing: 8px;
+                                    name-input := LineInput {
+                                        width: 220px;
+                                        placeholder: "Nome e cognome";
+                                        text <=> root.name-edit;
+                                        accepted => { if (root.name-edit != root.me-name && root.name-edit != "") { Opz.save-name(root.name-edit); } }
+                                    }
+                                    PillButton {
+                                        text: "Salva";
+                                        primary: true;
+                                        enabled: root.name-edit != root.me-name && root.name-edit != "";
+                                        clicked => { Opz.save-name(root.name-edit); }
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---- Aspetto
+                        if Opz.cat == "aspetto": Group {
+                            title: "TEMA";
+                            Row {
+                                label: "Tema";
+                                desc: "Chiaro o scuro, per questo PC";
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    ThemeChoice { label: "Chiaro"; dark-look: false; on: !Theme.dark; clicked => { Theme.dark = false; root.dark-changed(false); } }
+                                    ThemeChoice { label: "Scuro"; dark-look: true; on: Theme.dark; clicked => { Theme.dark = true; root.dark-changed(true); } }
+                                }
+                            }
+                        }
+
+                        // ---- Dispositivi
+                        if Opz.cat == "dispositivi": Group {
+                            title: "COLLEGATI";
+                            if !Dev.loaded: Row { label: "Leggo l'elenco…"; }
+                            for d[i] in Dev.devices: VerticalLayout {
+                                if i > 0: Line {}
+                                Row {
+                                    label: d.name;
+                                    desc: d.detail;
+                                    if d.current: Rectangle {
+                                        height: 24px;
+                                        width: cur.preferred-width + 20px;
+                                        border-radius: 12px;
+                                        background: #22C55E2E;
+                                        cur := Text { text: "Questo PC"; color: Theme.dark ? #86EFAC : #15803D; font-size: 12px; font-weight: 600; }
+                                    }
+                                    if !d.current: PillButton { text: "Scollega"; clicked => { Dev.remove(d.id); } }
+                                }
+                            }
+                        }
+                        if Opz.cat == "dispositivi": Group {
+                            title: "AGGIUNGI";
+                            Row {
+                                label: "Collega un telefono";
+                                desc: "Inquadri un codice QR con il telefono e le chat passano lì";
+                                PillButton {
+                                    text: "Mostra il codice";
+                                    primary: true;
+                                    clicked => {
+                                        Dev.step = 1;
+                                        Dev.open = true;
+                                        Dev.start();
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---- Adesivi
+                        if Opz.cat == "adesivi": Group {
+                            title: "GOOGLE GEMINI";
+                            Row {
+                                label: "La tua chiave";
+                                desc: Stk.key-hint != "" ? "Salvata (finisce con " + Stk.key-hint + "). Va solo a Google, mai al server di Trillo."
+                                    : "Nessuna chiave: senza, gli adesivi non si possono creare.";
+                                PillButton {
+                                    text: Stk.key-hint != "" ? "Cambia o scegli il modello" : "Aggiungi la chiave";
+                                    primary: Stk.key-hint == "";
+                                    clicked => { Stk.setup-open = true; }
+                                }
+                            }
+                        }
+
+                        // ---- Team e server
+                        if Opz.cat == "team": Group {
+                            title: "COLLEGAMENTO";
+                            Row {
+                                label: "Indirizzo del server";
+                                LineInput { width: 300px; placeholder: "https://…"; text <=> Opz.server; }
+                            }
+                            Line {}
+                            Row {
+                                label: "Codice del team";
+                                desc: "Lo stesso per tutti i colleghi";
+                                LineInput { width: 300px; placeholder: "Codice del team"; secret: true; text <=> Opz.team-secret; }
+                            }
+                        }
+                        if Opz.cat == "team": HorizontalLayout {
+                            spacing: 12px;
+                            if Opz.error != "": Text {
+                                text: Opz.error;
+                                color: Theme.danger;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            if Opz.error == "": Rectangle { horizontal-stretch: 1; }
+                            PillButton {
+                                text: Opz.busy ? "Verifica in corso…" : "Salva e ricollega";
+                                primary: true;
+                                enabled: !Opz.busy && Opz.server != "" && Opz.team-secret != "";
+                                clicked => { Opz.save-account(Opz.server, Opz.team-secret); }
+                            }
+                        }
+
+                        // ---- Aggiornamento software
+                        if Opz.cat == "aggiornamento": Rectangle {
+                            border-radius: 22px;
+                            background: Theme.card2;
+                            HorizontalLayout {
+                                padding: 20px;
+                                spacing: 20px;
+                                Rectangle {
+                                    width: 64px;
+                                    height: 64px;
+                                    y: (parent.height - self.height) / 2;
+                                    border-radius: 18px;
+                                    background: Theme.button-on;
+                                    Icon {
+                                        name: "M21 12a9 9 0 1 1-3-6.7L21 8 M21 3v5h-5";
+                                        width: 28px;
+                                        height: 28px;
+                                        stroke: Theme.button-on-text;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    spacing: 6px;
+                                    Text { text: "VERSIONE INSTALLATA"; color: Theme.muted; font-size: 11px; font-weight: 700; letter-spacing: 0.6px; }
+                                    Text { text: "Trillo " + Opz.version; color: Theme.text; font-family: "Space Grotesk"; font-size: 30px; font-weight: 700; }
+                                    Text {
+                                        text: root.update-version != "" ? "La " + root.update-version + " è pronta: si installa ora o al prossimo avvio." : Opz.update-text;
+                                        color: root.update-version != "" || Opz.update-state == 2 ? (Theme.dark ? #86EFAC : #15803D)
+                                            : Opz.update-state == 5 ? Theme.danger : Theme.muted;
+                                        font-size: 14px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    if root.update-version != "": PillButton {
+                                        text: "Installa e riavvia";
+                                        primary: true;
+                                        clicked => { root.apply-update(); }
+                                    }
+                                    if root.update-version == "" && Opz.update-state != 6: PillButton {
+                                        text: Opz.update-state == 1 ? "Verifico…" : Opz.update-state == 3 ? "Scarico…" : "Verifica aggiornamenti";
+                                        primary: true;
+                                        enabled: Opz.update-state != 1 && Opz.update-state != 3;
+                                        clicked => { Opz.check-update(); }
+                                    }
+                                    if root.update-version == "" && Opz.update-state == 6: PillButton {
+                                        text: "Scarica l'installer";
+                                        primary: true;
+                                        clicked => { Opz.open-releases(); }
+                                    }
+                                }
+                            }
+                        }
+                        if Opz.cat == "aggiornamento": Group {
+                            title: "COME FUNZIONA";
+                            Row {
+                                label: "Controllo automatico";
+                                desc: "All'avvio e poi ogni sei ore. L'aggiornamento si scarica da solo e si installa al prossimo avvio, oppure subito con «Installa e riavvia».";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

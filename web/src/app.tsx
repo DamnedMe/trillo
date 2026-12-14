@@ -6,11 +6,11 @@ import { Calls } from './screens/call';
 import { Conversation } from './screens/chat';
 import { Home, type Tab } from './screens/home';
 import { NewChat } from './screens/newchat';
-import { Settings } from './screens/settings';
+import { type Category, Settings } from './screens/settings';
 import { Arriving, Broken, Starting, Welcome } from './screens/welcome';
 import type { Session, State } from './session';
 
-export type Route = { name: 'home' } | { name: 'chat'; id: string } | { name: 'new' } | { name: 'settings' };
+export type Route = { name: 'home' } | { name: 'chat'; id: string } | { name: 'new' } | { name: 'settings'; cat?: Category };
 
 const HOME: Route = { name: 'home' };
 
@@ -111,7 +111,7 @@ export function App({
       screen = <NewChat session={session} state={state} back={back} open={(id) => go({ name: 'chat', id }, true)} />;
       break;
     case 'settings':
-      screen = <Settings session={session} state={state} back={back} />;
+      screen = <Settings session={session} state={state} back={back} go={go} cat={route.cat} />;
       break;
     case 'home':
       screen = <Home session={session} state={state} tab={tab} onTab={setTab} go={go} />;

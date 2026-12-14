@@ -1360,6 +1360,20 @@ impl Client {
         Ok(())
     }
 
+    /// Changes my name, as the whole team sees it.
+    pub fn set_name(&self, name: &str) -> ClientResult<()> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(ClientError::Other("il nome non può essere vuoto".into()));
+        }
+        let me = self.api.update_me(&UpdateMe {
+            display_name: Some(name.to_string()),
+            ..Default::default()
+        })?;
+        self.store.save_user(&me)?;
+        Ok(())
+    }
+
     /// Sets my profile photo (a small square JPEG or PNG the app already
     /// cut and shrank), or takes it away with `None`. Like my name and
     /// status line, the photo is for the whole team: it is kept on the

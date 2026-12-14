@@ -189,7 +189,9 @@ test('a phone that is not looking is told with a notification that hides the tex
     await expect(sheet).toBeHidden({ timeout: 30_000 });
     await expect(bruno.getByRole('button', { name: /Notifiche spente/ })).toBeHidden();
     await bruno.getByRole('button', { name: /Apri profilo e impostazioni/ }).click();
+    await bruno.getByRole('navigation', { name: 'Categorie' }).getByRole('button', { name: /^Notifiche/ }).click();
     await expect(bruno.getByRole('region', { name: 'Notifiche' })).toContainText('Notifiche attive');
+    await bruno.getByRole('button', { name: 'Torna indietro' }).click();
     await bruno.getByRole('button', { name: 'Torna indietro' }).click();
 
     // Anna writes while Bruno has Trillo on screen: the message arrives
@@ -301,7 +303,10 @@ test('a phone that is not looking is told with a notification that hides the tex
     // "Non disturbare" silences the phone: nothing leaves the server.
     await bruno.getByRole('button', { name: 'Torna alle chat' }).click();
     await bruno.getByRole('button', { name: /Apri profilo e impostazioni/ }).click();
+    await bruno.getByRole('navigation', { name: 'Categorie' }).getByRole('button', { name: /^Notifiche/ }).click();
     await expect(bruno.getByRole('region', { name: 'Notifiche' })).toContainText('Notifiche attive', { timeout: 30_000 });
+    await bruno.getByRole('button', { name: 'Torna indietro' }).click();
+    await bruno.getByRole('region', { name: 'Il tuo profilo' }).getByRole('button').click();
     await bruno.getByRole('radio', { name: 'Non disturbare' }).click();
     await expect(bruno.getByRole('radio', { name: 'Non disturbare' })).toHaveAttribute('aria-checked', 'true');
     await onScreen(bruno, false);

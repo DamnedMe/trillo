@@ -28,7 +28,7 @@ use crate::settings::{self, Settings};
 use crate::stickers::{self, Stickers};
 use crate::voice::{self, Voice};
 use crate::{
-    Attachment, Cal, ChatItem, Colleague, Dev, MainWindow, MessageItem, MessageMenu, PaneData,
+    Attachment, Cal, ChatItem, Colleague, Dev, MainWindow, MessageItem, MessageMenu, Opz, PaneData,
     PollOption, PollVoter, Reaction, Stk, WidgetFile,
 };
 
@@ -207,9 +207,8 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
                 notes => format!("Trillo {}: {notes}", done.version),
             });
         }
-        ui.update = crate::update::pending();
-        if let Some(r) = &ui.update {
-            ui.window.set_update_version(r.version.clone().into());
+        if let Some(r) = crate::update::pending() {
+            ui.update_status(crate::update::Status::Ready(r));
         }
     });
     connect();
@@ -301,6 +300,7 @@ fn wire(w: &MainWindow) {
     wire_calendar(w);
     wire_stickers(w);
     wire_devices(w);
+    wire_settings(w);
     w.on_search(|text| {
         with_ui(|ui| {
             ui.search = text.to_string();
@@ -556,12 +556,13 @@ fn wire(w: &MainWindow) {
         }
     });
     w.on_open_settings(|| {
-        let Some(settings) = with_ui(|ui| ui.settings.clone()) else {
-            return;
-        };
-        if let Err(e) = crate::setup::open(settings, true) {
-            tracing::warn!("impostazioni non aperte: {e}");
-        }
+        with_ui(|ui| {
+            let g = ui.window.global::<Opz>();
+            g.set_server(ui.settings.server.clone().into());
+            g.set_team_secret(ui.settings.team_secret.clone().into());
+            g.set_error("".into());
+            g.set_open(true);
+        });
     });
     w.on_retry(|| {
         with_ui(|ui| {
@@ -627,6 +628,81 @@ fn wire(w: &MainWindow) {
         });
     });
 }
+
+/// The settings page (ui/settings.slint).
+fn wire_settings(w: &MainWindow) {
+    let g = w.global::<Opz>();
+    g.set_version(crate::update::CURRENT.into());
+    g.set_update_text("Il primo controllo parte poco dopo l'avvio.".into());
+    g.on_save_name(|name| {
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        with_ui(|ui| {
+            ui.settings.name = name.clone();
+            ui.save_settings();
+            ui.command(Command::SetName(name));
+        });
+    });
+    g.on_check_update(crate::update::check_now);
+    g.on_open_releases(|| {
+        if let Err(e) = stickers::open_url(RELEASES) {
+            tracing::warn!("pagina dei rilasci non aperta: {e}");
+            with_ui(|ui| ui.toast(&format!("Apri {RELEASES} per scaricare l'installer")))
+                .unwrap_or(());
+        }
+    });
+    g.on_save_account(|server, secret| {
+        let Some(current) = with_ui(|ui| ui.settings.clone()) else {
+            return;
+        };
+        let new = Settings {
+            server: server.to_string(),
+            team_secret: secret.to_string(),
+            ..current
+        }
+        .normalized();
+        with_ui(|ui| {
+            let g = ui.window.global::<Opz>();
+            g.set_busy(true);
+            g.set_error("".into());
+        });
+        std::thread::spawn(move || {
+            let checked = crate::call::check_server(&new.to_config());
+            let _ = slint::invoke_from_event_loop(move || {
+                let saved = checked.and_then(|()| {
+                    settings::save(&new).map_err(|e| format!("impostazioni non salvate: {e}"))
+                });
+                match saved {
+                    // The engine starts again with what was saved.
+                    Ok(()) => {
+                        with_ui(|ui| {
+                            let g = ui.window.global::<Opz>();
+                            g.set_busy(false);
+                            g.set_open(false);
+                            ui.settings = new;
+                            if let Some(engine) = ui.engine.take() {
+                                let _ = engine.send(Command::Quit);
+                            }
+                        });
+                        connect();
+                    }
+                    Err(e) => {
+                        with_ui(|ui| {
+                            let g = ui.window.global::<Opz>();
+                            g.set_busy(false);
+                            g.set_error(e.into());
+                        });
+                    }
+                }
+            });
+        });
+    });
+}
+
+/// Where every release can be downloaded by hand.
+const RELEASES: &str = "https://github.com/DamnedMe/trillo/releases/latest";
 
 fn wire_devices(w: &MainWindow) {
     let g = w.global::<Dev>();
@@ -1098,10 +1174,7 @@ impl Ui {
             Event::Link(step) => self.link_step(step),
             Event::Error(e) => self.toast(&e),
             Event::Notice(n) => self.toast(&n),
-            Event::UpdateReady(ready) => {
-                self.window.set_update_version(ready.version.clone().into());
-                self.update = Some(ready);
-            }
+            Event::UpdateStatus(status) => self.update_status(status),
         }
     }
 
@@ -1129,6 +1202,28 @@ impl Ui {
                 ui.open_chat(&chat, false);
             });
         });
+    }
+
+    /// Shows where automatic updates stand on the settings page; a
+    /// downloaded release also gets the button in the header.
+    fn update_status(&mut self, status: crate::update::Status) {
+        use crate::update::Status;
+        let g = self.window.global::<Opz>();
+        let (state, text) = match status {
+            Status::Off(why) => (6, why),
+            Status::Checking => (1, "Verifico sul server del team…".to_string()),
+            Status::UpToDate(at) => (2, format!("Hai l'ultima versione · verificato alle {at}")),
+            Status::Downloading(version) => (3, format!("Trovata la {version}, la scarico…")),
+            Status::Failed(at, why) => (5, format!("Verifica delle {at} non riuscita: {why}")),
+            Status::Ready(ready) => {
+                let text = format!("La {} è pronta.", ready.version);
+                self.window.set_update_version(ready.version.clone().into());
+                self.update = Some(ready);
+                (4, text)
+            }
+        };
+        g.set_update_state(state);
+        g.set_update_text(text.into());
     }
 
     fn toast(&mut self, text: &str) {
