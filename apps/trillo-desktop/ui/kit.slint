@@ -50,6 +50,8 @@ export component MenuRow inherits Rectangle {
     in property <string> icon;
     in property <string> label;
     in property <bool> danger;
+    // A colour of its own for the label and icon (the trillo's).
+    in property <color> tint: transparent;
     callback clicked();
     height: 36px;
     border-radius: 10px;
@@ -57,10 +59,30 @@ export component MenuRow inherits Rectangle {
     HorizontalLayout {
         padding-left: 12px;
         spacing: 10px;
-        Icon { y: 10px; name: root.icon; width: 16px; height: 16px; stroke: root.danger ? #EF4444 : Theme.muted; }
-        Text { text: root.label; color: root.danger ? #EF4444 : Theme.text; font-size: 13px; vertical-alignment: center; }
+        Icon { y: 10px; name: root.icon; width: 16px; height: 16px; stroke: root.danger ? #EF4444 : root.tint != transparent ? root.tint : Theme.muted; }
+        Text { text: root.label; color: root.danger ? #EF4444 : root.tint != transparent ? root.tint : Theme.text; font-size: 13px; font-weight: root.danger ? 600 : 400; vertical-alignment: center; }
     }
     rt := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+// A thin line between groups of a menu.
+export component MenuLine inherits Rectangle {
+    height: 11px;
+    Rectangle { x: 8px; width: parent.width - 16px; height: 1px; background: Theme.card2; }
+}
+
+// The button that confirms something that cannot be undone.
+export component DangerButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    height: 42px;
+    min-width: label.preferred-width + 36px;
+    border-radius: 21px;
+    background: t.has-hover ? #B91C1C : #DC2626;
+    accessible-role: button;
+    accessible-label: text;
+    label := Text { text: root.text; color: #FFFFFF; font-size: 14px; font-weight: 600; }
+    t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
 }
 
 export component PillButton inherits Rectangle {

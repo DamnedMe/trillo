@@ -7,6 +7,7 @@ import type { Device, Presence } from '../engine/protocol';
 import { install, useApk, useInstall } from '../install';
 import { sizeLabel } from '../media';
 import { words, type Session, type State } from '../session';
+import { archivedRow, setArchivedRow } from '../prefs';
 import { currentTheme, setTheme, type Theme } from '../theme';
 import type { Route } from '../app';
 import { Avatar } from '../ui/avatar';
@@ -64,6 +65,7 @@ export function Settings({
 }) {
   const me = session.me;
   const [theme, setShown] = useState<Theme>(currentTheme());
+  const [showArchived, setShowArchived] = useState(archivedRow());
   const [note, setNote] = useState(me?.status ?? '');
   const [error, setError] = useState('');
   const [sure, setSure] = useState(false);
@@ -288,6 +290,23 @@ export function Settings({
                   Scuro
                 </button>
               </div>
+            </section>
+            <section class="card strip" aria-label="Elenco delle chat">
+              <label class="two-lines" for="riga-archiviate">
+                <b>Riga «Archiviate»</b>
+                <span>In cima all'elenco. Se la nascondi, le chat archiviate si trovano con la ricerca.</span>
+              </label>
+              <input
+                id="riga-archiviate"
+                type="checkbox"
+                role="switch"
+                class="switch"
+                checked={showArchived}
+                onChange={(e) => {
+                  setArchivedRow(e.currentTarget.checked);
+                  setShowArchived(e.currentTarget.checked);
+                }}
+              />
             </section>
           </>
         )}

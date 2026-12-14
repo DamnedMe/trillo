@@ -22,6 +22,14 @@ export struct ChatItem {
     active: bool,
     // On screen in one of the panes.
     open: bool,
+    // Set aside under "Archiviate".
+    archived: bool,
+    // 0 a chat for two, 1 a group, 2 the team.
+    kind: int,
+    // I created this group: I may delete it for everyone.
+    can-delete-all: bool,
+    // Deleted for everyone by who created it.
+    gone: bool,
 }
 
 export struct PollOption {

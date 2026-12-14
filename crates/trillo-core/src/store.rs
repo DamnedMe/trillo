@@ -59,11 +59,21 @@ CREATE TABLE IF NOT EXISTS reads (
   PRIMARY KEY (chat_id, user_id)
 );
 CREATE TABLE IF NOT EXISTS notes (key TEXT PRIMARY KEY, value NOT NULL);
+CREATE TABLE IF NOT EXISTS chat_flags (
+  chat_id TEXT PRIMARY KEY, archived INTEGER NOT NULL DEFAULT 0,
+  hidden INTEGER NOT NULL DEFAULT 0, cleared_seq INTEGER NOT NULL DEFAULT 0,
+  owner TEXT, gone INTEGER NOT NULL DEFAULT 0
+);
 ";
 
 /// The note that remembers someone's last trillo in a chat.
 fn trillo_key(chat: &str, sender: &str) -> String {
     format!("trillo:{chat}:{sender}")
+}
+
+/// The note that remembers that someone left a group on their own.
+fn left_key(chat: &str, user: &str) -> String {
+    format!("left:{chat}:{user}")
 }
 
 /// The account of this device on its server.
@@ -106,6 +116,14 @@ pub struct ChatSummary {
     pub muted: bool,
     /// False once this device left or was removed.
     pub active: bool,
+    /// Set aside by me: it shows under "Archiviate" until news arrives.
+    pub archived: bool,
+    /// Deleted for me: out of the list until a newer message arrives.
+    pub hidden: bool,
+    /// Who created it, when the server said.
+    pub owner: Option<UserId>,
+    /// Deleted for everyone by the person who created it.
+    pub gone: bool,
 }
 
 /// A message as the UI shows it.
@@ -351,6 +369,121 @@ impl Store {
         Ok(())
     }
 
+    fn flag(&self, chat: &str, column: &str, value: i64) -> StoreResult<()> {
+        // The column names come from this file only.
+        self.db.execute(
+            &format!(
+                "INSERT INTO chat_flags (chat_id, {column}) VALUES (?1, ?2) \
+                 ON CONFLICT (chat_id) DO UPDATE SET {column} = excluded.{column}"
+            ),
+            params![chat, value],
+        )?;
+        Ok(())
+    }
+
+    pub fn set_archived(&self, chat: &str, archived: bool) -> StoreResult<()> {
+        self.flag(chat, "archived", archived as i64)
+    }
+
+    pub fn set_hidden(&self, chat: &str, hidden: bool) -> StoreResult<()> {
+        self.flag(chat, "hidden", hidden as i64)
+    }
+
+    /// The group was deleted for everyone.
+    pub fn set_gone(&self, chat: &str) -> StoreResult<()> {
+        self.flag(chat, "gone", 1)
+    }
+
+    pub fn set_owner(&self, chat: &str, owner: &str) -> StoreResult<()> {
+        self.db.execute(
+            "INSERT INTO chat_flags (chat_id, owner) VALUES (?1, ?2) \
+             ON CONFLICT (chat_id) DO UPDATE SET owner = excluded.owner",
+            params![chat, owner],
+        )?;
+        Ok(())
+    }
+
+    /// Up to which event a chat was cleared: older messages stay out.
+    pub fn cleared_seq(&self, chat: &str) -> StoreResult<u64> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT cleared_seq FROM chat_flags WHERE chat_id = ?1",
+                [chat],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+            .unwrap_or(0)
+            .max(0) as u64)
+    }
+
+    /// Deletes what this device holds of a chat up to an event (all of it
+    /// with `u64::MAX`): messages, reactions, votes, read marks, meetings.
+    /// The chat itself stays, empty, so that it can come back.
+    pub fn clear_chat(&self, chat: &str, through: u64) -> StoreResult<()> {
+        let through = through.min(i64::MAX as u64) as i64;
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM messages WHERE chat_id = ?1 AND seq <= ?2",
+            params![chat, through],
+        )?;
+        tx.execute(
+            "DELETE FROM reactions WHERE chat_id = ?1 AND target NOT IN \
+             (SELECT id FROM messages WHERE chat_id = ?1)",
+            [chat],
+        )?;
+        tx.execute(
+            "DELETE FROM votes WHERE chat_id = ?1 AND poll NOT IN \
+             (SELECT id FROM messages WHERE chat_id = ?1)",
+            [chat],
+        )?;
+        tx.execute(
+            "DELETE FROM reads WHERE chat_id = ?1 AND up_to_seq <= ?2",
+            params![chat, through],
+        )?;
+        tx.execute(
+            "DELETE FROM events WHERE chat_id = ?1 AND id NOT IN \
+             (SELECT id FROM messages WHERE chat_id = ?1)",
+            [chat],
+        )?;
+        tx.execute(
+            "DELETE FROM rsvps WHERE chat_id = ?1 AND event NOT IN \
+             (SELECT id FROM events WHERE chat_id = ?1)",
+            [chat],
+        )?;
+        tx.execute(
+            "DELETE FROM notes WHERE key LIKE 'trillo:' || ?1 || ':%'",
+            [chat],
+        )?;
+        tx.execute(
+            "UPDATE chats SET unread = 0, trillo = 0, last_preview = '' WHERE id = ?1",
+            [chat],
+        )?;
+        tx.execute(
+            "INSERT INTO chat_flags (chat_id, cleared_seq) VALUES (?1, ?2) \
+             ON CONFLICT (chat_id) DO UPDATE SET cleared_seq = MAX(cleared_seq, excluded.cleared_seq)",
+            params![chat, through],
+        )?;
+        tx.commit()
+    }
+
+    /// Someone left a group on their own (not removed by somebody).
+    pub fn note_left(&self, chat: &str, user: &str, seq: u64) -> StoreResult<()> {
+        self.db.execute(
+            "INSERT OR REPLACE INTO notes (key, value) VALUES (?1, ?2)",
+            params![left_key(chat, user), seq as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn has_left(&self, chat: &str, user: &str) -> StoreResult<bool> {
+        Ok(self.note_number(&left_key(chat, user))?.is_some())
+    }
+
+    pub fn forget_left(&self, chat: &str, user: &str) -> StoreResult<()> {
+        self.clear_note(&left_key(chat, user))
+    }
+
     /// Clears the unread counter and the trillo mark.
     pub fn mark_read(&self, chat: &str) -> StoreResult<()> {
         self.db.execute(
@@ -363,8 +496,10 @@ impl Store {
     pub fn chats(&self, me: &str) -> StoreResult<Vec<ChatSummary>> {
         let mut stmt = self.db.prepare(
             "SELECT id, kind, title, last_at, last_preview, unread, trillo, pinned, muted, active, \
-             (SELECT value FROM notes WHERE key = 'trillo:' || chats.id || ':' || ?1) \
-             FROM chats ORDER BY pinned DESC, trillo DESC, last_at DESC",
+             (SELECT value FROM notes WHERE key = 'trillo:' || chats.id || ':' || ?1), \
+             COALESCE(f.archived, 0), COALESCE(f.hidden, 0), f.owner, COALESCE(f.gone, 0) \
+             FROM chats LEFT JOIN chat_flags f ON f.chat_id = chats.id \
+             ORDER BY pinned DESC, trillo DESC, last_at DESC",
         )?;
         let rows: Vec<ChatSummary> = stmt
             .query_map([me], |r| {
@@ -381,6 +516,10 @@ impl Store {
                     muted: r.get::<_, i64>(8)? != 0,
                     active: r.get::<_, i64>(9)? != 0,
                     my_trillo_at: r.get(10)?,
+                    archived: r.get::<_, i64>(11)? != 0,
+                    hidden: r.get::<_, i64>(12)? != 0,
+                    owner: r.get(13)?,
+                    gone: r.get::<_, i64>(14)? != 0,
                 })
             })?
             .collect::<StoreResult<_>>()?;
@@ -629,6 +768,10 @@ impl Store {
                         return Ok(false);
                     }
                 }
+                if seq <= self.cleared_seq(chat)? {
+                    // Deleted for me already.
+                    return Ok(false);
+                }
                 let inserted = self.db.execute(
                     "INSERT OR IGNORE INTO messages (chat_id, id, seq, sender, at, body) \
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -663,9 +806,25 @@ impl Store {
                      unread = unread + ?4, trillo = MAX(trillo, ?5) WHERE id = ?1",
                     params![chat, at, content.preview(), (!mine) as i64, trillo as i64],
                 )?;
+                self.news(chat, mine, trillo)?;
                 Ok(true)
             }
         }
+    }
+
+    /// A new message: a chat deleted for me comes back, and one I archived
+    /// comes out when somebody writes (if silenced, only for a trillo).
+    fn news(&self, chat: &str, mine: bool, trillo: bool) -> StoreResult<()> {
+        self.db.execute(
+            "UPDATE chat_flags SET hidden = 0, \
+             archived = CASE WHEN ?2 = 1 THEN archived \
+               WHEN ?3 = 1 THEN 0 \
+               WHEN (SELECT muted FROM chats WHERE id = ?1) = 1 THEN archived \
+               ELSE 0 END \
+             WHERE chat_id = ?1",
+            params![chat, mine as i64, trillo as i64],
+        )?;
+        Ok(())
     }
 
     /// An event in this chat was moved or called off: it goes on top of the

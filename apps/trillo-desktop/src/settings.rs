@@ -42,6 +42,14 @@ pub struct Settings {
     /// The ringtone of an incoming call (empty: "chip").
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub ringtone: String,
+    /// Whether the chat list shows the "Archiviate" row at its top. When it
+    /// is hidden, archived chats are still found with the search.
+    #[serde(default = "yes")]
+    pub archived_row: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn default_room() -> String {
@@ -62,6 +70,7 @@ impl Settings {
             notification_sound: String::new(),
             ringtone: String::new(),
             sticker_model: String::new(),
+            archived_row: true,
         }
     }
 
@@ -193,6 +202,7 @@ mod tests {
             sticker_model: String::new(),
             notification_sound: String::new(),
             ringtone: String::new(),
+            archived_row: false,
         }
     }
 

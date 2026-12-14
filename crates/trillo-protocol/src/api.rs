@@ -82,6 +82,33 @@ pub fn chat_call_path(chat: &str) -> String {
     format!("{CHATS_PATH}/{chat}/call")
 }
 
+/// `POST`, no body: leave a group (not the team, not a chat for two). The
+/// server takes you out at once and tells the others with
+/// [`EventBody::Left`]; one of them then commits your removal from the MLS
+/// group.
+pub fn chat_leave_path(chat: &str) -> String {
+    format!("{CHATS_PATH}/{chat}/leave")
+}
+
+/// `DELETE` on a chat: deletes a group for everyone, only for the person
+/// who created it (never the team). Its members are told with
+/// [`EventBody::ChatDeleted`] and the server forgets its messages.
+pub fn chat_path(chat: &str) -> String {
+    format!("{CHATS_PATH}/{chat}")
+}
+
+/// `POST` [`MyChat`]: archived or cleared on one of your devices, to be
+/// done on the others too. Nobody else is told.
+pub fn my_chat_path(chat: &str) -> String {
+    format!("{ME_PATH}/chats/{chat}")
+}
+
+/// What the events page understands, sent as `v` with [`EVENTS_PATH`]: a
+/// device that sends less does not get [`EventBody::Left`],
+/// [`EventBody::ChatDeleted`] and [`EventBody::MyChat`], which it could
+/// not read.
+pub const EVENTS_VERSION: u32 = 2;
+
 pub fn blob_path(blob: &str) -> String {
     format!("{BLOBS_PATH}/{blob}")
 }
@@ -343,6 +370,22 @@ pub struct ChatInfo {
     pub members: Vec<UserId>,
     /// Number of commits accepted so far (the MLS epoch the server expects).
     pub epoch: u64,
+    /// Who created it: only they may delete a group for everyone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<UserId>,
+}
+
+/// Something you did to a chat on one device, for your other devices
+/// (see [`my_chat_path`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MyChat {
+    /// Archived (true) or back among the others (false).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archived: Option<bool>,
+    /// Deleted for me: the messages up to this event go away and the chat
+    /// hides until a newer message arrives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleared_through: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -459,6 +502,19 @@ pub enum EventBody {
     },
     /// Somebody's name, presence or photo changed (or a new colleague).
     User { user: UserInfo },
+    /// Somebody (the sender) left a group. The server stopped sending
+    /// them its messages; the members who stay commit their removal.
+    Left { chat_id: ChatId },
+    /// The sender, who created the group, deleted it for everyone.
+    ChatDeleted { chat_id: ChatId },
+    /// Another device of yours archived or cleared a chat.
+    MyChat {
+        chat_id: ChatId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        archived: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cleared_through: Option<u64>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -553,6 +609,47 @@ mod tests {
         assert!(json.contains(r#""type":"message""#), "{json}");
         assert!(json.contains(r#""payload":"AP8H""#), "{json}");
         assert_eq!(serde_json::from_str::<Event>(&json).unwrap(), event);
+    }
+
+    /// The server keeps the newer kinds of event from older devices by
+    /// looking at how a stored body starts: the tag must come first.
+    #[test]
+    fn event_bodies_start_with_their_tag() {
+        let bodies = [
+            (
+                EventBody::Welcome {
+                    chat_id: "c_1".into(),
+                    kind: ChatKind::Group,
+                    payload: vec![1],
+                },
+                "welcome",
+            ),
+            (
+                EventBody::Left {
+                    chat_id: "c_1".into(),
+                },
+                "left",
+            ),
+            (
+                EventBody::ChatDeleted {
+                    chat_id: "c_1".into(),
+                },
+                "chat_deleted",
+            ),
+            (
+                EventBody::MyChat {
+                    chat_id: "c_1".into(),
+                    archived: Some(true),
+                    cleared_through: None,
+                },
+                "my_chat",
+            ),
+        ];
+        for (body, tag) in bodies {
+            let json = serde_json::to_string(&body).unwrap();
+            assert!(json.starts_with(&format!(r#"{{"type":"{tag}""#)), "{json}");
+            assert_eq!(serde_json::from_str::<EventBody>(&json).unwrap(), body);
+        }
     }
 
     #[test]
