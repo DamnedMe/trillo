@@ -60,8 +60,9 @@ persona nuova. Il telefono deve invece entrare nell'account che la persona ha gi
   volta, per cinque minuti, e serve comunque la conferma delle sei cifre.
 - **Su iPhone il collegamento parte dall'icona sulla Home, non da Safari** (dalla tappa 7): un iPhone tiene
   separato ciò che salvano Safari e l'icona, e dà le notifiche solo all'icona. La pagina che il QR apre in
-  Safari spiega come aggiungere Trillo alla Home e passa il codice all'icona; se non arriva, lo si copia e lo
-  si incolla. I cinque minuti del codice valgono anche qui. Vedi [ADR 015](015-notifiche.md), punto 14.
+  Safari spiega come aggiungere Trillo alla Home e passa il codice all'icona; al tocco su «Fatto, l'ho
+  aggiunta» lo copia anche negli appunti, e se l'icona non lo ha ricevuto basta un tocco su «Incolla e collega».
+  Dopo il collegamento la pagina chiede al browser di non cancellare la sua memoria (`navigator.storage.persist`). I cinque minuti del codice valgono anche qui. Vedi [ADR 015](015-notifiche.md), punto 14.
 - I client 0.2.0 per computer continuano a funzionare (nessun tipo di evento nuovo), ma non sanno aggiungere
   un telefono alle conversazioni: per collegarne uno serve la 0.3.0. Un collega rimasto alla 0.2.0 vede una
   riga in più nella conversazione ("Elisa ha aggiunto Elisa") quando entra il telefono di un altro.
