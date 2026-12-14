@@ -8,11 +8,16 @@
 
 use trillo_update::{
     ANDROID_PLATFORM, MAX_FILE_SIZE, Manifest, PUBLISH_HEADER, Signed, UpdateFile,
-    check_upload_proof, is_newer, is_sha256, parse_public_key, sha256_hex, verify,
+    check_upload_proof, is_newer, is_sha256, parse_public_key, verify,
 };
 use worker::{Request, Response};
 
-use super::{ApiError, ApiResult, CHUNK, Team, bad, blob, int, now_ms, ok_json, query, text};
+use futures_util::StreamExt;
+use sha2::{Digest, Sha256};
+
+use super::{
+    ApiError, ApiResult, CHUNK, Chunks, Team, bad, hex, int, now_ms, ok_json, query, text,
+};
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS update_files(
@@ -57,28 +62,61 @@ impl Team {
         if !check_upload_proof(&key, &proof, sha, now_ms()) {
             return Err(ApiError(401, "caricamento non autorizzato"));
         }
-        let bytes = req.bytes().await?;
-        if bytes.is_empty() || bytes.len() > MAX_FILE_SIZE {
-            return Err(ApiError(413, "installer vuoto o troppo grande"));
-        }
-        if sha256_hex(&bytes) != sha {
-            return Err(bad("il file non corrisponde al suo nome"));
-        }
+        // Read and stored a piece at a time, for the same reason files are
+        // sent that way (see `stream_chunks`): a whole installer in memory
+        // more than once does not fit in a Durable Object.
         let sql = self.sql();
         let id = blob_id(sha);
-        sql.exec(
-            "DELETE FROM blob_chunks WHERE blob_id = ?",
-            vec![id.clone().into()],
-        )?;
-        for (i, chunk) in bytes.chunks(CHUNK).enumerate() {
+        let drop_chunks = || {
+            sql.exec(
+                "DELETE FROM blob_chunks WHERE blob_id = ?",
+                vec![id.clone().into()],
+            )
+        };
+        drop_chunks()?;
+        let store = |idx: i64, data: &[u8]| {
             sql.exec(
                 "INSERT INTO blob_chunks(blob_id, idx, data) VALUES (?, ?, ?)",
-                vec![id.clone().into(), (i as i64).into(), chunk.to_vec().into()],
-            )?;
+                vec![id.clone().into(), idx.into(), data.to_vec().into()],
+            )
+        };
+        let mut body = req.stream()?;
+        let mut hasher = Sha256::new();
+        let mut pending: Vec<u8> = Vec::with_capacity(CHUNK);
+        let (mut idx, mut size) = (0i64, 0usize);
+        while let Some(part) = body.next().await {
+            let part = part?;
+            size += part.len();
+            if size > MAX_FILE_SIZE {
+                drop_chunks()?;
+                return Err(ApiError(413, "installer troppo grande"));
+            }
+            hasher.update(&part);
+            let mut rest = part.as_slice();
+            while !rest.is_empty() {
+                let take = (CHUNK - pending.len()).min(rest.len());
+                pending.extend_from_slice(&rest[..take]);
+                rest = &rest[take..];
+                if pending.len() == CHUNK {
+                    store(idx, &pending)?;
+                    pending.clear();
+                    idx += 1;
+                }
+            }
+        }
+        if !pending.is_empty() {
+            store(idx, &pending)?;
+        }
+        if size == 0 {
+            return Err(ApiError(413, "installer vuoto"));
+        }
+        if hex(&hasher.finalize()) != sha {
+            drop_chunks()?;
+            return Err(bad("il file non corrisponde al suo nome"));
         }
         sql.exec(
             "INSERT OR REPLACE INTO update_files(sha256, size, created_at) VALUES (?, ?, ?)",
-            vec![sha.into(), (bytes.len() as i64).into(), now_ms().into()],
+            vec![sha.into(), (size as i64).into(), now_ms().into()],
         )?;
         Response::empty()
             .map(|r| r.with_status(204))
@@ -207,19 +245,9 @@ impl Team {
         if !is_sha256(sha) {
             return Err(bad("nome del file non valido"));
         }
-        let rows = query(
-            &self.sql(),
-            "SELECT data FROM blob_chunks WHERE blob_id = ? ORDER BY idx",
-            vec![blob_id(sha).into()],
-        )?;
-        if rows.is_empty() {
+        let Some(mut res) = self.stream_chunks(Chunks::Blob, &blob_id(sha))? else {
             return Err(ApiError(404, "installer non trovato"));
-        }
-        let mut out = Vec::new();
-        for r in &rows {
-            out.extend_from_slice(&blob(r, 0));
-        }
-        let mut res = Response::from_bytes(out)?;
+        };
         res.headers_mut()
             .set("content-type", "application/octet-stream")?;
         Ok(res)
