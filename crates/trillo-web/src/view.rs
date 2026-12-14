@@ -66,6 +66,11 @@ pub struct ChatView {
     pub pinned: bool,
     pub muted: bool,
     pub active: bool,
+    pub archived: bool,
+    /// Who created it, when known: only they may delete a group for all.
+    pub owner: Option<String>,
+    /// Deleted for everyone by who created it.
+    pub gone: bool,
 }
 
 impl From<ChatSummary> for ChatView {
@@ -83,6 +88,9 @@ impl From<ChatSummary> for ChatView {
             pinned: c.pinned,
             muted: c.muted,
             active: c.active,
+            archived: c.archived,
+            owner: c.owner,
+            gone: c.gone,
         }
     }
 }

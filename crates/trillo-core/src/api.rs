@@ -245,12 +245,43 @@ impl Api {
         self.post(&chat_call_path(chat), &serde_json::json!({}))
     }
 
+    /// Leaves a group (see [`chat_leave_path`]).
+    pub fn leave_chat(&self, chat: &str) -> ApiResult<()> {
+        self.authed(
+            Method::Post,
+            &chat_leave_path(chat),
+            Some((JSON, b"{}")),
+            JSON_LIMIT,
+        )?;
+        Ok(())
+    }
+
+    /// Deletes a group for everyone (only who created it).
+    pub fn delete_chat(&self, chat: &str) -> ApiResult<()> {
+        self.authed(Method::Delete, &chat_path(chat), None, JSON_LIMIT)?;
+        Ok(())
+    }
+
+    /// Tells this account's other devices what was done to a chat here.
+    pub fn my_chat(&self, chat: &str, change: &MyChat) -> ApiResult<()> {
+        let body = encode(change)?;
+        self.authed(
+            Method::Post,
+            &my_chat_path(chat),
+            Some((JSON, &body)),
+            JSON_LIMIT,
+        )?;
+        Ok(())
+    }
+
     pub fn send(&self, chat: &str, msg: &SendMessage) -> ApiResult<Sent> {
         self.post(&chat_messages_path(chat), msg)
     }
 
     pub fn events(&self, after: u64, limit: u32) -> ApiResult<EventsPage> {
-        self.get(&format!("{EVENTS_PATH}?after={after}&limit={limit}"))
+        self.get(&format!(
+            "{EVENTS_PATH}?after={after}&limit={limit}&v={EVENTS_VERSION}"
+        ))
     }
 
     pub fn upload_blob(&self, bytes: &[u8]) -> ApiResult<BlobUploaded> {

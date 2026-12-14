@@ -22,6 +22,10 @@ export global Opz {
     callback save-account(string, string);
     callback save-name(string);
 
+    // Aspetto: the "Archiviate" row at the top of the chat list.
+    in-out property <bool> archived-row: true;
+    callback archived-row-changed(bool);
+
     // Aggiornamento software.
     in property <string> version;
     // 0 not checked yet, 1 checking, 2 up to date, 3 downloading,
@@ -114,6 +118,37 @@ component Row inherits HorizontalLayout {
     VerticalLayout {
         alignment: center;
         @children
+    }
+}
+
+// An on/off switch.
+component Toggle inherits Rectangle {
+    in-out property <bool> on;
+    in property <string> label;
+    callback toggled(bool);
+    width: 46px;
+    height: 28px;
+    border-radius: 14px;
+    background: on ? Theme.button-on : Theme.line;
+    animate background { duration: Theme.quick; }
+    accessible-role: checkbox;
+    accessible-checked: on;
+    accessible-label: label;
+    accessible-action-default => { ta.clicked(); }
+    Rectangle {
+        x: root.on ? parent.width - self.width - 3px : 3px;
+        y: 3px;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: root.on ? Theme.button-on-text : #FFFFFF;
+        drop-shadow-blur: 3px;
+        drop-shadow-color: #0000002E;
+        animate x { duration: Theme.quick; easing: ease-out; }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.on = !root.on; root.toggled(root.on); }
     }
 }
 
@@ -333,6 +368,18 @@ export component SettingsPage inherits Rectangle {
                                     spacing: 10px;
                                     ThemeChoice { label: "Chiaro"; dark-look: false; on: !Theme.dark; clicked => { Theme.dark = false; root.dark-changed(false); } }
                                     ThemeChoice { label: "Scuro"; dark-look: true; on: Theme.dark; clicked => { Theme.dark = true; root.dark-changed(true); } }
+                                }
+                            }
+                        }
+                        if Opz.cat == "aspetto": Group {
+                            title: "ELENCO DELLE CHAT";
+                            Row {
+                                label: "Riga «Archiviate»";
+                                desc: "In cima all'elenco. Se la nascondi, le chat archiviate si trovano con la ricerca.";
+                                Toggle {
+                                    label: "Mostra la riga Archiviate";
+                                    on: Opz.archived-row;
+                                    toggled(on) => { Opz.archived-row = on; Opz.archived-row-changed(on); }
                                 }
                             }
                         }
