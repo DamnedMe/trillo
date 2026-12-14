@@ -135,6 +135,7 @@ test('the icon on the Home Screen is linked by pasting the code copied in Safari
   await expect(page.locator('.chat-row').filter({ hasText: 'Appunti' })).toBeVisible();
   await expect(page.getByRole('button', { name: /Notifiche spente/ })).toHaveCount(0);
   await page.getByRole('button', { name: /Apri profilo e impostazioni/ }).click();
+  await page.getByRole('navigation', { name: 'Categorie' }).getByRole('button', { name: /^Notifiche/ }).click();
   await expect(page.getByRole('region', { name: 'Notifiche' })).toContainText('Notifiche attive');
 
   expect(errors).toEqual([]);

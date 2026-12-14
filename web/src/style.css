@@ -3777,3 +3777,21 @@ a.button {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+
+/* A settings page slides in from the right over its list. */
+.slide {
+  animation: slide-in 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+
+@keyframes slide-in {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slide {
+    animation: none;
+  }
+}
