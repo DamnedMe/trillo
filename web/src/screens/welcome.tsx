@@ -321,14 +321,18 @@ export function Welcome({
       {step.name === 'code' && (
         <section class="card first pop">
           <Logo size={56} />
-          <h1>Controlla il codice</h1>
-          <p>Sul computer è comparso un codice di sicurezza. Se è uguale a questo, conferma dal computer.</p>
-          <p class="digits" aria-label={`Codice di sicurezza ${step.digits}`}>
-            {step.digits}
-          </p>
+          <h1>Collego questo telefono…</h1>
+          <p>Il computer lo collega da solo: tienilo acceso con Trillo aperto.</p>
           <p class="waiting" role="status">
             <span class="pulse" aria-hidden="true" />
-            Aspetto la conferma sul computer…
+            Aspetto il computer…
+          </p>
+          <p class="fine">
+            Se il computer chiede di confermare (succede con Trillo non aggiornato), controlla che mostri questo
+            stesso codice:
+          </p>
+          <p class="digits" aria-label={`Codice di sicurezza ${step.digits}`}>
+            {step.digits}
           </p>
           <button
             type="button"
@@ -336,11 +340,11 @@ export function Welcome({
             onClick={() =>
               setStep({
                 name: 'intro',
-                note: 'Collegamento annullato. Sul computer scegli «Rifiuta», poi riprova con un codice nuovo.',
+                note: 'Collegamento annullato. Se sul computer questo telefono risulta collegato, scollegalo da «Telefono e dispositivi».',
               })
             }
           >
-            Il codice è diverso: annulla
+            Annulla
           </button>
         </section>
       )}

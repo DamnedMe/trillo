@@ -16,8 +16,9 @@ export struct DeviceRow {
 
 export global Dev {
     in-out property <bool> open: false;
-    // 0 the devices, 1 the code to scan, 2 a phone asks to come in,
-    // 3 the chats are going over, 4 linked, 5 over without a phone linked.
+    // 0 the devices, 1 the code to scan, 3 the chats are going over,
+    // 4 linked, 5 over without a phone linked. (No 2 any more: the phone that
+    // read the code is let in without asking.)
     in-out property <int> step: 0;
     in property <[DeviceRow]> devices;
     // The list was read at least once.
@@ -31,6 +32,8 @@ export global Dev {
     // The six digits, as "482 107".
     in property <string> code;
     in property <string> phone-name;
+    // The device the phone became, once linked.
+    in property <string> phone-id;
     // What went over, in words.
     in property <string> summary;
     // Why it ended without a phone linked.
@@ -69,21 +72,10 @@ component Step inherits HorizontalLayout {
     }
 }
 
-component Fact inherits HorizontalLayout {
-    in property <string> text;
-    spacing: 10px;
-    VerticalLayout {
-        alignment: start;
-        padding-top: 2px;
-        Icon { name: Icons.check; width: 14px; height: 14px; stroke: Theme.muted; }
-    }
-    Text { text: root.text; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
-}
-
 export component DevicesDialog inherits Dialog {
     // The device whose removal waits for a second click.
     property <string> removing;
-    title: Dev.step == 0 ? "Telefono e dispositivi" : Dev.step == 1 ? "Collega il telefono" : Dev.step == 2 ? "È il tuo telefono?" : Dev.step == 3 ? "Mando le chat al telefono" : Dev.step == 4 ? "Telefono collegato" : "Telefono non collegato";
+    title: Dev.step == 0 ? "Telefono e dispositivi" : Dev.step == 1 ? "Collega il telefono" : Dev.step == 3 ? "Mando le chat al telefono" : Dev.step == 4 ? "Telefono collegato" : "Telefono non collegato";
     card-width: Dev.step == 1 ? 730px : 460px;
     function close() {
         // Once the yes is said the chats must finish going over.
@@ -225,7 +217,7 @@ export component DevicesDialog inherits Dialog {
                 alignment: start;
                 horizontal-stretch: 1;
                 Step { n: "1"; title: "Inquadra il codice"; text: "Sul telefono si apre la pagina di Trillo."; }
-                Step { n: "2"; title: "Controlla il codice di sicurezza"; text: "Compare lo stesso numero qui e sul telefono. Sei tu a confermare, da questo computer."; }
+                Step { n: "2"; title: "Si collega da solo"; text: "Niente da confermare: se non sei stato tu, lo scolleghi subito da qui."; }
                 Step { n: "3"; title: "Le chat arrivano sul telefono"; text: "La cronologia passa cifrata da questo computer: il server non la può leggere."; }
                 Text {
                     text: "Il codice vale una volta sola e per pochi minuti. Non mostrarlo ad altri, nemmeno condividendo lo schermo.";
@@ -246,53 +238,6 @@ export component DevicesDialog inherits Dialog {
                 }
             }
             PillButton { text: "Nuovo codice"; clicked => { Dev.start(); } }
-        }
-    }
-
-    // ---- a phone asks ----------------------------------------------------
-    if Dev.step == 2: VerticalLayout {
-        spacing: 14px;
-        Text {
-            text: "Un telefono ha inquadrato il codice. Collegalo solo se sul suo schermo vedi lo stesso numero.";
-            color: Theme.muted;
-            font-size: 13px;
-            wrap: word-wrap;
-        }
-        Rectangle {
-            height: 112px;
-            border-radius: 20px;
-            background: Theme.card2;
-            VerticalLayout {
-                alignment: center;
-                spacing: 4px;
-                Text { horizontal-alignment: center; text: "Codice di sicurezza"; color: Theme.muted; font-size: 12px; }
-                Text {
-                    horizontal-alignment: center;
-                    text: Dev.code;
-                    color: Theme.text;
-                    font-size: 40px;
-                    font-weight: 700;
-                    font-family: "Space Grotesk";
-                    letter-spacing: 2px;
-                    accessible-label: "Codice di sicurezza " + Dev.code;
-                }
-                Text { horizontal-alignment: center; text: Dev.phone-name; color: Theme.muted; font-size: 12px; overflow: elide; }
-            }
-        }
-        Fact { text: "Riceve la cronologia delle tue chat, cifrata."; }
-        Fact { text: "Da quel momento legge e scrive come te."; }
-        Fact { text: "Puoi scollegarlo quando vuoi da questa finestra."; }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 10px;
-            PillButton {
-                text: "Non è il mio telefono";
-                clicked => {
-                    Dev.answer(false);
-                    Dev.step = 0;
-                }
-            }
-            PillButton { text: "Sì, collega"; primary: true; clicked => { Dev.answer(true); } }
         }
     }
 
@@ -352,8 +297,17 @@ export component DevicesDialog inherits Dialog {
                 }
             }
         }
+        Text { text: "Non sei stato tu? Scollegalo: da quel momento non legge più niente."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
         HorizontalLayout {
             alignment: end;
+            spacing: 10px;
+            PillButton {
+                text: "Scollega";
+                clicked => {
+                    Dev.remove(Dev.phone-id);
+                    Dev.step = 0;
+                }
+            }
             PillButton { text: "Fatto"; primary: true; clicked => { Dev.step = 0; } }
         }
     }
