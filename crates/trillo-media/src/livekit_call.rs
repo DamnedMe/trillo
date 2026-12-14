@@ -35,7 +35,8 @@ use livekit::webrtc::video_stream::native::NativeVideoStream;
 use tokio::sync::mpsc;
 
 use crate::{
-    CallCommand, CallEvent, CallHandle, EventSink, LOCAL_ID, LocalVideo, VideoFrame, VideoKind,
+    CallCommand, CallEvent, CallHandle, EventSink, LOCAL_ID, LocalVideo, ScreenOption,
+    ScreenSource, VideoFrame, VideoKind,
 };
 
 /// Where and how to join.
@@ -208,12 +209,16 @@ async fn run(
                             sink(CallEvent::VideoEnded { participant: LOCAL_ID.into(), kind: VideoKind::Camera });
                         }
                     }
-                    Some(CallCommand::SetScreenShare(true)) => {
+                    Some(CallCommand::ListScreens) => {
+                        let sink = sink.clone();
+                        std::thread::spawn(move || sink(CallEvent::ScreenOptions(list_screen_options())));
+                    }
+                    Some(CallCommand::ShareScreen(chosen)) => {
                         if screen.is_none() {
-                            screen = publish_screen(&room, &sink).await;
+                            screen = publish_screen(&room, &sink, chosen).await;
                         }
                     }
-                    Some(CallCommand::SetScreenShare(false)) => {
+                    Some(CallCommand::StopScreenShare) => {
                         if let Some(scr) = screen.take() {
                             let _ = room.local_participant().unpublish_track(&scr.sid).await;
                             sink(CallEvent::VideoEnded { participant: LOCAL_ID.into(), kind: VideoKind::Screen });
@@ -423,7 +428,17 @@ async fn publish_camera(room: &Room, sink: &EventSink) -> Option<CameraPublicati
     }
 }
 
-async fn publish_screen(room: &Room, sink: &EventSink) -> Option<ScreenPublication> {
+async fn publish_screen(
+    room: &Room,
+    sink: &EventSink,
+    chosen: Option<ScreenSource>,
+) -> Option<ScreenPublication> {
+    let ended = || {
+        sink(CallEvent::VideoEnded {
+            participant: LOCAL_ID.into(),
+            kind: VideoKind::Screen,
+        })
+    };
     let source = NativeVideoSource::new(
         VideoResolution {
             width: 1920,
@@ -433,7 +448,13 @@ async fn publish_screen(room: &Room, sink: &EventSink) -> Option<ScreenPublicati
     );
     let track =
         LocalVideoTrack::create_video_track("schermo", RtcVideoSource::Native(source.clone()));
-    let capture = ScreenCapture::start(source, sink.clone())?;
+    let Some((capture, label)) = ScreenCapture::start(source, chosen) else {
+        sink(CallEvent::Warning(
+            "Condivisione annullata o non disponibile".into(),
+        ));
+        ended();
+        return None;
+    };
     let options = TrackPublishOptions {
         source: TrackSource::Screenshare,
         simulcast: false,
@@ -444,53 +465,119 @@ async fn publish_screen(room: &Room, sink: &EventSink) -> Option<ScreenPublicati
         .publish_track(LocalTrack::Video(track), options)
         .await
     {
-        Ok(publication) => Some(ScreenPublication {
-            sid: publication.sid(),
-            _capture: capture,
-        }),
+        Ok(publication) => {
+            sink(CallEvent::ScreenShareStarted {
+                window: chosen.is_some_and(|c| c.window),
+                label,
+            });
+            Some(ScreenPublication {
+                sid: publication.sid(),
+                _capture: capture,
+            })
+        }
         Err(e) => {
             sink(CallEvent::Warning(format!(
                 "condivisione schermo non riuscita: {e}"
             )));
+            ended();
             None
         }
     }
 }
 
-/// Captures the screen on its own thread at about 15 frames per second.
+/// Screens and windows that can be shared, for the "what to share" list.
+/// Trillo's own windows are left out: sharing them is an endless mirror.
+fn list_screen_options() -> Vec<ScreenOption> {
+    let mut options = vec![];
+    for window in [false, true] {
+        let kind = if window {
+            DesktopCaptureSourceType::Window
+        } else {
+            DesktopCaptureSourceType::Screen
+        };
+        let Some(capturer) = DesktopCapturer::new(DesktopCapturerOptions::new(kind)) else {
+            continue;
+        };
+        for (i, source) in capturer.get_source_list().into_iter().enumerate() {
+            let title = source.title();
+            if window && (title.trim().is_empty() || crate::is_own_window(&title)) {
+                continue;
+            }
+            options.push(ScreenOption {
+                source: ScreenSource {
+                    window,
+                    id: source.id(),
+                },
+                label: if window {
+                    title
+                } else {
+                    format!("Schermo {}", i + 1)
+                },
+            });
+        }
+    }
+    options
+}
+
+/// Captures a screen or a window on its own thread at about 15 frames per
+/// second. It sends no preview to our own window (see
+/// [`CallEvent::ScreenShareStarted`]).
 struct ScreenCapture {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl ScreenCapture {
-    fn start(source: NativeVideoSource, sink: EventSink) -> Option<Self> {
+    /// Returns the capture and a label for what it captures.
+    fn start(source: NativeVideoSource, chosen: Option<ScreenSource>) -> Option<(Self, String)> {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = stop.clone();
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<bool>();
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Option<String>>();
         let thread = std::thread::Builder::new()
             .name("trillo-screen".into())
             .spawn(move || {
-                // On Linux "Generic" goes through the xdg-desktop-portal, which
-                // works on Wayland (KDE Plasma) and lets the person choose.
-                #[cfg(target_os = "linux")]
-                let kind = DesktopCaptureSourceType::Generic;
-                #[cfg(not(target_os = "linux"))]
-                let kind = DesktopCaptureSourceType::Screen;
+                let kind = match chosen {
+                    Some(c) if c.window => DesktopCaptureSourceType::Window,
+                    Some(_) => DesktopCaptureSourceType::Screen,
+                    // On Linux "Generic" goes through the xdg-desktop-portal,
+                    // which works on Wayland (KDE Plasma) and lets the person
+                    // choose a screen or a window.
+                    #[cfg(target_os = "linux")]
+                    None => DesktopCaptureSourceType::Generic,
+                    #[cfg(not(target_os = "linux"))]
+                    None => DesktopCaptureSourceType::Screen,
+                };
                 let mut options = DesktopCapturerOptions::new(kind);
                 options.set_include_cursor(true);
                 let Some(mut capturer) = DesktopCapturer::new(options) else {
-                    let _ = ready_tx.send(false);
+                    let _ = ready_tx.send(None);
                     return;
                 };
-                #[cfg(target_os = "linux")]
-                let chosen = None;
-                #[cfg(not(target_os = "linux"))]
-                let chosen = capturer.get_source_list().into_iter().next();
+                let (pick, label) = match chosen {
+                    Some(c) => {
+                        let list = capturer.get_source_list();
+                        let Some(i) = list.iter().position(|s| s.id() == c.id) else {
+                            // The window was closed in the meantime.
+                            let _ = ready_tx.send(None);
+                            return;
+                        };
+                        let label = if c.window {
+                            list[i].title()
+                        } else {
+                            format!("Schermo {}", i + 1)
+                        };
+                        (Some(list[i].clone()), label)
+                    }
+                    #[cfg(target_os = "linux")]
+                    None => (None, String::new()),
+                    #[cfg(not(target_os = "linux"))]
+                    None => (
+                        capturer.get_source_list().into_iter().next(),
+                        String::new(),
+                    ),
+                };
 
-                let preview_gap = Duration::from_millis(500);
-                let mut last_preview = Instant::now() - preview_gap;
-                capturer.start_capture(chosen, move |result| {
+                capturer.start_capture(pick, move |result| {
                     let Ok(frame) = result else { return };
                     let (w, h) = (frame.width() as u32, frame.height() as u32);
                     if w == 0 || h == 0 {
@@ -514,42 +601,26 @@ impl ScreenCapture {
                     );
                     source
                         .capture_frame(&RtcVideoFrame::new(VideoRotation::VideoRotation0, buffer));
-                    if last_preview.elapsed() >= preview_gap {
-                        last_preview = Instant::now();
-                        let stride = frame.stride() as usize;
-                        let data = frame.data();
-                        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
-                        for row in 0..h as usize {
-                            for px in
-                                data[row * stride..row * stride + w as usize * 4].chunks_exact(4)
-                            {
-                                rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
-                            }
-                        }
-                        sink(CallEvent::Video(VideoFrame {
-                            participant: LOCAL_ID.into(),
-                            kind: VideoKind::Screen,
-                            width: w,
-                            height: h,
-                            rgba,
-                        }));
-                    }
                 });
-                let _ = ready_tx.send(true);
+                let _ = ready_tx.send(Some(label));
                 while !flag.load(Ordering::Relaxed) {
                     capturer.capture_frame();
                     std::thread::sleep(Duration::from_millis(66));
                 }
             })
             .ok()?;
-        if ready_rx.recv().unwrap_or(false) {
-            Some(Self {
-                stop,
-                thread: Some(thread),
-            })
-        } else {
-            let _ = thread.join();
-            None
+        match ready_rx.recv().ok().flatten() {
+            Some(label) => Some((
+                Self {
+                    stop,
+                    thread: Some(thread),
+                },
+                label,
+            )),
+            None => {
+                let _ = thread.join();
+                None
+            }
         }
     }
 }

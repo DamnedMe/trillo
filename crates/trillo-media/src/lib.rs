@@ -74,6 +74,14 @@ pub enum CallEvent {
     Speaking {
         participants: Vec<String>,
     },
+    /// What can be shared, answering [`CallCommand::ListScreens`].
+    ScreenOptions(Vec<ScreenOption>),
+    /// Your own screen share is running. `label` says what is shared, e.g.
+    /// "Schermo 1" or a window title (empty when the system chose it).
+    ///
+    /// Your own share sends no preview frames: showing the shared screen
+    /// inside the call window would capture itself again and again.
+    ScreenShareStarted { window: bool, label: String },
     /// Something went wrong but the call goes on.
     Warning(String),
     /// The call ended, by choice or because the connection dropped.
@@ -87,8 +95,34 @@ pub enum CallEvent {
 pub enum CallCommand {
     SetMicrophone(bool),
     SetCamera(bool),
-    SetScreenShare(bool),
+    /// Lists screens and windows; the answer is [`CallEvent::ScreenOptions`].
+    ListScreens,
+    /// Starts sharing. `None` lets the system ask (the portal on Linux) or
+    /// takes the first screen.
+    ShareScreen(Option<ScreenSource>),
+    StopScreenShare,
     Leave,
+}
+
+/// A screen or a window that can be shared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScreenSource {
+    pub window: bool,
+    pub id: u64,
+}
+
+/// One entry of the "what do you want to share" list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScreenOption {
+    pub source: ScreenSource,
+    /// "Schermo 1", or the window title.
+    pub label: String,
+}
+
+/// Whether the window title belongs to Trillo itself, which is never
+/// offered: sharing the call window is the same endless mirror.
+pub fn is_own_window(title: &str) -> bool {
+    title == "Trillo" || title.starts_with("Trillo · ")
 }
 
 /// Receives call events. Called from a media thread, never from the UI thread.

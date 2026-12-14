@@ -2,6 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { Icons, Icon, Logo, Island, RoundButton } from "widgets.slint";
+import { Dialog, PillButton, WidgetTitle } from "kit.slint";
 
 export { SetupWindow } from "setup.slint";
 export { MainWindow, ChatItem, MessageItem, Reaction, PaneData, Colleague, PollOption, PollVoter, WidgetFile, VoiceState, MessageMenu } from "main.slint";
@@ -28,6 +29,15 @@ export struct Tile {
     hand: bool,
     is-local: bool,
     is-screen: bool,
+    // Your own share: what is shared ("Schermo 1", a window title).
+    detail: string,
+}
+
+// One entry of the "what do you want to share" list.
+export struct ShareChoice {
+    label: string,
+    // Position in the list kept by Rust, passed back to pick-share.
+    index: int,
 }
 
 export struct Person {
@@ -42,13 +52,82 @@ component VideoTile inherits Rectangle {
     in property <Tile> tile;
     in property <bool> compact: false;
     callback clicked();
+    callback stop-share();
+    // Your own share shows a still card, never the shared screen itself:
+    // the call window would be captured again and again (an endless mirror).
+    property <bool> own-share: tile.is-screen && tile.is-local;
 
     border-radius: Theme.radius-tile;
     clip: true;
     background: Theme.tile;
 
+    if own-share: Rectangle {
+        background: @radial-gradient(circle, Theme.trillo.with-alpha(0.28) 0%, Theme.tile 72%);
+        VerticalLayout {
+            alignment: center;
+            spacing: compact ? 6px : 10px;
+            padding: 16px;
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: compact ? 40px : 64px;
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    background: Theme.button-on;
+                    Icon {
+                        name: Icons.screen;
+                        stroke: Theme.button-on-text;
+                        width: parent.width * 0.48;
+                        height: self.width;
+                    }
+                }
+            }
+            Text {
+                text: compact ? "Stai condividendo" : tile.name;
+                color: Theme.text;
+                font-family: "Space Grotesk";
+                font-weight: 700;
+                font-size: compact ? 13px : 20px;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            if !compact && tile.detail != "": Text {
+                text: tile.detail;
+                color: Theme.muted;
+                font-size: 13px;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            if !compact: Text {
+                text: "Gli altri lo vedono. Qui non lo mostriamo, per non riprenderlo all'infinito.";
+                color: Theme.muted;
+                font-size: 12px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if !compact: HorizontalLayout {
+                alignment: center;
+                padding-top: 4px;
+                stop := Rectangle {
+                    width: stop-text.preferred-width + 36px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: stop-touch.has-hover ? Theme.danger.darker(0.12) : Theme.danger;
+                    animate background { duration: Theme.quick; }
+                    accessible-role: button;
+                    accessible-label: "Interrompi condivisione";
+                    stop-text := Text { text: "Interrompi condivisione"; color: #FFFFFF; font-weight: 700; font-size: 13px; }
+                    stop-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.stop-share(); }
+                    }
+                }
+            }
+        }
+    }
+
     // Placeholder when there is no video: initials on a soft colour.
-    if !tile.has-video: Rectangle {
+    if !tile.has-video && !own-share: Rectangle {
         background: @radial-gradient(circle, tile.hue.with-alpha(0.55) 0%, Theme.tile 70%);
         Rectangle {
             width: min(parent.width, parent.height) * (compact ? 0.42 : 0.34);
@@ -81,7 +160,7 @@ component VideoTile inherits Rectangle {
     }
 
     // Name pill.
-    Rectangle {
+    if !own-share: Rectangle {
         x: 12px;
         y: parent.height - self.height - 12px;
         height: compact ? 26px : 32px;
@@ -122,7 +201,7 @@ component VideoTile inherits Rectangle {
         Icon { name: Icons.hand; stroke: #18181B; width: 18px; height: 18px; }
     }
 
-    TouchArea {
+    if !own-share || compact: TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
@@ -156,10 +235,17 @@ export component CallWindow inherits Window {
     in property <bool> ended: false;
     in property <string> end-reason: "";
     in property <string> toast: "";
+    // "What do you want to share" list (Windows and the demo; on Linux the
+    // system asks instead).
+    in-out property <bool> picker-open: false;
+    in property <bool> share-loading: false;
+    in property <[ShareChoice]> share-screens;
+    in property <[ShareChoice]> share-windows;
 
     callback toggle-mic();
     callback toggle-camera();
     callback toggle-share();
+    callback pick-share(int);
     callback toggle-hand();
     callback leave();
     callback close-window();
@@ -321,6 +407,7 @@ export component CallWindow inherits Window {
             root.featured = i;
             root.focus-mode = true;
         }
+        stop-share => { root.toggle-share(); }
     }
 
     // People panel.
@@ -441,6 +528,101 @@ export component CallWindow inherits Window {
             color: Theme.text;
             font-weight: 500;
             font-size: 13px;
+        }
+    }
+
+    if root.picker-open: Dialog {
+        title: "Cosa vuoi condividere?";
+        card-width: 520px;
+        dismiss => { root.picker-open = false; }
+        Text {
+            text: "Gli altri vedono solo quello che scegli. Le finestre di Trillo restano fuori.";
+            color: Theme.muted;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        if root.share-loading: Text {
+            text: "Cerco schermi e finestre…";
+            color: Theme.muted;
+            font-size: 13px;
+        }
+        if !root.share-loading && root.share-screens.length > 0: WidgetTitle { text: "SCHERMI"; }
+        if !root.share-loading && root.share-screens.length > 0: HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            for c in root.share-screens: Rectangle {
+                width: 146px;
+                height: 98px;
+                border-radius: 18px;
+                background: scr.has-hover ? Theme.card2-hover : Theme.card2;
+                border-width: 1px;
+                border-color: scr.has-hover ? Theme.text.with-alpha(0.35) : Theme.line;
+                animate background, border-color { duration: Theme.quick; }
+                accessible-role: button;
+                accessible-label: c.label;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Icon { name: Icons.screen; stroke: Theme.text; width: 30px; height: 30px; }
+                    }
+                    Text { text: c.label; color: Theme.text; font-weight: 600; font-size: 13px; horizontal-alignment: center; }
+                }
+                scr := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.pick-share(c.index); }
+                }
+            }
+        }
+        if !root.share-loading: WidgetTitle { text: "FINESTRE"; }
+        if !root.share-loading && root.share-windows.length == 0: Text {
+            text: "Nessuna finestra aperta da condividere.";
+            color: Theme.muted;
+            font-size: 13px;
+        }
+        if !root.share-loading && root.share-windows.length > 0: Flickable {
+            height: min(264px, wlist.preferred-height);
+            content-height: wlist.preferred-height;
+            wlist := VerticalLayout {
+                spacing: 2px;
+                for c in root.share-windows: Rectangle {
+                    height: 44px;
+                    border-radius: 12px;
+                    background: win.has-hover ? Theme.card2-hover : transparent;
+                    accessible-role: button;
+                    accessible-label: c.label;
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 12px;
+                        Icon {
+                            name: Icons.app-window;
+                            stroke: Theme.muted;
+                            width: 18px;
+                            height: 18px;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        Text {
+                            text: c.label;
+                            color: Theme.text;
+                            font-size: 13px;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                    win := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.pick-share(c.index); }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            PillButton { text: "Annulla"; clicked => { root.picker-open = false; } }
         }
     }
 

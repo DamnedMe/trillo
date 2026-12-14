@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use crate::synth::{Generator, Pattern};
 use crate::{
-    CallCommand, CallEvent, CallHandle, EventSink, LOCAL_ID, LocalVideo, VideoFrame, VideoKind,
+    CallCommand, CallEvent, CallHandle, EventSink, LOCAL_ID, LocalVideo, ScreenOption,
+    ScreenSource, VideoFrame, VideoKind,
 };
 
 /// Simulated colleagues: id, name, backdrop hue.
@@ -22,7 +23,7 @@ pub const COLLEAGUES: [(&str, &str, f32); 4] = [
 #[derive(Default)]
 struct DemoState {
     local_video: Option<LocalVideo>,
-    screen: Option<Generator>,
+    sharing: bool,
     remote: Vec<Generator>,
     speaker_thread_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
@@ -79,23 +80,26 @@ pub fn start(sink: EventSink) -> CallHandle {
                     });
                 }
             }
-            CallCommand::SetScreenShare(true) if st.screen.is_none() => {
-                let sink2 = sink.clone();
-                st.screen = Some(Generator::start(
-                    Pattern::Screen,
-                    Box::new(move |width, height, rgba| {
-                        sink2(CallEvent::Video(VideoFrame {
-                            participant: LOCAL_ID.into(),
-                            kind: VideoKind::Screen,
-                            width,
-                            height,
-                            rgba,
-                        }))
-                    }),
-                ));
+            CallCommand::ListScreens => {
+                sink(CallEvent::ScreenOptions(demo_screen_options()));
             }
-            CallCommand::SetScreenShare(false) => {
-                if st.screen.take().is_some() {
+            CallCommand::ShareScreen(source) if !st.sharing => {
+                st.sharing = true;
+                let label = match source {
+                    Some(source) => demo_screen_options()
+                        .into_iter()
+                        .find(|o| o.source == source)
+                        .map(|o| o.label)
+                        .unwrap_or_default(),
+                    None => String::new(),
+                };
+                sink(CallEvent::ScreenShareStarted {
+                    window: source.is_some_and(|s| s.window),
+                    label,
+                });
+            }
+            CallCommand::StopScreenShare => {
+                if std::mem::take(&mut st.sharing) {
                     sink(CallEvent::VideoEnded {
                         participant: LOCAL_ID.into(),
                         kind: VideoKind::Screen,
@@ -120,6 +124,36 @@ pub fn start(sink: EventSink) -> CallHandle {
             _ => {}
         }
     })
+}
+
+/// What a demo call offers to share: two screens and a few windows.
+fn demo_screen_options() -> Vec<ScreenOption> {
+    let screens = ["Schermo 1", "Schermo 2"];
+    let windows = [
+        "Preventivo 2027.xlsx - Excel",
+        "Posta in arrivo - Outlook",
+        "Trillo · Videochiamata",
+        "Progetto Trillo - Visual Studio Code",
+    ];
+    let screens = screens.iter().enumerate().map(|(i, label)| ScreenOption {
+        source: ScreenSource {
+            window: false,
+            id: i as u64,
+        },
+        label: label.to_string(),
+    });
+    let windows = windows
+        .iter()
+        .filter(|title| !crate::is_own_window(title))
+        .enumerate()
+        .map(|(i, label)| ScreenOption {
+            source: ScreenSource {
+                window: true,
+                id: 100 + i as u64,
+            },
+            label: label.to_string(),
+        });
+    screens.chain(windows).collect()
 }
 
 fn local_camera(sink: &EventSink) -> Option<LocalVideo> {
