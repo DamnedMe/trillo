@@ -40,6 +40,8 @@ export global Opz {
     in property <string> update-text;
     callback check-update();
     callback open-releases();
+    // Ten clicks in a row on the logo: a little surprise.
+    callback surprise();
 
     // Suoni: the built-in sounds, and the chosen ones by id.
     in property <[SoundChoice]> notifications;

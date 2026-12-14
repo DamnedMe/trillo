@@ -725,6 +725,11 @@ fn wire_settings(w: &MainWindow) {
                 .unwrap_or(());
         }
     });
+    g.on_surprise(|| {
+        if let Err(e) = stickers::open_url(SURPRISE) {
+            tracing::warn!("sorpresa non aperta: {e}");
+        }
+    });
     g.on_save_account(|server, secret| {
         let Some(current) = with_ui(|ui| ui.settings.clone()) else {
             return;
@@ -775,6 +780,8 @@ fn wire_settings(w: &MainWindow) {
 
 /// Where every release can be downloaded by hand.
 const RELEASES: &str = "https://github.com/DamnedMe/trillo/releases/latest";
+/// Where ten clicks in a row on the logo lead.
+const SURPRISE: &str = "https://youtu.be/dQw4w9WgXcQ";
 
 fn wire_devices(w: &MainWindow) {
     let g = w.global::<Dev>();

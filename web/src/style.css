@@ -743,6 +743,7 @@ a.button {
   .shake,
   .bell,
   .logo.loading *,
+  .logo-ring .logo *,
   .pulse,
   .rise,
   .fade-in,
@@ -1480,6 +1481,101 @@ a.button {
   align-items: center;
   justify-content: center;
   color: inherit;
+}
+
+.logo-button > span {
+  display: flex;
+}
+
+/* A tap on the mark: it squashes, jumps and lands; in the air the bubble
+   rings like a trillo and the three dots type; the echoes follow a moment
+   later. Once, in a little over a second. */
+.logo-ring .logo * {
+  transform-box: view-box;
+}
+
+.logo-ring .logo .jump {
+  transform-origin: 64px 98px;
+  animation: logo-jump 1.2s ease-in-out backwards;
+}
+
+.logo-ring .logo .echoes {
+  animation-delay: 0.09s;
+}
+
+.logo-ring .logo .body {
+  transform-origin: 64px 62px;
+  animation: logo-swing 1.2s ease-in-out backwards;
+}
+
+.logo-ring .logo .dot {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: logo-type 1.2s ease-in-out backwards;
+}
+
+.logo-ring .logo .dot:nth-of-type(2) {
+  animation-delay: 0.08s;
+}
+
+.logo-ring .logo .dot:nth-of-type(3) {
+  animation-delay: 0.16s;
+}
+
+@keyframes logo-jump {
+  0%,
+  100% {
+    transform: none;
+  }
+  15% {
+    transform: scale(1.14, 0.84);
+  }
+  42.5% {
+    transform: translateY(-13px) scale(0.93, 1.09);
+  }
+  67.5% {
+    transform: scale(1.09, 0.91);
+  }
+  85% {
+    transform: scale(0.98, 1.02);
+  }
+}
+
+@keyframes logo-swing {
+  0%,
+  20%,
+  92.5%,
+  100% {
+    transform: none;
+  }
+  27.5% {
+    transform: rotate(12deg);
+  }
+  37.5% {
+    transform: rotate(-12deg);
+  }
+  47.5% {
+    transform: rotate(10deg);
+  }
+  57.5% {
+    transform: rotate(-8deg);
+  }
+  70% {
+    transform: rotate(5deg);
+  }
+}
+
+@keyframes logo-type {
+  0%,
+  30%,
+  60%,
+  100% {
+    transform: none;
+  }
+  15%,
+  45% {
+    transform: translateY(-6px);
+  }
 }
 
 .dock .avatar-bar {
