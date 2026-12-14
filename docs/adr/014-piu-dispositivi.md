@@ -17,9 +17,13 @@ persona nuova. Il telefono deve invece entrare nell'account che la persona ha gi
    (SHA-256) con il nome del dispositivo e una prova: HMAC-SHA-256, con il segreto del collegamento, di
    richiesta, impronta e nome (`trillo_crypto::link`). Solo il computer può controllarla. Una richiesta accetta
    un solo dispositivo.
-3. **La persona conferma sul computer** confrontando sei cifre, uguali sui due schermi, ricavate dal segreto del
-   collegamento e dall'impronta. Servono a distinguere il proprio telefono da quello di chi avesse fotografato
-   lo schermo. Il motore rifiuta di dire sì a chi non ha una prova valida, qualunque cosa chieda l'interfaccia.
+3. **Il computer lo fa entrare da solo** (scelta di Damian, 14 dicembre 2026; prima la persona confrontava sei
+   cifre e cliccava «Sì, collega»). Basta una prova valida: chi ha letto il QR da questo schermo entro i cinque
+   minuti entra, con le chat. Il motore rifiuta sempre chi non ha una prova valida. Subito dopo la finestra mostra
+   «Telefono collegato» con «Scollega», per chi non è stato lui. Le sei cifre restano sul telefono, piccole, per
+   i computer non ancora aggiornati, che chiedono ancora la conferma.
+   *Prezzo:* chi fotografasse il QR mentre è sullo schermo, e lo usasse prima del telefono vero, riceverebbe la
+   cronologia. Il QR avverte di non mostrarlo ad altri.
 4. **Il server crea il dispositivo solo alla fine**, quando il telefono si ripresenta con il proprio segreto dopo
    il sì: gli dà identificativo e token, e cancella la richiesta. Non conserva mai un token in chiaro.
 5. **Sono i dispositivi di una persona ad aggiungere i suoi nuovi dispositivi alle conversazioni.** Quando il
@@ -60,8 +64,9 @@ persona nuova. Il telefono deve invece entrare nell'account che la persona ha gi
   volta, per cinque minuti, e serve comunque la conferma delle sei cifre.
 - **Su iPhone il collegamento parte dall'icona sulla Home, non da Safari** (dalla tappa 7): un iPhone tiene
   separato ciò che salvano Safari e l'icona, e dà le notifiche solo all'icona. La pagina che il QR apre in
-  Safari spiega come aggiungere Trillo alla Home e passa il codice all'icona; se non arriva, lo si copia e lo
-  si incolla. I cinque minuti del codice valgono anche qui. Vedi [ADR 015](015-notifiche.md), punto 14.
+  Safari spiega come aggiungere Trillo alla Home e passa il codice all'icona; al tocco su «Fatto, l'ho
+  aggiunta» lo copia anche negli appunti, e se l'icona non lo ha ricevuto basta un tocco su «Incolla e collega».
+  Dopo il collegamento la pagina chiede al browser di non cancellare la sua memoria (`navigator.storage.persist`). I cinque minuti del codice valgono anche qui. Vedi [ADR 015](015-notifiche.md), punto 14.
 - I client 0.2.0 per computer continuano a funzionare (nessun tipo di evento nuovo), ma non sanno aggiungere
   un telefono alle conversazioni: per collegarne uno serve la 0.3.0. Un collega rimasto alla 0.2.0 vede una
   riga in più nella conversazione ("Elisa ha aggiunto Elisa") quando entra il telefono di un altro.

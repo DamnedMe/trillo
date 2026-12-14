@@ -252,6 +252,7 @@ export class Session {
     await this.catchUp();
     this.set({ phase: 'ready' });
     void this.push.start();
+    keepStorage();
   }
 
   /** Creates a new person of the team on this phone, with the team code. */
@@ -860,4 +861,22 @@ export class Session {
     }
     location.replace('/');
   }
+}
+
+/**
+ * Asks the browser not to wipe Trillo's storage when the phone runs short
+ * of space: the keys of a linked phone live there, and losing them means
+ * linking again. Chrome and Safari answer without asking the person; the
+ * answer is kept, so a browser that would ask asks only once.
+ */
+function keepStorage(): void {
+  const storage = navigator.storage;
+  if (!storage?.persist) return;
+  try {
+    if (localStorage.getItem('trillo-memoria-chiesta')) return;
+    localStorage.setItem('trillo-memoria-chiesta', '1');
+  } catch {
+    return;
+  }
+  storage.persisted().then((kept) => (kept ? true : storage.persist())).catch(() => {});
 }

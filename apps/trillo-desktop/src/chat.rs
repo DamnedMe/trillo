@@ -1077,15 +1077,18 @@ impl Ui {
                 self.link_address.clear();
                 g.set_code(code.into());
                 g.set_phone_name(device_name.into());
-                g.set_step(2);
+                // Let in without asking: straight to the chats going over.
+                g.set_step(3);
             }
             LinkStep::Sending => g.set_step(3),
             LinkStep::Done {
+                device,
                 device_name,
                 chats,
                 messages,
             } => {
                 self.link_timer.stop();
+                g.set_phone_id(device.into());
                 g.set_phone_name(device_name.into());
                 g.set_summary(devices::summary(chats, messages).into());
                 g.set_step(4);

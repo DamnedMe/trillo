@@ -139,6 +139,30 @@ export function Welcome({
     // The phone asks the person before handing over what was copied.
     navigator.clipboard?.readText().then(usePasted, () => {});
   };
+  /** The icon's one tap: what Safari copied links the phone at once; anything else opens the field. */
+  const pasteAndLink = () => {
+    const toField = (text: string) => {
+      setPasted(text);
+      setStep({ name: 'paste' });
+    };
+    if (!navigator.clipboard?.readText) {
+      toField('');
+      return;
+    }
+    navigator.clipboard.readText().then(
+      (text) => {
+        const code = codeIn(text);
+        if (code) setStep({ name: 'linking', code });
+        else toField(text);
+      },
+      () => toField(''),
+    );
+  };
+  /** Added to the Home Screen: the code is copied too, for an icon that did not bring it along. */
+  const added = () => {
+    copyCode();
+    setStep({ name: 'home-done' });
+  };
   const pastedCode = codeIn(pasted);
 
   // Then the phone waits for the computer's answer.
@@ -177,7 +201,7 @@ export function Welcome({
           <p>
             Per avere qui le tue chat, apri Trillo sul computer, clicca sul tuo profilo in alto a destra, scegli
             «Telefono e dispositivi» e inquadra il codice con la fotocamera.
-            {fromIcon && ' Si apre Safari: lì tocca «Copia il codice», poi torna qui e incollalo.'}
+            {fromIcon && ' Si apre Safari: lì tocca «Fatto, l\'ho aggiunta», poi torna qui e tocca «Incolla e collega».'}
           </p>
           {step.note && (
             <p class="warning" role="alert">
@@ -185,8 +209,9 @@ export function Welcome({
             </p>
           )}
           {fromIcon && (
-            <button type="button" class="wide primary press" onClick={() => setStep({ name: 'paste' })}>
-              Incolla il codice
+            <button type="button" class="wide primary press" onClick={pasteAndLink}>
+              <Icon name="paste" size={18} />
+              Incolla e collega
             </button>
           )}
           <button type="button" class="wide soft press" onClick={() => setStep({ name: 'form' })}>
@@ -205,7 +230,7 @@ export function Welcome({
           <p>Aggiungilo alla schermata Home: si apre a tutto schermo come un'app e può mandarti notifiche e trilli.</p>
           <HomeSteps last={linkCode ? 'Il collegamento riparte da lì' : 'Da lì colleghi il telefono'} />
           <p class="hint">Niente App Store e nessun costo. Si aggiorna da sola.</p>
-          <button type="button" class="wide primary press" onClick={() => setStep({ name: 'home-done' })}>
+          <button type="button" class="wide primary press" onClick={added}>
             Fatto, l'ho aggiunta
           </button>
           <button type="button" class="wide quiet press" onClick={stayInTab}>
@@ -219,14 +244,16 @@ export function Welcome({
           <h1>Ora apri Trillo dalla nuova icona</h1>
           <p>
             {linkCode
-              ? 'Il collegamento riparte da lì: questa pagina di Safari la puoi chiudere.'
+              ? 'Si collega da sola, senza copiare niente: questa pagina di Safari la puoi chiudere.'
               : 'Da lì colleghi il telefono: questa pagina di Safari la puoi chiudere.'}
           </p>
           {linkCode && (
             <>
               <p class="fine">
-                Se l'icona ti chiede il codice, copialo da qui e incollalo lì. Vale cinque minuti da quando è comparso
-                sul computer: se è scaduto, chiedine uno nuovo e inquadralo.
+                {copied
+                  ? 'Il codice è anche copiato: se l\'icona te lo chiede, lì basta toccare «Incolla e collega».'
+                  : 'Se l\'icona ti chiede il codice, copialo da qui e lì tocca «Incolla e collega».'}{' '}
+                Vale cinque minuti da quando è comparso sul computer: se è scaduto, chiedine uno nuovo e inquadralo.
               </p>
               <button type="button" class="wide soft press" onClick={copyCode}>
                 <Icon name={copied ? 'check' : 'copy'} size={18} />
@@ -251,7 +278,7 @@ export function Welcome({
           <h1>Incolla il codice</h1>
           <p>
             Inquadra il codice del computer con la fotocamera: si apre Safari. Lì tocca «Fatto, l'ho aggiunta», poi
-            «Copia il codice», e torna qui.
+            torna qui e incolla.
           </p>
           <label class="field">
             <span>Codice di collegamento</span>
@@ -294,14 +321,18 @@ export function Welcome({
       {step.name === 'code' && (
         <section class="card first pop">
           <Logo size={56} />
-          <h1>Controlla il codice</h1>
-          <p>Sul computer è comparso un codice di sicurezza. Se è uguale a questo, conferma dal computer.</p>
-          <p class="digits" aria-label={`Codice di sicurezza ${step.digits}`}>
-            {step.digits}
-          </p>
+          <h1>Collego questo telefono…</h1>
+          <p>Il computer lo collega da solo: tienilo acceso con Trillo aperto.</p>
           <p class="waiting" role="status">
             <span class="pulse" aria-hidden="true" />
-            Aspetto la conferma sul computer…
+            Aspetto il computer…
+          </p>
+          <p class="fine">
+            Se il computer chiede di confermare (succede con Trillo non aggiornato), controlla che mostri questo
+            stesso codice:
+          </p>
+          <p class="digits" aria-label={`Codice di sicurezza ${step.digits}`}>
+            {step.digits}
           </p>
           <button
             type="button"
@@ -309,11 +340,11 @@ export function Welcome({
             onClick={() =>
               setStep({
                 name: 'intro',
-                note: 'Collegamento annullato. Sul computer scegli «Rifiuta», poi riprova con un codice nuovo.',
+                note: 'Collegamento annullato. Se sul computer questo telefono risulta collegato, scollegalo da «Telefono e dispositivi».',
               })
             }
           >
-            Il codice è diverso: annulla
+            Annulla
           </button>
         </section>
       )}

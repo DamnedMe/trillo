@@ -58,12 +58,12 @@ test('in Safari an iPhone is sent to the Home Screen first, with the code for th
     scope: `${origin}/`,
   });
 
-  // Added: the page says where to go on, and hands the code over for the
-  // case the icon did not bring it along.
+  // Added: the page says where to go on, and copies the code by itself
+  // for the case the icon did not bring it along.
   await page.getByRole('button', { name: 'Fatto, l\'ho aggiunta' }).click();
   await expect(page.getByRole('heading', { name: 'Ora apri Trillo dalla nuova icona' })).toBeVisible();
-  await page.getByRole('button', { name: 'Copia il codice' }).click();
   await expect(page.getByRole('button', { name: 'Codice copiato' })).toBeVisible();
+  await expect(page.locator('.first')).toContainText('basta toccare «Incolla e collega»');
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`${origin}/#collega=${code}`);
 
   // Who would rather stay in Safari can: the link starts here (and this
@@ -90,9 +90,16 @@ test('an icon keeps starting from its code, which is tried only once', async ({ 
   // The next launches start from the same address and do not try it again.
   await page.goto('about:blank');
   await page.goto(`/#collega=${code}`);
-  await expect(page.getByRole('button', { name: 'Incolla il codice' })).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByRole('button', { name: 'Incolla e collega' })).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole('alert')).toHaveCount(0);
-  await expect(page.locator('.first')).toContainText('Si apre Safari: lì tocca «Copia il codice»');
+  await expect(page.locator('.first')).toContainText('Si apre Safari: lì tocca «Fatto, l\'ho aggiunta»');
+
+  // Something else in the clipboard: the one tap opens the field and says so, nothing is tried.
+  await page.evaluate(() => navigator.clipboard.writeText('ciao, ci vediamo alle 5'));
+  await page.getByRole('button', { name: 'Incolla e collega' }).click();
+  await expect(page.getByLabel('Codice di collegamento')).toHaveValue('ciao, ci vediamo alle 5');
+  await expect(page.getByRole('alert')).toContainText('non è un codice di collegamento');
+  await expect(page.getByRole('button', { name: 'Collega questo telefono' })).toHaveCount(0);
 });
 
 test('the icon on the Home Screen is linked by pasting the code copied in Safari', async ({ browser, baseURL }) => {
@@ -107,18 +114,11 @@ test('the icon on the Home Screen is linked by pasting the code copied in Safari
   const page = await iphone(browser, baseURL!, true);
   const errors = watch(page);
   await page.goto('/');
-  await page.getByRole('button', { name: 'Incolla il codice' }).click({ timeout: 60_000 });
-  const field = page.getByLabel('Codice di collegamento');
+  await expect(page.getByRole('button', { name: 'Incolla e collega' })).toBeVisible({ timeout: 60_000 });
 
-  // Something else was in the clipboard: said plainly, nothing is tried.
-  await field.fill('ciao, ci vediamo alle 5');
-  await expect(page.getByRole('alert')).toContainText('non è un codice di collegamento');
-  await expect(page.getByRole('button', { name: 'Collega questo telefono' })).toHaveCount(0);
-
-  // The button reads what Safari copied (the whole address of the QR code).
-  await field.fill('');
+  // One tap reads what Safari copied (the whole address of the QR code) and links.
   await page.evaluate((text) => navigator.clipboard.writeText(text), address);
-  await page.getByRole('button', { name: 'Incolla', exact: true }).click();
+  await page.getByRole('button', { name: 'Incolla e collega' }).click();
 
   // From here on it is the link as anywhere else.
   const digits = page.locator('.digits');

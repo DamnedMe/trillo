@@ -266,11 +266,16 @@ pub enum LinkStep {
     /// The address to put in the QR code, and when it stops being good
     /// (milliseconds since 1970).
     Code { address: String, expires_at: i64 },
-    /// A phone read the code: it shows these same digits.
+    /// A phone read the code: it shows these same digits. The phone is
+    /// let in at once (Damian's choice, 2026-12-14): reading the QR from
+    /// this screen is the proof, and the linked phone can be unlinked from
+    /// the dialog that shows it.
     Asked { code: String, device_name: String },
-    /// Said yes: the chats so far are being handed to the phone.
+    /// Let in: the chats so far are being handed to the phone.
     Sending,
     Done {
+        /// The device the phone became, to unlink it.
+        device: String,
         device_name: String,
         chats: u32,
         messages: u32,
@@ -836,6 +841,7 @@ impl Engine<'_> {
                     let device_name = link.device_name.clone().unwrap_or_default();
                     self.link = None;
                     (self.emit)(Event::Link(LinkStep::Done {
+                        device: phone,
                         device_name,
                         chats: size.chats,
                         messages: size.messages,
@@ -865,6 +871,9 @@ impl Engine<'_> {
                 if link.device_name.is_none() {
                     link.device_name = Some(device_name.clone());
                     (self.emit)(Event::Link(LinkStep::Asked { code, device_name }));
+                    // Only a phone with a valid proof of the QR gets here
+                    // (one without is `Forged`): it is let in without asking.
+                    self.link_answer(true);
                 }
             }
             Ok(LinkProgress::Forged) => {
