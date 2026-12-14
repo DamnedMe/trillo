@@ -100,6 +100,8 @@ struct Ui {
     attach_model: Rc<VecModel<ModelRc<Attachment>>>,
     /// While files are dragged over the window: which chat they would go to.
     drop_timer: slint::Timer,
+    /// The chat of the list under the mouse during a drag, and since when.
+    drag_chat: Option<(String, std::time::Instant)>,
 }
 
 /// Whether the main window is open (a call then returns to it when it ends).
@@ -200,6 +202,7 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             next_staged: 1,
             attach_model,
             drop_timer: slint::Timer::default(),
+            drag_chat: None,
         })
     });
     with_ui(|ui| {
@@ -1720,12 +1723,10 @@ impl Ui {
         }
         // The panes say which one is under the point, a moment later: the
         // timer asks again while the drag goes on.
-        let under = match attach::pointer(self.window.window()) {
-            Some((x, y)) => {
-                self.window.set_drag_at(slint::LogicalPosition::new(x, y));
-                self.window.get_drag_under()
-            }
-            None => -1,
+        let under = if self.track_pointer() {
+            self.window.get_drag_under()
+        } else {
+            -1
         };
         if under >= 0 && (under as usize) < self.panes.len() {
             under
@@ -1736,10 +1737,25 @@ impl Ui {
         }
     }
 
+    /// Tells the window where the mouse is during a drag, when the system
+    /// says (false: not known).
+    fn track_pointer(&self) -> bool {
+        match attach::pointer(self.window.window()) {
+            Some((x, y)) => {
+                self.window.set_drag_at(slint::LogicalPosition::new(x, y));
+                true
+            }
+            None => false,
+        }
+    }
+
     fn drag_over(&mut self, on: bool) {
         self.window.set_dropping(on);
+        self.drag_chat = None;
+        self.track_pointer();
         if !on {
             self.drop_timer.stop();
+            self.window.set_drag_chat(SharedString::new());
             return;
         }
         self.window.set_drop_pane(self.drop_pane());
@@ -1747,9 +1763,35 @@ impl Ui {
             slint::TimerMode::Repeated,
             Duration::from_millis(60),
             || {
-                with_ui(|ui| ui.window.set_drop_pane(ui.drop_pane()));
+                with_ui(|ui| {
+                    ui.track_pointer();
+                    ui.follow_drag();
+                    ui.window.set_drop_pane(ui.drop_pane());
+                });
             },
         );
+    }
+
+    /// Files held over a chat of the list: after a short pause it opens in
+    /// the selected place (or gets selected, if already on screen), so the
+    /// drag can go on into it and drop the files there.
+    fn follow_drag(&mut self) {
+        const PAUSE: Duration = Duration::from_millis(350);
+        let id = self.window.get_drag_chat().to_string();
+        if id.is_empty() {
+            self.drag_chat = None;
+            return;
+        }
+        match &self.drag_chat {
+            Some((held, since)) if *held == id => {
+                if since.elapsed() >= PAUSE && !self.panes.iter().any(|p| p.chat == id) {
+                    self.open_chat(&id, false);
+                } else if let Some(i) = self.panes.iter().position(|p| p.chat == id) {
+                    self.window.set_focused_pane(i as i32);
+                }
+            }
+            _ => self.drag_chat = Some((id, std::time::Instant::now())),
+        }
     }
 
     fn dropped(&mut self, path: std::path::PathBuf) {

@@ -902,6 +902,9 @@ export component MainWindow inherits Window {
     // not known), and the pane it is over (-1: none), which the panes say.
     in property <Point> drag-at: { x: -1px, y: -1px };
     in-out property <int> drag-under: -1;
+    // The chat of the list under the mouse during such a drag ("": none):
+    // after a short pause on it, it opens, so the drag can go on into it.
+    in-out property <string> drag-chat;
     callback vote(int, string, int);
     callback file(int, string);
     callback react(int, string, string);
@@ -1181,9 +1184,25 @@ export component MainWindow inherits Window {
                         alignment: center;
                         IconButton { icon: Icons.plus; label: "Nuova chat"; size: 40px; clicked => { root.new-chat-open = true; } }
                     }
-                    Flickable {
+                    chat-scroll := Flickable {
                         vertical-stretch: 1;
                         content-height: rows.preferred-height;
+                        // Files dragged over the list: the visible part
+                        // only, and near its edges it scrolls by itself.
+                        property <bool> drag-in: root.dropping
+                            && root.drag-at.x >= self.absolute-position.x && root.drag-at.x < self.absolute-position.x + self.width
+                            && root.drag-at.y >= self.absolute-position.y && root.drag-at.y < self.absolute-position.y + self.height;
+                        property <int> drag-edge: !self.drag-in ? 0
+                            : root.drag-at.y < self.absolute-position.y + 40px ? 1
+                            : root.drag-at.y > self.absolute-position.y + self.height - 40px ? -1 : 0;
+                        Timer {
+                            interval: 16ms;
+                            running: chat-scroll.drag-edge != 0;
+                            triggered => {
+                                chat-scroll.content-y = max(min(0px, chat-scroll.height - chat-scroll.content-height),
+                                    min(0px, chat-scroll.content-y + chat-scroll.drag-edge * 6px));
+                            }
+                        }
                         rows := VerticalLayout {
                             padding-left: 8px;
                             padding-right: 8px;
@@ -1221,8 +1240,18 @@ export component MainWindow inherits Window {
                                 at := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.show-archive(true); } }
                             }
                             for c in root.chats: ChatRow {
+                                property <bool> drag-over: chat-scroll.drag-in
+                                    && root.drag-at.x >= self.absolute-position.x && root.drag-at.x < self.absolute-position.x + self.width
+                                    && root.drag-at.y >= self.absolute-position.y && root.drag-at.y < self.absolute-position.y + self.height;
+                                changed drag-over => {
+                                    if (self.drag-over) {
+                                        root.drag-chat = c.id;
+                                    } else if (root.drag-chat == c.id) {
+                                        root.drag-chat = "";
+                                    }
+                                }
                                 item: c;
-                                selected: c.open;
+                                selected: c.open || self.drag-over;
                                 collapsed: !root.list-open;
                                 open => { root.open-chat(c.id, false); }
                                 open-side => { root.open-chat(c.id, true); }
