@@ -18,6 +18,7 @@ use trillo_core::time::now_ms;
 use trillo_core::trillo::{TRILLO_INTERVAL_MS, wait_left_ms};
 use trillo_protocol::{Presence, api::ChatKind};
 
+use crate::attach::{self, Clip, Source, Staged};
 use crate::calendar::{self, Calendar, Ctx};
 use crate::devices;
 use crate::engine::{self, Command, Event, LinkStep};
@@ -27,8 +28,8 @@ use crate::settings::{self, Settings};
 use crate::stickers::{self, Stickers};
 use crate::voice::{self, Voice};
 use crate::{
-    Cal, ChatItem, Colleague, Dev, MainWindow, MessageItem, MessageMenu, PaneData, PollOption,
-    PollVoter, Reaction, Stk, WidgetFile,
+    Attachment, Cal, ChatItem, Colleague, Dev, MainWindow, MessageItem, MessageMenu, PaneData,
+    PollOption, PollVoter, Reaction, Stk, WidgetFile,
 };
 
 /// Most chats on screen at once.
@@ -91,6 +92,12 @@ struct Ui {
     /// Profile photos by their `avatar` id; `None` while it downloads or
     /// when it could not be had.
     photos: HashMap<String, Option<Image>>,
+    /// Files waiting above the composer, by chat, until Invio.
+    staged: HashMap<String, Vec<Staged>>,
+    next_staged: i32,
+    attach_model: Rc<VecModel<ModelRc<Attachment>>>,
+    /// While files are dragged over the window: which chat they would go to.
+    drop_timer: slint::Timer,
 }
 
 /// Whether the main window is open (a call then returns to it when it ends).
@@ -134,6 +141,8 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
     window.set_reply_texts(ModelRc::from(reply_model.clone()));
     window.set_editing_panes(ModelRc::from(editing_model.clone()));
     window.set_colleagues(ModelRc::from(colleague_model.clone()));
+    let attach_model = Rc::new(VecModel::<ModelRc<Attachment>>::default());
+    window.set_attachments(ModelRc::from(attach_model.clone()));
     window.set_me_name(settings.name.clone().into());
     window.set_me_initials(initials(&settings.name).into());
     wire(&window);
@@ -181,6 +190,10 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             link_expires: 0,
             link_address: String::new(),
             photos: HashMap::new(),
+            staged: HashMap::new(),
+            next_staged: 1,
+            attach_model,
+            drop_timer: slint::Timer::default(),
         })
     });
     with_ui(|ui| {
@@ -260,6 +273,30 @@ pub fn voice_tick() {
     with_ui(|ui| ui.voice.tick(&ui.window));
 }
 
+/// Files dragged from a folder or the desktop onto the window. Slint does
+/// not pass these on, so they are taken from the window system's events.
+fn wire_drop(w: &MainWindow) {
+    use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
+    // Run after the event, outside Slint's own handling of it.
+    fn later(f: impl FnOnce(&mut Ui) + 'static) {
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            with_ui(f);
+        });
+    }
+    w.window().on_winit_window_event(|_, event| {
+        match event {
+            WindowEvent::HoveredFile(_) => later(|ui| ui.drag_over(true)),
+            WindowEvent::HoveredFileCancelled => later(|ui| ui.drag_over(false)),
+            WindowEvent::DroppedFile(path) => {
+                let path = path.clone();
+                later(move |ui| ui.dropped(path));
+            }
+            _ => {}
+        }
+        EventResult::Propagate
+    });
+}
+
 fn wire(w: &MainWindow) {
     wire_calendar(w);
     wire_stickers(w);
@@ -284,20 +321,19 @@ fn wire(w: &MainWindow) {
             return;
         };
         std::thread::spawn(move || {
-            if let Some(path) = rfd::FileDialog::new()
-                .set_title("Scegli il file da inviare")
-                .pick_file()
+            if let Some(paths) = rfd::FileDialog::new()
+                .set_title("Scegli i file da inviare")
+                .pick_files()
             {
-                let _ = slint::invoke_from_event_loop(move || {
-                    command(Command::SendFile {
-                        chat,
-                        path,
-                        caption: String::new(),
-                    })
-                });
+                post(move |ui| ui.stage_paths(&chat, paths));
             }
         });
     });
+    w.on_paste(|pane| with_ui(|ui| ui.paste(pane as usize)).unwrap_or(false));
+    w.on_remove_attachment(|pane, id| {
+        with_ui(|ui| ui.remove_attachment(pane as usize, id));
+    });
+    wire_drop(w);
     w.on_vote(|pane, id, option| {
         with_ui(|ui| ui.vote(pane as usize, id.as_str(), option as u16));
     });
@@ -1316,6 +1352,213 @@ impl Ui {
         self.editing_model
             .set_vec(self.panes.iter().map(|p| p.editing).collect::<Vec<_>>());
         self.refresh_trillo();
+        self.refresh_attachments();
+    }
+
+    // ---- files waiting above the composer ----------------------------------
+
+    /// Puts the waiting files of each chat on screen above its composer.
+    fn refresh_attachments(&mut self) {
+        let rows: Vec<ModelRc<Attachment>> = self
+            .panes
+            .iter()
+            .map(|p| {
+                let items: Vec<Attachment> = self
+                    .staged
+                    .get(&p.chat)
+                    .map(|list| {
+                        list.iter()
+                            .map(|f| Attachment {
+                                id: f.id,
+                                name: f.name.clone().into(),
+                                detail: attach::detail(&f.name, f.size).into(),
+                                photo: f.preview.clone().unwrap_or_default(),
+                                picture: attach::is_picture(&f.name),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                ModelRc::from(Rc::new(VecModel::from(items)))
+            })
+            .collect();
+        self.attach_model.set_vec(rows);
+    }
+
+    fn stage(&mut self, chat: &str, name: String, size: u64, source: Source) -> i32 {
+        let id = self.next_staged;
+        self.next_staged += 1;
+        self.staged
+            .entry(chat.to_string())
+            .or_default()
+            .push(Staged {
+                id,
+                name,
+                size,
+                source,
+                preview: None,
+            });
+        id
+    }
+
+    fn set_preview(&mut self, id: i32, pixels: attach::Pixels) {
+        if let Some(f) = self.staged.values_mut().flatten().find(|f| f.id == id) {
+            f.preview = Some(Image::from_rgba8(pixels));
+            self.refresh_attachments();
+        }
+    }
+
+    /// Files from the paperclip, a drag or Ctrl+V, for `chat`.
+    fn stage_paths(&mut self, chat: &str, paths: Vec<std::path::PathBuf>) {
+        let scale = self.window.window().scale_factor();
+        let mut refused = vec![];
+        for path in paths {
+            let size = match attach::refusal(&path) {
+                Ok(size) => size,
+                Err(why) => {
+                    refused.push(why);
+                    continue;
+                }
+            };
+            let name = attach::display_name(&path);
+            let picture = attach::is_picture(&name);
+            let id = self.stage(chat, name, size, Source::Path(path.clone()));
+            if picture && size <= media::LARGEST_SHOWN {
+                std::thread::spawn(move || {
+                    if let Some(pixels) = attach::preview_of_file(&path, scale) {
+                        post(move |ui| ui.set_preview(id, pixels));
+                    }
+                });
+            }
+        }
+        if let Some(first) = refused.first() {
+            self.toast(&match refused.len() {
+                1 => format!("{first}."),
+                n => format!("{first} (e altri {} file non allegati).", n - 1),
+            });
+        }
+        self.refresh_attachments();
+        self.focus_composer(chat);
+    }
+
+    /// Ctrl+V in a composer: files or a picture on the clipboard wait to be
+    /// sent; false lets the text field paste text as always.
+    fn paste(&mut self, pane: usize) -> bool {
+        let Some(chat) = self.pane_chat(pane) else {
+            return false;
+        };
+        match attach::clipboard() {
+            Clip::Text => false,
+            Clip::Files(paths) => {
+                self.stage_paths(&chat, paths);
+                true
+            }
+            Clip::Picture(picture) => {
+                let scale = self.window.window().scale_factor();
+                std::thread::spawn(move || match attach::png(&picture) {
+                    Ok(bytes) => {
+                        let pixels =
+                            attach::preview(image::DynamicImage::ImageRgba8(picture), scale);
+                        post(move |ui| {
+                            if bytes.len() as u64 > attach::MAX_SIZE {
+                                ui.toast("L'immagine incollata è troppo grande: al massimo 50 MB.");
+                                return;
+                            }
+                            let size = bytes.len() as u64;
+                            let id =
+                                ui.stage(&chat, attach::pasted_name(), size, Source::Bytes(bytes));
+                            ui.set_preview(id, pixels);
+                            ui.refresh_attachments();
+                            ui.focus_composer(&chat);
+                        });
+                    }
+                    Err(e) => post(move |ui| {
+                        tracing::warn!("immagine incollata: {e}");
+                        ui.toast("L'immagine copiata non si riesce a incollare.");
+                    }),
+                });
+                true
+            }
+        }
+    }
+
+    fn remove_attachment(&mut self, pane: usize, id: i32) {
+        let Some(chat) = self.pane_chat(pane) else {
+            return;
+        };
+        if let Some(list) = self.staged.get_mut(&chat) {
+            list.retain(|f| f.id != id);
+            if list.is_empty() {
+                self.staged.remove(&chat);
+            }
+        }
+        self.refresh_attachments();
+        self.focus_composer(&chat);
+    }
+
+    /// Gives the keyboard to the composer of `chat`, if it is on screen.
+    fn focus_composer(&mut self, chat: &str) {
+        if let Some(i) = self.panes.iter().position(|p| p.chat == chat) {
+            self.window.set_attach_pane(i as i32);
+            self.window
+                .set_attach_seq(self.window.get_attach_seq().wrapping_add(1));
+        }
+    }
+
+    /// The chat that files dropped now would go to: the one under the
+    /// mouse when the system says where it is, else the selected one.
+    fn drop_pane(&self) -> i32 {
+        if self.panes.is_empty() {
+            return -1;
+        }
+        // The panes say which one is under the point, a moment later: the
+        // timer asks again while the drag goes on.
+        let under = match attach::pointer(self.window.window()) {
+            Some((x, y)) => {
+                self.window.set_drag_at(slint::LogicalPosition::new(x, y));
+                self.window.get_drag_under()
+            }
+            None => -1,
+        };
+        if under >= 0 && (under as usize) < self.panes.len() {
+            under
+        } else {
+            self.window
+                .get_focused_pane()
+                .clamp(0, self.panes.len() as i32 - 1)
+        }
+    }
+
+    fn drag_over(&mut self, on: bool) {
+        self.window.set_dropping(on);
+        if !on {
+            self.drop_timer.stop();
+            return;
+        }
+        self.window.set_drop_pane(self.drop_pane());
+        self.drop_timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_millis(60),
+            || {
+                with_ui(|ui| ui.window.set_drop_pane(ui.drop_pane()));
+            },
+        );
+    }
+
+    fn dropped(&mut self, path: std::path::PathBuf) {
+        let pane = if self.window.get_dropping() {
+            self.drop_pane()
+        } else {
+            // The second and later files of one drop.
+            self.window.get_drop_pane()
+        };
+        self.drag_over(false);
+        let Some(chat) = (pane >= 0).then(|| self.pane_chat(pane as usize)).flatten() else {
+            self.toast("Apri una chat per allegarci i file.");
+            return;
+        };
+        self.window.set_drop_pane(pane);
+        self.window.set_focused_pane(pane);
+        self.stage_paths(&chat, vec![path]);
     }
 
     /// How long the trillo button of each pane still recharges; while one
@@ -1436,15 +1679,54 @@ impl Ui {
 
     fn send_text(&mut self, pane: usize, text: &str) {
         let text = text.trim_end();
-        if text.trim().is_empty() {
-            return;
-        }
         let Some(p) = self.panes.get_mut(pane) else {
             return;
         };
+        let chat = p.chat.clone();
+        // Files waiting go first, the message with the last one (an edit
+        // or a reply leaves as a message of its own).
+        let files = if p.editing {
+            vec![]
+        } else {
+            self.staged.remove(&chat).unwrap_or_default()
+        };
+        let p = &mut self.panes[pane];
+        let text = if text.trim().is_empty() { "" } else { text };
+        if !files.is_empty() {
+            let alone = p.reply.is_some();
+            let count = files.len();
+            for (i, f) in files.into_iter().enumerate() {
+                let caption = if i + 1 == count && !alone {
+                    text.to_string()
+                } else {
+                    String::new()
+                };
+                let chat = chat.clone();
+                self.command(match f.source {
+                    Source::Path(path) => Command::SendFile {
+                        chat,
+                        path,
+                        caption,
+                    },
+                    Source::Bytes(bytes) => Command::SendBytes {
+                        chat,
+                        name: f.name,
+                        bytes,
+                        caption,
+                    },
+                });
+            }
+            self.refresh_attachments();
+            if !alone {
+                return;
+            }
+        }
+        if text.is_empty() {
+            return;
+        }
+        let p = &mut self.panes[pane];
         let target = p.reply.take().map(|r| r.0);
         let editing = std::mem::take(&mut p.editing);
-        let chat = p.chat.clone();
         self.refresh_replies();
         let body = match target {
             Some(target) if editing => Body::Edit {

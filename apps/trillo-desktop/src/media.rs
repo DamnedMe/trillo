@@ -58,7 +58,7 @@ pub enum Kind {
 
 /// The kinds of picture opened here: the ones a browser shows without
 /// running anything (as `PICTURES` in web/src/media.ts).
-const PHOTOS: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+pub const PHOTOS: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 /// Video kinds and the extension their copy on disk gets.
 const VIDEOS: [(&str, &str); 7] = [
@@ -206,7 +206,7 @@ fn work(jobs: Receiver<Job>, loaded: impl Fn(Loaded)) {
 
 /// Opens a photo, turned the way the camera says (phones write it in the
 /// file instead of turning the pixels).
-fn open(bytes: &[u8]) -> Result<DynamicImage, image::ImageError> {
+pub fn open(bytes: &[u8]) -> Result<DynamicImage, image::ImageError> {
     let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_SIDE);
