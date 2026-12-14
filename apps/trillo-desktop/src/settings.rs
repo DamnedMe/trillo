@@ -36,6 +36,14 @@ pub struct Settings {
     /// The image model stickers are made with (empty: the usual one).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sticker_model: String,
+    /// Whether the chat list shows the "Archiviate" row at its top. When it
+    /// is hidden, archived chats are still found with the search.
+    #[serde(default = "yes")]
+    pub archived_row: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 fn default_room() -> String {
@@ -54,6 +62,7 @@ impl Settings {
             dark,
             gemini_key: String::new(),
             sticker_model: String::new(),
+            archived_row: true,
         }
     }
 
@@ -183,6 +192,7 @@ mod tests {
             dark: true,
             gemini_key: "chiave-di-prova".into(),
             sticker_model: String::new(),
+            archived_row: false,
         }
     }
 

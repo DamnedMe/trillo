@@ -258,6 +258,18 @@ test('two phones exchange everything a chat can hold', async ({ browser, baseURL
   await annaRow.click({ button: 'right' });
   await bruno.getByRole('button', { name: 'Archivia', exact: true }).click();
   await expect(annaRow).toHaveCount(0);
+  // The row can be hidden from the settings, and shown again.
+  const archivedSwitch = async () => {
+    await bruno.getByRole('button', { name: /Apri profilo e impostazioni/ }).click();
+    await bruno.getByRole('navigation', { name: 'Categorie' }).getByRole('button', { name: /^Aspetto/ }).click();
+    await bruno.getByRole('switch', { name: /Riga «Archiviate»/ }).click();
+    await bruno.getByRole('button', { name: 'Torna indietro' }).click();
+    await bruno.getByRole('button', { name: 'Torna indietro' }).click();
+  };
+  await expect(bruno.locator('.archive-row')).toBeVisible();
+  await archivedSwitch();
+  await expect(bruno.locator('.archive-row')).toHaveCount(0);
+  await archivedSwitch();
   await bruno.locator('.archive-row').click();
   await expect(annaRow).toBeVisible();
   await annaRow.click({ button: 'right' });

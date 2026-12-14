@@ -54,7 +54,10 @@ test('a new person signs up on the phone and chats from its screens', async ({ p
 
   // The theme is the person's choice and stays after a reload, like the chats.
   await page.getByRole('button', { name: /Apri profilo e impostazioni/ }).click();
+  await page.getByRole('navigation', { name: 'Categorie' }).getByRole('button', { name: /^Dispositivi/ }).click();
   await expect(page.locator('.device').filter({ hasText: 'Questo telefono' })).toBeVisible();
+  await page.getByRole('button', { name: 'Torna indietro' }).click();
+  await page.getByRole('navigation', { name: 'Categorie' }).getByRole('button', { name: /^Aspetto/ }).click();
   await page.getByRole('radio', { name: 'Scuro' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-tema', 'scuro');
   await page.reload();
@@ -106,6 +109,7 @@ test('the address of a QR code links the phone, which can then sign itself out',
 
   // Both devices are listed; this one signs itself out and is empty again.
   await page.getByRole('button', { name: /Apri profilo e impostazioni/ }).click();
+  await page.getByRole('navigation', { name: 'Categorie' }).getByRole('button', { name: /^Dispositivi/ }).click();
   await expect(page.locator('.device')).toHaveCount(2);
   await expect(page.locator('.device').filter({ hasText: 'PC' })).toBeVisible();
   const unlink = page.getByRole('button', { name: /[Ss]collega questo telefono/ });

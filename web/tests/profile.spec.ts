@@ -34,6 +34,7 @@ test('a photo set on one phone shows in the profile opened from the chat', async
 
   // Bruno picks a photo and writes a status line.
   await bruno.getByRole('button', { name: /Apri profilo e impostazioni/ }).click();
+  await bruno.getByRole('region', { name: 'Il tuo profilo' }).getByRole('button').click();
   await bruno.locator('.photo-pick input[type=file]').setInputFiles({
     name: 'foto.png',
     mimeType: 'image/png',

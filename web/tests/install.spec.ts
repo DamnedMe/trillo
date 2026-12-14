@@ -56,6 +56,7 @@ test('a phone that can install Trillo is offered it once, and again from the set
 
   // The settings still have the way.
   await page.getByRole('button', { name: /Apri profilo e impostazioni/ }).click();
+  await page.getByRole('navigation', { name: 'Categorie' }).getByRole('button', { name: /^Aggiornamento software/ }).click();
   // The file to install by hand is there too, for who prefers it.
   const apk = page.getByRole('link', { name: /Scarica l'APK \(9\.8\.7, 1,3 MB\)/ });
   await expect(apk).toHaveAttribute('href', '/api/v1/app/android');

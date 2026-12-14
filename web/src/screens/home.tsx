@@ -15,6 +15,7 @@ import { Choice, Sheet } from '../ui/sheet';
 import { Calendar } from './calendar';
 import { CallList } from './calls';
 import { PushAsk } from './notify';
+import { archivedRow } from '../prefs';
 
 export type Tab = 'chat' | 'calls' | 'calendar';
 const TABS: Tab[] = ['chat', 'calls', 'calendar'];
@@ -370,7 +371,7 @@ function ChatList({
             <h3>Archiviate</h3>
           </div>
         )}
-        {!archive && !wanted && archivedCount > 0 && (
+        {!archive && !wanted && archivedCount > 0 && archivedRow() && (
           <button type="button" class="chat-row archive-row press" onClick={() => setArchive(true)}>
             <span class="archive-mark" aria-hidden="true">
               <Icon name="archive" size={21} />
