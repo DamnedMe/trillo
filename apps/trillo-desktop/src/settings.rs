@@ -36,6 +36,12 @@ pub struct Settings {
     /// The image model stickers are made with (empty: the usual one).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sticker_model: String,
+    /// The sound of a trillo and of a reminder (empty: "chip").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notification_sound: String,
+    /// The ringtone of an incoming call (empty: "chip").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ringtone: String,
     /// Whether the chat list shows the "Archiviate" row at its top. When it
     /// is hidden, archived chats are still found with the search.
     #[serde(default = "yes")]
@@ -61,6 +67,8 @@ impl Settings {
             room: default_room(),
             dark,
             gemini_key: String::new(),
+            notification_sound: String::new(),
+            ringtone: String::new(),
             sticker_model: String::new(),
             archived_row: true,
         }
@@ -192,6 +200,8 @@ mod tests {
             dark: true,
             gemini_key: "chiave-di-prova".into(),
             sticker_model: String::new(),
+            notification_sound: String::new(),
+            ringtone: String::new(),
             archived_row: false,
         }
     }
