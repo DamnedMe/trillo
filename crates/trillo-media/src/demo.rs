@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use crate::synth::{Generator, Pattern};
 use crate::{
-    CallCommand, CallEvent, CallHandle, EventSink, LOCAL_ID, LocalVideo, VideoFrame, VideoKind,
+    CallCommand, CallEvent, CallHandle, EventSink, LOCAL_ID, LocalVideo, ScreenOption,
+    ScreenSource, Thumbnail, VideoFrame, VideoKind,
 };
 
 /// Simulated colleagues: id, name, backdrop hue.
@@ -22,7 +23,7 @@ pub const COLLEAGUES: [(&str, &str, f32); 4] = [
 #[derive(Default)]
 struct DemoState {
     local_video: Option<LocalVideo>,
-    screen: Option<Generator>,
+    sharing: bool,
     remote: Vec<Generator>,
     speaker_thread_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
@@ -79,23 +80,33 @@ pub fn start(sink: EventSink) -> CallHandle {
                     });
                 }
             }
-            CallCommand::SetScreenShare(true) if st.screen.is_none() => {
-                let sink2 = sink.clone();
-                st.screen = Some(Generator::start(
-                    Pattern::Screen,
-                    Box::new(move |width, height, rgba| {
-                        sink2(CallEvent::Video(VideoFrame {
-                            participant: LOCAL_ID.into(),
-                            kind: VideoKind::Screen,
-                            width,
-                            height,
-                            rgba,
-                        }))
-                    }),
-                ));
+            CallCommand::ListScreens => {
+                let sink = sink.clone();
+                std::thread::spawn(move || {
+                    let options = demo_screen_options();
+                    sink(CallEvent::ScreenOptions(options.clone()));
+                    // Pictures arrive a moment later, as in a real call.
+                    std::thread::sleep(Duration::from_millis(400));
+                    sink(CallEvent::ScreenOptions(with_demo_pictures(options)));
+                });
             }
-            CallCommand::SetScreenShare(false) => {
-                if st.screen.take().is_some() {
+            CallCommand::ShareScreen(source) if !st.sharing => {
+                st.sharing = true;
+                let label = match source {
+                    Some(source) => demo_screen_options()
+                        .into_iter()
+                        .find(|o| o.source == source)
+                        .map(|o| o.label)
+                        .unwrap_or_default(),
+                    None => String::new(),
+                };
+                sink(CallEvent::ScreenShareStarted {
+                    window: source.is_some_and(|s| s.window),
+                    label,
+                });
+            }
+            CallCommand::StopScreenShare => {
+                if std::mem::take(&mut st.sharing) {
                     sink(CallEvent::VideoEnded {
                         participant: LOCAL_ID.into(),
                         kind: VideoKind::Screen,
@@ -120,6 +131,66 @@ pub fn start(sink: EventSink) -> CallHandle {
             _ => {}
         }
     })
+}
+
+/// What a demo call offers to share: two screens and a few windows.
+fn demo_screen_options() -> Vec<ScreenOption> {
+    let screens = ["Schermo 1", "Schermo 2"];
+    let windows = [
+        "Preventivo 2027.xlsx - Excel",
+        "Posta in arrivo - Outlook",
+        "Trillo · Videochiamata",
+        "Progetto Trillo - Visual Studio Code",
+    ];
+    let screens = screens.iter().enumerate().map(|(i, label)| ScreenOption {
+        source: ScreenSource {
+            window: false,
+            id: i as u64,
+        },
+        label: label.to_string(),
+        thumbnail: None,
+    });
+    let windows = windows
+        .iter()
+        .filter(|title| !crate::is_own_window(title))
+        .enumerate()
+        .map(|(i, label)| ScreenOption {
+            source: ScreenSource {
+                window: true,
+                id: 100 + i as u64,
+            },
+            label: label.to_string(),
+            thumbnail: None,
+        });
+    screens.chain(windows).collect()
+}
+
+/// Drawn stand-ins for window pictures: a title bar and a few blocks.
+fn with_demo_pictures(mut options: Vec<ScreenOption>) -> Vec<ScreenOption> {
+    let tints = [[22u8, 163, 74], [37, 99, 235], [124, 58, 237]];
+    for (n, option) in options.iter_mut().filter(|o| o.source.window).enumerate() {
+        let (w, h) = (1280u32, 800u32);
+        let tint = tints[n % tints.len()];
+        let mut bgra = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                let c = if y < 90 {
+                    tint
+                } else if (x / 160 + y / 120 + n as u32).is_multiple_of(3)
+                    && x % 160 > 16
+                    && y % 120 > 16
+                {
+                    [70, 70, 78]
+                } else {
+                    [235, 235, 240]
+                };
+                bgra[i..i + 4].copy_from_slice(&[c[2], c[1], c[0], 255]);
+            }
+        }
+        option.thumbnail = Thumbnail::from_bgra(&bgra, w, h, (w * 4) as usize);
+    }
+    options
 }
 
 fn local_camera(sink: &EventSink) -> Option<LocalVideo> {

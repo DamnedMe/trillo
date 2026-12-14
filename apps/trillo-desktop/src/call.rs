@@ -14,10 +14,12 @@ use std::time::{Duration, Instant};
 use slint::{
     Color, ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
 };
-use trillo_media::{CallCommand, CallEvent, CallHandle, EventSink, LOCAL_ID, VideoKind};
+use trillo_media::{
+    CallCommand, CallEvent, CallHandle, EventSink, LOCAL_ID, ScreenOption, VideoKind,
+};
 
 use crate::config::{Config, Mode};
-use crate::{CallWindow, Person, Tile};
+use crate::{CallWindow, Person, ShareChoice, Tile};
 
 type VideoKey = (String, VideoKind);
 
@@ -51,6 +53,11 @@ struct UiCall {
     toast_timer: slint::Timer,
     handle: Option<CallHandle>,
     generation: u64,
+    /// The list offered by the "what to share" dialog.
+    share_options: Vec<ScreenOption>,
+    /// Ask what to share in our own dialog (Windows, demo). On Linux the
+    /// system portal asks instead.
+    use_picker: bool,
 }
 
 /// Bumped for every call started, so late events of a call that was left
@@ -100,6 +107,8 @@ pub fn open(config: Config) -> anyhow::Result<()> {
             toast_timer: slint::Timer::default(),
             handle: None,
             generation: 0,
+            share_options: vec![],
+            use_picker: false,
         })
     });
 
@@ -123,9 +132,34 @@ pub fn open(config: Config) -> anyhow::Result<()> {
     let w = window.as_weak();
     window.on_toggle_share(move || {
         let Some(w) = w.upgrade() else { return };
-        let on = !w.get_sharing();
-        w.set_sharing(on);
-        send(CallCommand::SetScreenShare(on));
+        if w.get_sharing() {
+            w.set_sharing(false);
+            send(CallCommand::StopScreenShare);
+        } else if with_call(|call| call.use_picker).unwrap_or(false) {
+            w.set_share_screens(ModelRc::default());
+            w.set_share_windows(ModelRc::default());
+            w.set_share_loading(true);
+            w.set_picker_open(true);
+            send(CallCommand::ListScreens);
+        } else {
+            w.set_sharing(true);
+            send(CallCommand::ShareScreen(None));
+        }
+    });
+    let w = window.as_weak();
+    window.on_pick_share(move |index| {
+        let Some(w) = w.upgrade() else { return };
+        w.set_picker_open(false);
+        let source = with_call(|call| {
+            call.share_options
+                .get(index as usize)
+                .map(|option| option.source)
+        })
+        .flatten();
+        if let Some(source) = source {
+            w.set_sharing(true);
+            send(CallCommand::ShareScreen(Some(source)));
+        }
     });
     let w = window.as_weak();
     window.on_toggle_hand(move || {
@@ -247,6 +281,7 @@ fn start_call(window: &CallWindow, config: &Config) {
     window.set_mic_on(true);
     window.set_camera_on(config.camera);
     window.set_sharing(false);
+    window.set_picker_open(false);
     window.set_hand_up(false);
     window.set_focus_mode(false);
     window.set_featured(0);
@@ -262,6 +297,9 @@ fn start_call(window: &CallWindow, config: &Config) {
             screen: None,
         }];
         call.started = None;
+        call.use_picker = cfg!(windows)
+            || matches!(config.mode, Mode::Demo)
+            || std::env::var("TRILLO_SCREEN_PICKER").is_ok_and(|v| v == "1");
         call.refresh();
     });
 
@@ -460,7 +498,49 @@ impl UiCall {
             }
             CallEvent::ParticipantLeft { id } => self.participants.retain(|p| p.id != id),
             CallEvent::VideoEnded { participant, kind } => {
+                if participant == LOCAL_ID && kind == VideoKind::Screen {
+                    window.set_sharing(false);
+                }
                 self.set_video(&(participant, kind), None);
+                return;
+            }
+            CallEvent::ScreenShareStarted {
+                window: is_window,
+                label,
+            } => {
+                window.set_share_is_window(is_window);
+                window.set_share_label(label.into());
+                window.set_share_bar_hidden(false);
+                window.set_sharing(true);
+                return;
+            }
+            CallEvent::ScreenOptions(options) => {
+                let choices = |windows: bool| {
+                    let list: Vec<ShareChoice> = options
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, o)| o.source.window == windows)
+                        .map(|(i, o)| ShareChoice {
+                            label: o.label.clone().into(),
+                            index: i as i32,
+                            has_thumb: o.thumbnail.is_some(),
+                            thumb: o
+                                .thumbnail
+                                .as_ref()
+                                .map(|t| {
+                                    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(
+                                        &t.rgba, t.width, t.height,
+                                    ))
+                                })
+                                .unwrap_or_default(),
+                        })
+                        .collect();
+                    ModelRc::new(VecModel::from(list))
+                };
+                window.set_share_screens(choices(false));
+                window.set_share_windows(choices(true));
+                window.set_share_loading(false);
+                self.share_options = options;
                 return;
             }
             CallEvent::MicMuted { participant, muted } => {
@@ -527,7 +607,8 @@ impl UiCall {
         };
         let mut keys = vec![];
         let mut tiles = vec![];
-        // Shared screens first: they are what people look at.
+        // Shared screens first: they are what people look at. Your own is
+        // never shown: the call window would capture itself (a bar says it).
         for p in &self.participants {
             if let Some(screen) = &p.screen {
                 keys.push((p.id.clone(), VideoKind::Screen));
@@ -566,12 +647,10 @@ impl UiCall {
                 is_screen: false,
             });
         }
-        let screens_before = self
-            .keys
-            .iter()
-            .filter(|k| k.1 == VideoKind::Screen)
-            .count();
-        let screens_now = keys.iter().filter(|k| k.1 == VideoKind::Screen).count();
+        // Only other people's screens go big by themselves: yours is a card.
+        let remote_screen = |k: &&VideoKey| k.1 == VideoKind::Screen && k.0 != LOCAL_ID;
+        let screens_before = self.keys.iter().filter(remote_screen).count();
+        let screens_now = keys.iter().filter(remote_screen).count();
         if keys == self.keys {
             for (row, tile) in tiles.into_iter().enumerate() {
                 slint::Model::set_row_data(&*self.tiles, row, tile);
