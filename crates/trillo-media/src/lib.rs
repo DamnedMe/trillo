@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 pub mod demo;
 pub mod synth;
+pub mod tones;
 pub mod voice;
 
 #[cfg(feature = "camera")]

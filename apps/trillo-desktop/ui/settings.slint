@@ -9,9 +9,15 @@ import { PillButton, LineInput } from "kit.slint";
 import { Dev } from "devices.slint";
 import { Stk } from "stickers.slint";
 
+export struct SoundChoice {
+    id: string,
+    name: string,
+    desc: string,
+}
+
 export global Opz {
     in-out property <bool> open: false;
-    // profilo, aspetto, dispositivi, adesivi, team, aggiornamento
+    // profilo, aspetto, suoni, dispositivi, adesivi, team, aggiornamento
     in-out property <string> cat: "profilo";
 
     // Team e server: what is saved, and the fields while they are edited.
@@ -30,6 +36,67 @@ export global Opz {
     in property <string> update-text;
     callback check-update();
     callback open-releases();
+
+    // Suoni: the built-in sounds, and the chosen ones by id.
+    in property <[SoundChoice]> notifications;
+    in property <[SoundChoice]> ringtones;
+    in-out property <string> notification;
+    in-out property <string> ringtone;
+    callback pick-notification(string);
+    callback pick-ringtone(string);
+    callback listen-notification(string);
+    callback listen-ringtone(string);
+}
+
+// One sound in a list: picking it plays it too; the round button only plays.
+component SoundRow inherits Rectangle {
+    in property <string> label;
+    in property <string> desc;
+    in property <bool> on;
+    callback picked();
+    callback listen();
+    height: 56px;
+    border-radius: 14px;
+    background: t.has-hover ? Theme.card2-hover : transparent;
+    animate background { duration: Theme.quick; }
+    accessible-role: radio-button;
+    accessible-checked: on;
+    accessible-label: label;
+    accessible-action-default => { root.picked(); }
+    t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.picked(); } }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 8px;
+        spacing: 14px;
+        Rectangle {
+            y: (parent.height - 20px) / 2;
+            width: 20px;
+            height: 20px;
+            border-radius: 10px;
+            border-width: root.on ? 6px : 1.5px;
+            border-color: root.on ? Theme.text : Theme.muted;
+            animate border-width { duration: Theme.quick; }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 1px;
+            Text { text: root.label; color: Theme.text; font-size: 15px; font-weight: 600; }
+            if root.desc != "": Text { text: root.desc; color: Theme.muted; font-size: 12px; }
+        }
+        Rectangle {
+            y: (parent.height - 36px) / 2;
+            width: 36px;
+            height: 36px;
+            border-radius: 18px;
+            background: lt.has-hover ? Theme.button-hover : Theme.card2;
+            accessible-role: button;
+            accessible-label: "Ascolta " + root.label;
+            accessible-action-default => { root.listen(); }
+            Icon { name: Icons.play; width: 14px; height: 14px; stroke: Theme.text; }
+            lt := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.listen(); } }
+        }
+    }
 }
 
 component NavRow inherits Rectangle {
@@ -230,6 +297,7 @@ export component SettingsPage inherits Rectangle {
                     }
                     NavRow { icon: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"; label: "Profilo"; on: Opz.cat == "profilo"; clicked => { Opz.cat = "profilo"; } }
                     NavRow { icon: Theme.dark ? Icons.moon : Icons.sun; label: "Aspetto"; on: Opz.cat == "aspetto"; clicked => { Opz.cat = "aspetto"; } }
+                    NavRow { icon: Icons.bell; label: "Suoni"; on: Opz.cat == "suoni"; clicked => { Opz.cat = "suoni"; } }
                     NavRow { icon: Icons.smartphone; label: "Dispositivi"; on: Opz.cat == "dispositivi"; clicked => { Opz.cat = "dispositivi"; Dev.shown(); } }
                     NavRow { icon: Icons.smile; label: "Adesivi"; on: Opz.cat == "adesivi"; clicked => { Opz.cat = "adesivi"; } }
                     NavRow { icon: Icons.users; label: "Team e server"; on: Opz.cat == "team"; clicked => { Opz.cat = "team"; } }
@@ -265,6 +333,7 @@ export component SettingsPage inherits Rectangle {
                             Text {
                                 text: Opz.cat == "profilo" ? "Profilo"
                                     : Opz.cat == "aspetto" ? "Aspetto"
+                                    : Opz.cat == "suoni" ? "Suoni"
                                     : Opz.cat == "dispositivi" ? "Dispositivi"
                                     : Opz.cat == "adesivi" ? "Adesivi"
                                     : Opz.cat == "team" ? "Team e server"
@@ -277,6 +346,7 @@ export component SettingsPage inherits Rectangle {
                             Text {
                                 text: Opz.cat == "profilo" ? "Come ti vedono i colleghi."
                                     : Opz.cat == "aspetto" ? "Le modifiche si vedono subito e si salvano da sole."
+                                    : Opz.cat == "suoni" ? "Tocca un suono per sentirlo e sceglierlo. Con «Non disturbare» Trillo resta in silenzio."
                                     : Opz.cat == "dispositivi" ? "Dove hai fatto l'accesso. Ogni dispositivo ha le sue chiavi."
                                     : Opz.cat == "adesivi" ? "Gli adesivi si creano con Google Gemini, con la tua chiave."
                                     : Opz.cat == "team" ? "Il server a cui si collega Trillo. Cambiarlo serve di rado."
@@ -334,6 +404,28 @@ export component SettingsPage inherits Rectangle {
                                     ThemeChoice { label: "Chiaro"; dark-look: false; on: !Theme.dark; clicked => { Theme.dark = false; root.dark-changed(false); } }
                                     ThemeChoice { label: "Scuro"; dark-look: true; on: Theme.dark; clicked => { Theme.dark = true; root.dark-changed(true); } }
                                 }
+                            }
+                        }
+
+                        // ---- Suoni
+                        if Opz.cat == "suoni": Group {
+                            title: "NOTIFICHE · TRILLI E PROMEMORIA";
+                            for n in Opz.notifications: SoundRow {
+                                label: n.name;
+                                desc: n.desc;
+                                on: Opz.notification == n.id;
+                                picked => { Opz.notification = n.id; Opz.pick-notification(n.id); }
+                                listen => { Opz.listen-notification(n.id); }
+                            }
+                        }
+                        if Opz.cat == "suoni": Group {
+                            title: "SUONERIA · CHIAMATE IN ARRIVO";
+                            for r in Opz.ringtones: SoundRow {
+                                label: r.name;
+                                desc: r.desc;
+                                on: Opz.ringtone == r.id;
+                                picked => { Opz.ringtone = r.id; Opz.pick-ringtone(r.id); }
+                                listen => { Opz.listen-ringtone(r.id); }
                             }
                         }
 

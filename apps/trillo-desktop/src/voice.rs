@@ -223,17 +223,31 @@ impl Voice {
         self.paused.insert(id.to_string(), at);
     }
 
-    /// The trillo sound.
-    pub fn trill(&mut self) {
+    /// A short sound (notification, ringing, a preview), in place of the
+    /// one playing.
+    pub fn effect(&mut self, pcm: Vec<i16>) {
         #[cfg(feature = "sound")]
-        match voice::Player::play(Arc::new(voice::trill()), 0, 0.8) {
-            Ok(p) => {
-                self.effect = Some(p);
-                // The timer closes the speakers once the sound is over: an
-                // open output keeps the sound card (and a CPU core) awake.
-                self.run_timer();
+        {
+            self.effect = None;
+            match voice::Player::play(Arc::new(pcm), 0, 0.8) {
+                Ok(p) => {
+                    self.effect = Some(p);
+                    // The timer closes the speakers once the sound is over: an
+                    // open output keeps the sound card (and a CPU core) awake.
+                    self.run_timer();
+                }
+                Err(e) => tracing::warn!("suono: {e}"),
             }
-            Err(e) => tracing::warn!("suono del trillo: {e}"),
+        }
+        #[cfg(not(feature = "sound"))]
+        let _ = pcm;
+    }
+
+    /// Stops the ringing (the call was answered).
+    pub fn stop_effect(&mut self) {
+        #[cfg(feature = "sound")]
+        {
+            self.effect = None;
         }
     }
 

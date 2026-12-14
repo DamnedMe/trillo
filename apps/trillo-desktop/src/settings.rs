@@ -36,6 +36,12 @@ pub struct Settings {
     /// The image model stickers are made with (empty: the usual one).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub sticker_model: String,
+    /// The sound of a trillo and of a reminder (empty: "chip").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notification_sound: String,
+    /// The ringtone of an incoming call (empty: "chip").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub ringtone: String,
 }
 
 fn default_room() -> String {
@@ -53,6 +59,8 @@ impl Settings {
             room: default_room(),
             dark,
             gemini_key: String::new(),
+            notification_sound: String::new(),
+            ringtone: String::new(),
             sticker_model: String::new(),
         }
     }

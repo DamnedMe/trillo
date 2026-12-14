@@ -29,7 +29,7 @@ use crate::stickers::{self, Stickers};
 use crate::voice::{self, Voice};
 use crate::{
     Attachment, Cal, ChatItem, Colleague, Dev, MainWindow, MessageItem, MessageMenu, Opz, PaneData,
-    PollOption, PollVoter, Reaction, Stk, WidgetFile,
+    PollOption, PollVoter, Reaction, SoundChoice, Stk, WidgetFile,
 };
 
 /// Most chats on screen at once.
@@ -559,6 +559,15 @@ fn wire(w: &MainWindow) {
         with_ui(|ui| {
             let g = ui.window.global::<Opz>();
             g.set_server(ui.settings.server.clone().into());
+            let or_chip = |id: &str| {
+                if id.is_empty() {
+                    "chip".to_string()
+                } else {
+                    id.to_string()
+                }
+            };
+            g.set_notification(or_chip(&ui.settings.notification_sound).into());
+            g.set_ringtone(or_chip(&ui.settings.ringtone).into());
             g.set_team_secret(ui.settings.team_secret.clone().into());
             g.set_error("".into());
             g.set_open(true);
@@ -646,6 +655,47 @@ fn wire_settings(w: &MainWindow) {
         });
     });
     g.on_check_update(crate::update::check_now);
+    let choices = |list: &[trillo_media::tones::Tone]| {
+        let rows: Vec<SoundChoice> = list
+            .iter()
+            .enumerate()
+            .map(|(i, t)| SoundChoice {
+                id: t.id.into(),
+                name: t.name.into(),
+                desc: if i == 0 {
+                    "Quello di sempre".into()
+                } else {
+                    "".into()
+                },
+            })
+            .collect();
+        ModelRc::new(VecModel::from(rows))
+    };
+    g.set_notifications(choices(&trillo_media::tones::NOTIFICATIONS));
+    g.set_ringtones(choices(&trillo_media::tones::RINGTONES));
+    g.on_listen_notification(|id| {
+        with_ui(|ui| ui.voice.effect(trillo_media::tones::notification(&id))).unwrap_or(());
+    });
+    // One ring is enough to hear it.
+    g.on_listen_ringtone(|id| {
+        with_ui(|ui| ui.voice.effect(trillo_media::tones::ring(&id))).unwrap_or(());
+    });
+    g.on_pick_notification(|id| {
+        with_ui(|ui| {
+            ui.voice.effect(trillo_media::tones::notification(&id));
+            ui.settings.notification_sound = id.to_string();
+            ui.save_settings();
+        })
+        .unwrap_or(());
+    });
+    g.on_pick_ringtone(|id| {
+        with_ui(|ui| {
+            ui.voice.effect(trillo_media::tones::ring(&id));
+            ui.settings.ringtone = id.to_string();
+            ui.save_settings();
+        })
+        .unwrap_or(());
+    });
     g.on_open_releases(|| {
         if let Err(e) = stickers::open_url(RELEASES) {
             tracing::warn!("pagina dei rilasci non aperta: {e}");
@@ -938,7 +988,9 @@ impl Ui {
             .is_some_and(|u| u.presence == Presence::DoNotDisturb);
         for (title, body, chat, id) in due {
             if !quiet {
-                self.voice.trill();
+                self.voice.effect(trillo_media::tones::notification(
+                    &self.settings.notification_sound,
+                ));
                 self.window.invoke_shake();
             }
             self.toast(&title);
@@ -1066,7 +1118,9 @@ impl Ui {
                 let my_presence = self.users.get(&self.me).map(|u| u.presence);
                 if my_presence.is_none_or(|p| p.accepts_trillo()) {
                     self.window.invoke_shake();
-                    self.voice.trill();
+                    self.voice.effect(trillo_media::tones::notification(
+                        &self.settings.notification_sound,
+                    ));
                 }
                 let name = self.name_of(&from);
                 let title = self
@@ -1111,7 +1165,8 @@ impl Ui {
                         .get(&self.me)
                         .is_some_and(|u| u.presence == Presence::DoNotDisturb);
                     if !quiet {
-                        self.voice.trill();
+                        self.voice
+                            .effect(trillo_media::tones::ringing(&self.settings.ringtone));
                         self.toast(&text);
                     }
                     if self.should_notify(&chat, true) {
@@ -2138,6 +2193,7 @@ impl Ui {
     }
 
     fn join_call(&mut self, chat: &str, video: bool, announce: bool) {
+        self.voice.stop_effect();
         self.pending_call = Some(chat.to_string());
         self.command(Command::JoinCall {
             chat: chat.to_string(),
