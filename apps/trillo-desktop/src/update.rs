@@ -105,30 +105,84 @@ pub fn apply(ready: &Ready, minimized: bool) -> std::io::Result<()> {
     installer.spawn().map(|_| ())
 }
 
+/// Where automatic updates stand, for the settings page.
+#[derive(Debug, Clone)]
+pub enum Status {
+    /// This copy does not update itself (the reason, in words).
+    Off(String),
+    Checking,
+    /// Checked at this time (`HH:MM`): nothing newer.
+    UpToDate(String),
+    Downloading(String),
+    Ready(Ready),
+    /// The last check failed (time and why).
+    Failed(String, String),
+}
+
+static WAKE: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>> = std::sync::Mutex::new(None);
+
+/// Asks the update thread to check right away ("Verifica aggiornamenti").
+pub fn check_now() {
+    if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
+        let _ = tx.send(());
+    }
+}
+
+fn clock() -> String {
+    chrono::Local::now().format("%H:%M").to_string()
+}
+
 /// Checks for releases in the background: soon after start, then every six
-/// hours. `ready` runs (on that thread) once one is downloaded.
-pub fn start(api: Api, ready: impl Fn(Ready) + Send + 'static) {
+/// hours, or at once when [`check_now`] asks. `report` runs (on that
+/// thread) each time the status changes; a downloaded release is
+/// [`Status::Ready`].
+pub fn start(api: Api, report: impl Fn(Status) + Send + 'static) {
     let (Some(key), Some(platform)) = (public_key(), this_platform()) else {
+        report(Status::Off(
+            "Questa versione di prova non si aggiorna da sola.".into(),
+        ));
         return;
     };
     if !installed() {
         tracing::info!("aggiornamenti automatici spenti: copia non installata");
+        report(Status::Off(
+            "Questa copia è stata avviata senza installarla, quindi non si aggiorna da sola."
+                .into(),
+        ));
         return;
+    }
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    if let Ok(mut wake) = WAKE.lock() {
+        *wake = Some(tx);
     }
     let spawned = std::thread::Builder::new()
         .name("trillo-update".into())
         .spawn(move || {
-            std::thread::sleep(FIRST_CHECK);
+            let mut wait = FIRST_CHECK;
+            let mut ready: Option<Ready> = None;
             loop {
-                match check(&api, &key, platform) {
-                    Ok(Some(r)) => {
-                        ready(r);
-                        return;
-                    }
-                    Ok(None) => {}
-                    Err(e) => tracing::info!("aggiornamenti: {e}"),
+                // A click on "Verifica aggiornamenti" ends the wait early.
+                if let Err(std::sync::mpsc::RecvTimeoutError::Disconnected) = rx.recv_timeout(wait)
+                {
+                    return;
                 }
-                std::thread::sleep(EVERY);
+                wait = EVERY;
+                if let Some(r) = &ready {
+                    report(Status::Ready(r.clone()));
+                    continue;
+                }
+                report(Status::Checking);
+                match check(&api, &key, platform, &report) {
+                    Ok(Some(r)) => {
+                        ready = Some(r.clone());
+                        report(Status::Ready(r));
+                    }
+                    Ok(None) => report(Status::UpToDate(clock())),
+                    Err(e) => {
+                        tracing::info!("aggiornamenti: {e}");
+                        report(Status::Failed(clock(), e));
+                    }
+                }
             }
         });
     if let Err(e) = spawned {
@@ -140,6 +194,7 @@ fn check(
     api: &Api,
     key: &ed25519_dalek::VerifyingKey,
     platform: &str,
+    report: &dyn Fn(Status),
 ) -> Result<Option<Ready>, String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
@@ -175,6 +230,7 @@ fn check(
     }
 
     tracing::info!("scarico Trillo {}", manifest.version);
+    report(Status::Downloading(manifest.version.clone()));
     let mut res = get(&format!(
         "{}/{}",
         trillo_update::UPDATE_FILES_PATH,
