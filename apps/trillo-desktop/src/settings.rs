@@ -191,6 +191,8 @@ mod tests {
             dark: true,
             gemini_key: "chiave-di-prova".into(),
             sticker_model: String::new(),
+            notification_sound: String::new(),
+            ringtone: String::new(),
         }
     }
 
