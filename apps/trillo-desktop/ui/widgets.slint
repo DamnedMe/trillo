@@ -76,18 +76,90 @@ export component Icon inherits Path {
 }
 
 // The in-app logo: the bubble with its magenta echoes, no container.
+// `ring()` plays it once (the "clic sul logo" board on the canvas): the logo
+// squashes, jumps and lands; in the air the bubble rings like a trillo and
+// the three dots type; the echoes follow a moment later.
 export component Logo inherits Rectangle {
     width: 32px;
     height: 32px;
     property <string> bubble: "M64 30c-21 0-36 13-36 30 0 9 4 16 11 22l-4 14 15-8c4 1 9 2 14 2 21 0 36-13 36-30S85 30 64 30Z";
-    Path { commands: bubble; viewbox-x: 22; viewbox-y: 8; viewbox-width: 100; viewbox-height: 100; fill: #DB2777E6; width: parent.width; height: parent.height; }
-    Path { commands: bubble; viewbox-x: 6; viewbox-y: 19; viewbox-width: 100; viewbox-height: 100; fill: #F9A8D48C; width: parent.width; height: parent.height; }
-    Path { commands: bubble; viewbox-x: 14; viewbox-y: 14; viewbox-width: 100; viewbox-height: 100; fill: Theme.text; width: parent.width; height: parent.height; }
-    for dot in [50, 64, 78]: Path {
-        commands: "M\{dot - 5.5} 60a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0 -11 0z";
-        viewbox-x: 14; viewbox-y: 14; viewbox-width: 100; viewbox-height: 100;
-        fill: Theme.dark ? #0A0A0C : #FFFFFF;
-        width: parent.width; height: parent.height;
+    property <duration> length: 1200ms;
+    property <bool> playing: false;
+    property <duration> started;
+    // 0 -> 1 over one play. animation-tick() is read only while playing, so
+    // a logo at rest does not keep the window redrawing.
+    property <float> t: playing ? clamp((animation-tick() - started) / length, 0, 1) : 1;
+    property <length> unit: self.width / 100;
+
+    // The jump, for the bubble and (90 ms later) for the echoes.
+    property <[float]> jump-keys: [0, 0.15, 0.425, 0.675, 0.85, 1, 1, 1];
+    property <[float]> jump-sx: [1, 1.14, 0.93, 1.09, 0.98, 1, 1, 1];
+    property <[float]> jump-sy: [1, 0.84, 1.09, 0.91, 1.02, 1, 1, 1];
+    property <[float]> jump-y: [0, 0, -13, 0, 0, 0, 0, 0];
+    // The ring in the air, in degrees.
+    property <[float]> ring-keys: [0, 0.2, 0.275, 0.375, 0.475, 0.575, 0.7, 0.925];
+    property <[float]> ring-deg: [0, 0, 12, -12, 10, -8, 5, 0];
+    // The dots type twice, each a little after the one before.
+    property <[float]> type-keys: [0, 0.15, 0.3, 0.45, 0.6, 1, 1, 1];
+    property <[float]> type-y: [0, -6, 0, -6, 0, 0, 0, 0];
+    property <float> lag: 90ms / length;
+
+    // A keyframe track at time x, eased within each step; the tracks have
+    // eight keys (the last ones repeat when fewer are needed).
+    pure function track(keys: [float], values: [float], x: float) -> float {
+        let i = x < keys[1] ? 0 : x < keys[2] ? 1 : x < keys[3] ? 2 : x < keys[4] ? 3 : x < keys[5] ? 4 : x < keys[6] ? 5 : x < keys[7] ? 6 : 7;
+        if i >= 7 || keys[i + 1] <= keys[i] {
+            return values[min(i + 1, 7)];
+        }
+        let p = clamp((x - keys[i]) / (keys[i + 1] - keys[i]), 0, 1);
+        return values[i] + (values[i + 1] - values[i]) * p * p * (3 - 2 * p);
+    }
+
+    public function ring() {
+        started = animation-tick();
+        playing = true;
+    }
+    Timer {
+        interval: root.length;
+        running: root.playing;
+        triggered => { root.playing = false; }
+    }
+
+    // The echoes, jumping a moment after the bubble. 64 98 (the bottom of
+    // the bubble, in the logo's own units) is where it lands.
+    Rectangle {
+        property <float> e: clamp(root.t - root.lag, 0, 1);
+        width: parent.width;
+        height: parent.height;
+        y: root.track(root.jump-keys, root.jump-y, e) * root.unit;
+        transform-origin: { x: 50 * root.unit, y: 84 * root.unit };
+        transform-scale-x: root.track(root.jump-keys, root.jump-sx, e);
+        transform-scale-y: root.track(root.jump-keys, root.jump-sy, e);
+        Path { commands: bubble; viewbox-x: 22; viewbox-y: 8; viewbox-width: 100; viewbox-height: 100; fill: #DB2777E6; width: parent.width; height: parent.height; }
+        Path { commands: bubble; viewbox-x: 6; viewbox-y: 19; viewbox-width: 100; viewbox-height: 100; fill: #F9A8D48C; width: parent.width; height: parent.height; }
+    }
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        y: root.track(root.jump-keys, root.jump-y, root.t) * root.unit;
+        transform-origin: { x: 50 * root.unit, y: 84 * root.unit };
+        transform-scale-x: root.track(root.jump-keys, root.jump-sx, root.t);
+        transform-scale-y: root.track(root.jump-keys, root.jump-sy, root.t);
+        Rectangle {
+            width: parent.width;
+            height: parent.height;
+            // 64 62 is the middle of the bubble.
+            transform-origin: { x: 50 * root.unit, y: 48 * root.unit };
+            transform-rotation: root.track(root.ring-keys, root.ring-deg, root.t) * 1deg;
+            Path { commands: bubble; viewbox-x: 14; viewbox-y: 14; viewbox-width: 100; viewbox-height: 100; fill: Theme.text; width: parent.width; height: parent.height; }
+            for dot[n] in [50, 64, 78]: Path {
+                y: root.track(root.type-keys, root.type-y, clamp(root.t - n * 80ms / root.length, 0, 1)) * root.unit;
+                commands: "M\{dot - 5.5} 60a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0 -11 0z";
+                viewbox-x: 14; viewbox-y: 14; viewbox-width: 100; viewbox-height: 100;
+                fill: Theme.dark ? #0A0A0C : #FFFFFF;
+                width: parent.width; height: parent.height;
+            }
+        }
     }
 }
 

@@ -18,6 +18,41 @@ import { PushAsk } from './notify';
 import { archivedRow } from '../prefs';
 
 export type Tab = 'chat' | 'calls' | 'calendar';
+
+/** Where ten taps in a row on the mark lead. */
+const SURPRISE = 'https://youtu.be/dQw4w9WgXcQ';
+
+/** Trillo's mark in the dock: a tap makes it jump and ring once, like a
+ *  trillo; ten in a row, each within a second and a half of the one
+ *  before, are a surprise. */
+function LogoButton() {
+  // Each tap gets a new key, so the animation starts over even mid-way.
+  const [ring, setRing] = useState(0);
+  const taps = useRef({ count: 0, at: 0 });
+  return (
+    <button
+      type="button"
+      class="glass round press logo-button"
+      aria-label="Trillo"
+      onClick={() => {
+        setRing((n) => n + 1);
+        if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(15);
+        const now = Date.now();
+        const t = taps.current;
+        t.count = now - t.at < 1500 ? t.count + 1 : 1;
+        t.at = now;
+        if (t.count >= 10) {
+          t.count = 0;
+          window.open(SURPRISE, '_blank', 'noopener');
+        }
+      }}
+    >
+      <span key={ring} class={ring > 0 ? 'logo-ring' : undefined}>
+        <Logo size={32} />
+      </span>
+    </button>
+  );
+}
 const TABS: Tab[] = ['chat', 'calls', 'calendar'];
 
 interface Props {
@@ -49,9 +84,7 @@ export function Home({ session, state, tab, onTab, go }: Props) {
       {tab === 'calendar' && <Calendar session={session} state={state} />}
 
       <div class="dock">
-        <span class="glass round">
-          <Logo size={32} />
-        </span>
+        <LogoButton />
         <nav class="glass tabs" role="tablist" aria-label="Sezioni" data-at={TABS.indexOf(tab)}>
           <span class="thumb" aria-hidden="true" />
           <button

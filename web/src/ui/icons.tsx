@@ -249,17 +249,21 @@ export function Logo({ size = 32, loading = false }: { size?: number; loading?: 
       role="img"
       aria-label="Trillo"
     >
-      <g class="echo one">
-        <path d={BUBBLE} fill="#DB2777" opacity=".9" transform="translate(-8 6)" />
+      <g class="jump echoes">
+        <g class="echo one">
+          <path d={BUBBLE} fill="#DB2777" opacity=".9" transform="translate(-8 6)" />
+        </g>
+        <g class="echo two">
+          <path d={BUBBLE} fill="#F9A8D4" opacity=".55" transform="translate(8 -5)" />
+        </g>
       </g>
-      <g class="echo two">
-        <path d={BUBBLE} fill="#F9A8D4" opacity=".55" transform="translate(8 -5)" />
-      </g>
-      <g class="body">
-        <path class="ink" d={BUBBLE} />
-        <circle class="dot" cx="50" cy="60" r="5.5" />
-        <circle class="dot" cx="64" cy="60" r="5.5" />
-        <circle class="dot" cx="78" cy="60" r="5.5" />
+      <g class="jump">
+        <g class="body">
+          <path class="ink" d={BUBBLE} />
+          <circle class="dot" cx="50" cy="60" r="5.5" />
+          <circle class="dot" cx="64" cy="60" r="5.5" />
+          <circle class="dot" cx="78" cy="60" r="5.5" />
+        </g>
       </g>
     </svg>
   );
