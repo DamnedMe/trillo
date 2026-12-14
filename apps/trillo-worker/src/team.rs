@@ -1260,19 +1260,9 @@ impl Team {
     }
 
     fn waiting_history(&self, caller: &Caller) -> ApiResult<Response> {
-        let rows = query(
-            &self.sql(),
-            "SELECT data FROM history_chunks WHERE device_id = ? ORDER BY idx",
-            vec![caller.device.clone().into()],
-        )?;
-        if rows.is_empty() {
+        let Some(mut res) = self.stream_chunks(Chunks::History, &caller.device)? else {
             return Err(ApiError(404, "nessuna cronologia in attesa"));
-        }
-        let mut out = Vec::new();
-        for r in &rows {
-            out.extend_from_slice(&blob(r, 0));
-        }
-        let mut res = Response::from_bytes(out)?;
+        };
         res.headers_mut()
             .set("content-type", "application/octet-stream")?;
         res.headers_mut().set("cache-control", "no-store")?;
@@ -1290,26 +1280,67 @@ impl Team {
         Ok(())
     }
 
-    fn load_blob(&self, id: &str) -> ApiResult<Response> {
+    /// A stored file as a response that reads one chunk at a time. Read
+    /// whole (the rows, a copy, then the response) a file took about four
+    /// times its size in memory, and a 58 MB installer went well past the
+    /// 128 MB a Durable Object may use: the download failed every time.
+    /// `None` when nothing is stored under `key`.
+    fn stream_chunks(&self, chunks: Chunks, key: &str) -> ApiResult<Option<Response>> {
+        let (table, column) = chunks.table();
+        let sql = self.sql();
         let rows = query(
-            &self.sql(),
-            "SELECT data FROM blob_chunks WHERE blob_id = ? ORDER BY idx",
-            vec![id.into()],
+            &sql,
+            &format!("SELECT COUNT(*) FROM {table} WHERE {column} = ?"),
+            vec![key.into()],
         )?;
-        if rows.is_empty() {
+        let count = rows.first().map(|r| int(r, 0)).unwrap_or(0);
+        if count == 0 {
+            return Ok(None);
+        }
+        let key = key.to_string();
+        let select = format!("SELECT data FROM {table} WHERE {column} = ? AND idx = ?");
+        let parts = futures_util::stream::unfold(0i64, move |idx| {
+            let chunk = (idx < count).then(|| {
+                query(&sql, &select, vec![key.clone().into(), idx.into()])
+                    .map(|rows| rows.first().map(|r| blob(r, 0)).unwrap_or_default())
+            });
+            async move {
+                match chunk? {
+                    Ok(data) => Some((Ok::<_, worker::Error>(data), idx + 1)),
+                    // Stop after the first error: the client sees a cut file.
+                    Err(e) => Some((Err(e), count)),
+                }
+            }
+        });
+        Ok(Some(Response::from_stream(parts)?))
+    }
+
+    fn load_blob(&self, id: &str) -> ApiResult<Response> {
+        let Some(mut res) = self.stream_chunks(Chunks::Blob, id)? else {
             return Err(ApiError(404, "file inesistente"));
-        }
-        let mut out = Vec::new();
-        for r in &rows {
-            out.extend_from_slice(&blob(r, 0));
-        }
-        let mut res = Response::from_bytes(out)?;
+        };
         res.headers_mut()
             .set("content-type", "application/octet-stream")?;
         // Encrypted and never changed: cache freely.
         res.headers_mut()
             .set("cache-control", "private, max-age=31536000, immutable")?;
         Ok(res)
+    }
+}
+
+/// The tables that keep files in chunks of [`CHUNK`] bytes, numbered by `idx`.
+#[derive(Clone, Copy)]
+enum Chunks {
+    Blob,
+    History,
+}
+
+impl Chunks {
+    fn table(self) -> (&'static str, &'static str) {
+        match self {
+            Chunks::Blob => ("blob_chunks", "blob_id"),
+            Chunks::History => ("history_chunks", "device_id"),
+        }
     }
 }
 
