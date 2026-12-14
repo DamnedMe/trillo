@@ -253,5 +253,25 @@ test('two phones exchange everything a chat can hold', async ({ browser, baseURL
   await expect(bruno.locator('.chat-row').first()).toContainText(annaName);
   await expect(bruno.locator('.chat-row').first().getByRole('img', { name: 'Fissata in alto' })).toBeVisible();
 
+  // Archived, it goes under «Archiviate», and comes back from there.
+  const annaRow = bruno.locator('.chat-row').filter({ has: bruno.locator('b', { hasText: annaName }) });
+  await annaRow.click({ button: 'right' });
+  await bruno.getByRole('button', { name: 'Archivia', exact: true }).click();
+  await expect(annaRow).toHaveCount(0);
+  await bruno.locator('.archive-row').click();
+  await expect(annaRow).toBeVisible();
+  await annaRow.click({ button: 'right' });
+  await bruno.getByRole('button', { name: "Togli dall'archivio", exact: true }).click();
+  await bruno.getByRole('button', { name: 'Torna alle chat' }).click();
+  await expect(annaRow).toBeVisible();
+
+  // Deleted for Bruno: gone from his list, still there for Anna.
+  await annaRow.click({ button: 'right' });
+  await bruno.getByRole('button', { name: 'Elimina per me', exact: true }).click();
+  await bruno.getByRole('dialog').getByRole('button', { name: 'Elimina per me' }).click();
+  await expect(annaRow).toHaveCount(0);
+  await anna.getByRole('button', { name: 'Torna alle chat' }).click();
+  await expect(anna.locator('.chat-row').filter({ has: anna.locator('b', { hasText: brunoName }) })).toBeVisible();
+
   expect(errors.flat()).toEqual([]);
 });

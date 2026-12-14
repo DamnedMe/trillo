@@ -614,6 +614,22 @@ export class Session {
     void this.push.refresh();
   }
 
+  async setArchived(chat: string, archived: boolean): Promise<void> {
+    await this.engine.call('set_archived', { chat, archived });
+    await this.reload('chats');
+  }
+
+  /** «Elimina per me», or «Esci ed elimina» for a group still going. */
+  async deleteForMe(chat: string): Promise<void> {
+    await this.engine.call('delete_for_me', { chat });
+    await this.reload('chats');
+  }
+
+  async deleteForEveryone(chat: string): Promise<void> {
+    await this.engine.call('delete_for_everyone', { chat });
+    await this.reload('chats');
+  }
+
   // ---- notifications -----------------------------------------------------
 
   /** From a tap: asks the person and switches notifications on. */

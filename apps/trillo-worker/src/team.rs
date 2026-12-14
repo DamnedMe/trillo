@@ -211,6 +211,13 @@ impl Team {
             }
             (Method::Get, ["api", "v1", "chats"]) => ok_json(&self.my_chats(&caller)?),
             (Method::Post, ["api", "v1", "chats", chat, "call"]) => self.call_token(&caller, chat),
+            (Method::Post, ["api", "v1", "chats", chat, "leave"]) => self.leave_chat(&caller, chat),
+            (Method::Delete, ["api", "v1", "chats", chat]) => self.delete_chat(&caller, chat),
+            (Method::Post, ["api", "v1", "me", "chats", chat]) => {
+                let chat = chat.to_string();
+                let body: MyChat = json_body(&mut req).await?;
+                self.my_chat(&caller, &chat, body)
+            }
             (Method::Post, ["api", "v1", "chats", chat, "messages"]) => {
                 let chat = chat.to_string();
                 let body: SendMessage = json_body(&mut req).await?;
@@ -220,8 +227,10 @@ impl Team {
                 let url = req.url()?;
                 let mut after = 0i64;
                 let mut limit = PAGE_SIZE;
+                let mut version = 1u32;
                 for (k, v) in url.query_pairs() {
                     match k.as_ref() {
+                        "v" => version = v.parse().unwrap_or(1),
                         "after" => after = v.parse().map_err(|_| bad("after non valido"))?,
                         "limit" => {
                             limit = v.parse::<i64>().unwrap_or(PAGE_SIZE).clamp(1, PAGE_SIZE)
@@ -229,7 +238,7 @@ impl Team {
                         _ => {}
                     }
                 }
-                ok_json(&self.events(&caller, after, limit)?)
+                ok_json(&self.events(&caller, after, limit, version)?)
             }
             (Method::Get, ["api", "v1", "socket"]) => self.open_socket(&req, &caller),
             (Method::Post, ["api", "v1", "blobs"]) => {
@@ -888,6 +897,7 @@ impl Team {
             kind: body.kind,
             members: vec![caller.user.clone()],
             epoch: 0,
+            created_by: Some(caller.user.clone()),
         })
     }
 
@@ -895,9 +905,7 @@ impl Team {
     /// the room of a chat is closed to the rest of the team. The media is
     /// end-to-end encrypted anyway (the key comes from the chat's MLS group).
     fn call_token(&self, caller: &Caller, chat: &str) -> ApiResult<Response> {
-        let info = self
-            .chat_info(chat)?
-            .ok_or(ApiError(404, "conversazione inesistente"))?;
+        let info = self.live_chat(chat)?;
         if !info.members.contains(&caller.user) {
             return Err(ApiError(403, "non fai parte di questa conversazione"));
         }
@@ -925,7 +933,7 @@ impl Team {
     fn chat_info(&self, chat: &str) -> ApiResult<Option<ChatInfo>> {
         let rows = query(
             &self.sql(),
-            "SELECT id, kind, epoch FROM chats WHERE id = ?",
+            "SELECT id, kind, epoch, created_by FROM chats WHERE id = ?",
             vec![chat.into()],
         )?;
         let Some(row) = rows.first() else {
@@ -936,7 +944,122 @@ impl Team {
             kind: kind_from(&text(row, 1)),
             epoch: int(row, 2) as u64,
             members: self.current_members(chat)?,
+            created_by: Some(text(row, 3)),
         }))
+    }
+
+    /// A chat that exists and was not deleted.
+    fn live_chat(&self, chat: &str) -> ApiResult<ChatInfo> {
+        if self.deleted(chat)? {
+            return Err(ApiError(410, "questo gruppo è stato eliminato"));
+        }
+        self.chat_info(chat)?
+            .ok_or(ApiError(404, "conversazione inesistente"))
+    }
+
+    fn deleted(&self, chat: &str) -> ApiResult<bool> {
+        Ok(!query(
+            &self.sql(),
+            "SELECT chat_id FROM deleted_chats WHERE chat_id = ?",
+            vec![chat.into()],
+        )?
+        .is_empty())
+    }
+
+    /// Leaves a group: from now on its messages are not for the caller.
+    /// The event goes out first, so the caller's other devices see it too.
+    fn leave_chat(&self, caller: &Caller, chat: &str) -> ApiResult<Response> {
+        let info = self.live_chat(chat)?;
+        if !info.members.contains(&caller.user) {
+            return Err(ApiError(403, "non fai parte di questa conversazione"));
+        }
+        match info.kind {
+            ChatKind::Team => return Err(ApiError(403, "dal gruppo del team non si esce")),
+            ChatKind::Direct => return Err(ApiError(403, "da una chat a due non si esce")),
+            ChatKind::Group => {}
+        }
+        let seq = self.append(
+            caller,
+            Some(chat),
+            None,
+            &EventBody::Left {
+                chat_id: chat.to_string(),
+            },
+        )?;
+        self.sql().exec(
+            "UPDATE chat_members SET left_seq = ? WHERE chat_id = ? AND user_id = ? \
+             AND left_seq IS NULL",
+            vec![seq.into(), chat.into(), caller.user.clone().into()],
+        )?;
+        Ok(Response::empty()?)
+    }
+
+    /// Deletes a group for everyone: only who created it, never the team.
+    /// Its members are told, then nothing of it stays here but the mark
+    /// that it is gone.
+    fn delete_chat(&self, caller: &Caller, chat: &str) -> ApiResult<Response> {
+        let info = self.live_chat(chat)?;
+        if info.kind != ChatKind::Group {
+            return Err(ApiError(403, "si possono eliminare solo i gruppi"));
+        }
+        if info.created_by.as_deref() != Some(caller.user.as_str()) {
+            return Err(ApiError(
+                403,
+                "solo chi ha creato il gruppo può eliminarlo per tutti",
+            ));
+        }
+        let seq = self.append(
+            caller,
+            Some(chat),
+            None,
+            &EventBody::ChatDeleted {
+                chat_id: chat.to_string(),
+            },
+        )?;
+        let sql = self.sql();
+        sql.exec(
+            "INSERT OR IGNORE INTO deleted_chats(chat_id, by_user, at) VALUES (?, ?, ?)",
+            vec![chat.into(), caller.user.clone().into(), now_ms().into()],
+        )?;
+        sql.exec(
+            "UPDATE chat_members SET left_seq = ? WHERE chat_id = ? AND left_seq IS NULL",
+            vec![seq.into(), chat.into()],
+        )?;
+        // The messages were encrypted, but they go all the same: only the
+        // news of the deletion stays, for the devices still to hear it.
+        sql.exec(
+            "DELETE FROM events WHERE chat_id = ? AND seq < ?",
+            vec![chat.into(), seq.into()],
+        )?;
+        sql.exec("DELETE FROM trilli WHERE chat_id = ?", vec![chat.into()])?;
+        Ok(Response::empty()?)
+    }
+
+    /// Archived or cleared on one device: the caller's other devices are told.
+    fn my_chat(&self, caller: &Caller, chat: &str, body: MyChat) -> ApiResult<Response> {
+        if body.archived.is_none() && body.cleared_through.is_none() {
+            return Err(bad("niente da cambiare"));
+        }
+        if self.chat_info(chat)?.is_none() && !self.deleted(chat)? {
+            return Err(ApiError(404, "conversazione inesistente"));
+        }
+        let event = EventBody::MyChat {
+            chat_id: chat.to_string(),
+            archived: body.archived,
+            cleared_through: body.cleared_through,
+        };
+        let devices: Vec<String> = query(
+            &self.sql(),
+            "SELECT id FROM devices WHERE user_id = ? AND id != ?",
+            vec![caller.user.clone().into(), caller.device.clone().into()],
+        )?
+        .iter()
+        .map(|r| text(r, 0))
+        .collect();
+        for device in devices {
+            self.append(caller, None, Some(&device), &event)?;
+        }
+        Ok(Response::empty()?)
     }
 
     fn current_members(&self, chat: &str) -> ApiResult<Vec<UserId>> {
@@ -972,9 +1095,7 @@ impl Team {
         if body.payload.len() > 256 * 1024 {
             return Err(bad("messaggio troppo grande"));
         }
-        let info = self
-            .chat_info(chat)?
-            .ok_or(ApiError(404, "conversazione inesistente"))?;
+        let info = self.live_chat(chat)?;
         if !info.members.contains(&caller.user) {
             return Err(ApiError(403, "non fai parte di questa conversazione"));
         }
@@ -1137,7 +1258,13 @@ impl Team {
         }
     }
 
-    fn events(&self, caller: &Caller, after: i64, limit: i64) -> ApiResult<EventsPage> {
+    fn events(
+        &self,
+        caller: &Caller,
+        after: i64,
+        limit: i64,
+        version: u32,
+    ) -> ApiResult<EventsPage> {
         let rows = query(
             &self.sql(),
             "SELECT e.seq, e.at, e.sender_user, e.sender_device, e.body FROM events e \
@@ -1149,12 +1276,15 @@ impl Team {
                  AND EXISTS ( \
                  SELECT 1 FROM chat_members m WHERE m.chat_id = e.chat_id AND m.user_id = ?3 \
                  AND m.joined_seq <= e.seq AND (m.left_seq IS NULL OR e.seq <= m.left_seq))) \
-             ) ORDER BY e.seq LIMIT ?4",
+             ) AND (?5 >= 2 OR e.body LIKE '{\"type\":\"message\"%' \
+               OR e.body LIKE '{\"type\":\"welcome\"%' OR e.body LIKE '{\"type\":\"user\"%') \
+             ORDER BY e.seq LIMIT ?4",
             vec![
                 after.into(),
                 caller.device.clone().into(),
                 caller.user.clone().into(),
                 (limit + 1).into(),
+                i64::from(version).into(),
             ],
         )?;
         let more = rows.len() as i64 > limit;
@@ -1351,6 +1481,8 @@ CREATE TABLE IF NOT EXISTS device_start(
   device_id TEXT PRIMARY KEY, seq INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS trilli(
   chat_id TEXT NOT NULL, user_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(chat_id, user_id));
+CREATE TABLE IF NOT EXISTS deleted_chats(
+  chat_id TEXT PRIMARY KEY, by_user TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS socket_tickets(
   hash BLOB PRIMARY KEY, device_id TEXT NOT NULL, expires_at INTEGER NOT NULL);
 ";

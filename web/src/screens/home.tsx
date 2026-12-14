@@ -269,20 +269,34 @@ function ChatList({
   const [failure, setFailure] = useState('');
   // The chat whose choices (pin, mute, read) are open.
   const [about, setAbout] = useState<string | null>(null);
+  // A deletion waiting for a yes, on the chat of `about`.
+  const [confirm, setConfirm] = useState<'me' | 'leave' | 'all' | null>(null);
+  // The list shows the archived chats instead of the others.
+  const [archive, setArchive] = useState(false);
   const shaking = useRing(state.ring);
   const me = state.account?.user_id;
   const aboutChat = state.chats.find((chat) => chat.id === about);
   const choose = (what: string, work: Promise<void>) => {
     setAbout(null);
+    setConfirm(null);
     setFailure('');
     work.catch(() => setFailure(`${what}: riprova tra un momento.`));
   };
 
   const wanted = query.trim().toLocaleLowerCase('it');
+  // A search looks everywhere, archived chats included.
   const chats = useMemo(
-    () => state.chats.filter((chat) => !wanted || chat.title.toLocaleLowerCase('it').includes(wanted)),
-    [state.chats, wanted],
+    () =>
+      state.chats.filter((chat) =>
+        wanted ? chat.title.toLocaleLowerCase('it').includes(wanted) : chat.archived === archive,
+      ),
+    [state.chats, wanted, archive],
   );
+  const archivedCount = state.chats.filter((chat) => chat.archived).length;
+  const closeAbout = () => {
+    setAbout(null);
+    setConfirm(null);
+  };
   // While searching, also the colleagues I have no chat with yet.
   const people = useMemo(() => {
     if (!wanted) return [];
@@ -348,6 +362,27 @@ function ChatList({
         </header>
       )}
       <div class="list fade">
+        {archive && !wanted && (
+          <div class="archive-head">
+            <button type="button" class="icon soft press" aria-label="Torna alle chat" onClick={() => setArchive(false)}>
+              <Icon name="back" size={20} />
+            </button>
+            <h3>Archiviate</h3>
+          </div>
+        )}
+        {!archive && !wanted && archivedCount > 0 && (
+          <button type="button" class="chat-row archive-row press" onClick={() => setArchive(true)}>
+            <span class="archive-mark" aria-hidden="true">
+              <Icon name="archive" size={21} />
+            </span>
+            <span class="chat-row-text">
+              <span class="chat-row-top">
+                <b>Archiviate</b>
+                <span class="archive-count">{archivedCount}</span>
+              </span>
+            </span>
+          </button>
+        )}
         {chats.map((chat) => (
           <ChatRow
             key={chat.id}
@@ -372,7 +407,7 @@ function ChatList({
           </button>
         ))}
         {wanted && chats.length === 0 && people.length === 0 && <p class="nothing">Nessuna chat o persona con questo nome.</p>}
-        {!wanted && state.chats.length === 0 && (
+        {!wanted && !archive && state.chats.length === 0 && (
           <p class="nothing">Ancora nessuna chat. Tocca la matita qui sopra per scrivere a qualcuno.</p>
         )}
         {failure && (
@@ -380,37 +415,139 @@ function ChatList({
             {failure}
           </p>
         )}
-        {!wanted && state.chats.length > 0 && (
-          <p class="hint tip">Tieni premuta una chat per fissarla, silenziarla o segnarla come letta.</p>
+        {archive && !wanted && (
+          <p class="hint tip">
+            {chats.length === 0
+              ? 'Nessuna chat archiviata.'
+              : 'Tornano tra le altre quando arriva un messaggio nuovo o un trillo, tranne le chat silenziate.'}
+          </p>
+        )}
+        {!archive && !wanted && state.chats.length > 0 && (
+          <p class="hint tip">Tieni premuta una chat per fissarla, silenziarla, archiviarla o eliminarla.</p>
         )}
       </div>
       {aboutChat && (
-        <Sheet title={aboutChat.title} close={() => setAbout(null)}>
-          <div class="sheet-head">
-            <h2>{aboutChat.title}</h2>
-          </div>
-          <div class="choices">
-            <Choice
-              icon={<Icon name="pin" size={20} />}
-              label={aboutChat.pinned ? 'Non tenerla più in alto' : 'Fissa in alto'}
-              onClick={() => choose('La chat non è stata spostata', session.setPinned(aboutChat.id, !aboutChat.pinned))}
+        <Sheet title={aboutChat.title} close={closeAbout}>
+          {confirm ? (
+            <Confirm
+              chat={aboutChat}
+              what={confirm}
+              back={() => setConfirm(null)}
+              go={() =>
+                confirm === 'all'
+                  ? choose('Il gruppo non è stato eliminato', session.deleteForEveryone(aboutChat.id))
+                  : choose('La chat non è stata eliminata', session.deleteForMe(aboutChat.id))
+              }
             />
-            <Choice
-              icon={<Icon name={aboutChat.muted ? 'bell' : 'mute'} size={20} />}
-              label={aboutChat.muted ? 'Riattiva gli avvisi' : 'Silenzia'}
-              onClick={() => choose('La chat non è stata silenziata', session.setMuted(aboutChat.id, !aboutChat.muted))}
-            />
-            {(aboutChat.unread > 0 || aboutChat.trillo) && (
-              <Choice
-                icon={<Icon name="eye" size={20} />}
-                label="Segna come letta"
-                onClick={() => choose('La chat non è stata segnata come letta', session.markRead(aboutChat.id))}
-              />
-            )}
-          </div>
+          ) : (
+            <>
+              <div class="sheet-head">
+                <h2>{aboutChat.title}</h2>
+              </div>
+              <div class="choices">
+                <Choice
+                  icon={<Icon name="pin" size={20} />}
+                  label={aboutChat.pinned ? 'Non tenerla più in alto' : 'Fissa in alto'}
+                  onClick={() => choose('La chat non è stata spostata', session.setPinned(aboutChat.id, !aboutChat.pinned))}
+                />
+                <Choice
+                  icon={<Icon name={aboutChat.muted ? 'bell' : 'mute'} size={20} />}
+                  label={aboutChat.muted ? 'Riattiva gli avvisi' : 'Silenzia'}
+                  onClick={() => choose('La chat non è stata silenziata', session.setMuted(aboutChat.id, !aboutChat.muted))}
+                />
+                {(aboutChat.unread > 0 || aboutChat.trillo) && (
+                  <Choice
+                    icon={<Icon name="eye" size={20} />}
+                    label="Segna come letta"
+                    onClick={() => choose('La chat non è stata segnata come letta', session.markRead(aboutChat.id))}
+                  />
+                )}
+                <Choice
+                  icon={<Icon name="archive" size={20} />}
+                  label={aboutChat.archived ? "Togli dall'archivio" : 'Archivia'}
+                  onClick={() =>
+                    choose('La chat non è stata archiviata', session.setArchived(aboutChat.id, !aboutChat.archived))
+                  }
+                />
+                {(aboutChat.kind === 'direct' || (aboutChat.kind === 'group' && !aboutChat.active)) && (
+                  <Choice
+                    icon={<Icon name="trash" size={20} />}
+                    label={aboutChat.kind === 'direct' ? 'Elimina per me' : "Togli dall'elenco"}
+                    danger
+                    onClick={() => setConfirm('me')}
+                  />
+                )}
+                {aboutChat.kind === 'group' && aboutChat.active && (
+                  <Choice icon={<Icon name="leave" size={20} />} label="Esci ed elimina per me" danger onClick={() => setConfirm('leave')} />
+                )}
+                {aboutChat.kind === 'group' && aboutChat.active && aboutChat.owner === me && (
+                  <Choice
+                    icon={<Icon name="trash" size={20} />}
+                    label="Elimina il gruppo per tutti"
+                    danger
+                    onClick={() => setConfirm('all')}
+                  />
+                )}
+                {aboutChat.kind === 'team' && (
+                  <p class="hint">Il gruppo di tutto il team non si può lasciare né eliminare.</p>
+                )}
+              </div>
+            </>
+          )}
         </Sheet>
       )}
     </section>
+  );
+}
+
+/** The yes asked before a chat goes: what happens, and to whom. */
+function Confirm({
+  chat,
+  what,
+  back,
+  go,
+}: {
+  chat: Chat;
+  what: 'me' | 'leave' | 'all';
+  back: () => void;
+  go: () => void;
+}) {
+  const first = chat.title.split(' ')[0];
+  const [title, body, action] =
+    what === 'all'
+      ? [
+          `Eliminare «${chat.title}» per tutti?`,
+          'Il gruppo, i messaggi, le foto e i file spariscono per tutti i membri, su ogni dispositivo. Non si può annullare.',
+          'Elimina per tutti',
+        ]
+      : what === 'leave'
+        ? [
+            `Uscire da «${chat.title}»?`,
+            'Esci dal gruppo e la sua cronologia sparisce dai tuoi dispositivi. Gli altri vedono che sei uscito e continuano a scriversi.',
+            'Esci ed elimina',
+          ]
+        : chat.kind === 'direct'
+          ? [
+              `Eliminare la chat con ${first}?`,
+              `I messaggi spariscono da questo telefono e dagli altri tuoi dispositivi. ${first} continua a vederli. Se ti riscrive, la chat riappare, vuota.`,
+              'Elimina per me',
+            ]
+          : [`Togliere «${chat.title}» dall'elenco?`, 'La sua cronologia sparisce dai tuoi dispositivi.', 'Elimina per me'];
+  return (
+    <>
+      <div class="sheet-head">
+        <h2>{title}</h2>
+        <p>{body}</p>
+      </div>
+      <div class="sheet-actions">
+        <button type="button" class="wide danger press" onClick={go}>
+          {action}
+        </button>
+        <button type="button" class="wide soft press" onClick={back}>
+          Annulla
+        </button>
+      </div>
+    </>
   );
 }
 

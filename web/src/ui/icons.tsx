@@ -182,6 +182,13 @@ const SHAPES = {
     </>
   ),
   poll: <path d="M5 20V10M12 20V4M19 20v-7" />,
+  archive: (
+    <>
+      <rect x="3" y="4" width="18" height="5" rx="1.5" />
+      <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4" />
+    </>
+  ),
+  leave: <path d="M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 16l-4-4 4-4M6 12h10" />,
   pin: (
     <>
       <path d="M12 17v5" />

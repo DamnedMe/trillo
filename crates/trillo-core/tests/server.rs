@@ -783,3 +783,150 @@ fn a_profile_photo_reaches_the_team() {
         .unwrap();
     assert_eq!(seen.avatar, None);
 }
+
+/// Archive, delete for me, leave a group and delete one for everyone, with
+/// a second device of the same person following along.
+#[test]
+fn chats_are_archived_left_and_deleted() {
+    let Some((url, secret)) = server() else {
+        eprintln!("TRILLO_TEST_SERVER non impostato: salto");
+        return;
+    };
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let dirs: Vec<_> = (0..4).map(|_| tempfile::tempdir().unwrap()).collect();
+    let mut gaia = Client::register(dirs[0].path(), &url, &secret, "Gaia", "PC").unwrap();
+    let mut hugo = Client::register(dirs[1].path(), &url, &secret, "Hugo", "PC").unwrap();
+    let mut irene = Client::register(dirs[2].path(), &url, &secret, "Irene", "PC").unwrap();
+    for c in [&mut gaia, &mut hugo, &mut irene] {
+        c.sync().unwrap();
+    }
+    let direct = gaia.open_direct(hugo.me()).unwrap();
+    gaia.send_text(&direct, "ciao Hugo").unwrap();
+    let lunch = hugo
+        .create_chat(
+            ChatKind::Group,
+            &[gaia.me().to_string(), irene.me().to_string()],
+            Some("Pranzo"),
+        )
+        .unwrap();
+    let alfa = gaia
+        .create_chat(
+            ChatKind::Group,
+            &[hugo.me().to_string(), irene.me().to_string()],
+            Some("Alfa"),
+        )
+        .unwrap();
+    for c in [&mut gaia, &mut hugo, &mut irene] {
+        c.sync().unwrap();
+    }
+
+    // Gaia's phone.
+    let offer = gaia.offer_link().unwrap();
+    let request = LinkRequest::begin(&url, &offer.code(), "Telefono di Gaia").unwrap();
+    let new_device = gaia.answer_link(&offer, true).unwrap().unwrap();
+    let LinkEnd::Linked(mut phone) = request.collect(dirs[3].path()).unwrap() else {
+        panic!("il telefono doveva essere collegato");
+    };
+    gaia.hand_history(&offer, &new_device).unwrap().unwrap();
+    gaia.sync().unwrap();
+    phone.take_history().unwrap();
+    phone.sync().unwrap();
+    let find = |c: &Client, id: &str| c.chats().unwrap().into_iter().find(|s| s.id == id);
+    assert!(find(&phone, &direct).is_some());
+
+    // Who created what, as the server says.
+    assert_eq!(
+        find(&gaia, &alfa).unwrap().owner.as_deref(),
+        Some(gaia.me())
+    );
+    assert_eq!(
+        find(&irene, &alfa).unwrap().owner.as_deref(),
+        Some(gaia.me())
+    );
+    assert!(gaia.may_delete_for_everyone(&find(&gaia, &alfa).unwrap()));
+    assert!(!gaia.may_delete_for_everyone(&find(&gaia, &lunch).unwrap()));
+
+    // Archived on the computer, archived on the phone; Hugo writes and it
+    // comes out on both.
+    gaia.set_archived(&direct, true).unwrap();
+    assert!(find(&gaia, &direct).unwrap().archived);
+    phone.sync().unwrap();
+    assert!(find(&phone, &direct).unwrap().archived);
+    hugo.sync().unwrap();
+    hugo.send_text(&direct, "ci sei?").unwrap();
+    for c in [&mut gaia, &mut phone] {
+        c.sync().unwrap();
+        assert!(!find(c, &direct).unwrap().archived);
+    }
+    // Silenced and archived: it stays aside when Hugo writes.
+    gaia.set_muted(&direct, true).unwrap();
+    gaia.set_archived(&direct, true).unwrap();
+    hugo.send_text(&direct, "silenzio").unwrap();
+    gaia.sync().unwrap();
+    assert!(find(&gaia, &direct).unwrap().archived);
+    gaia.set_muted(&direct, false).unwrap();
+    gaia.set_archived(&direct, false).unwrap();
+
+    // Deleted for Gaia: gone from her devices, Hugo keeps it all.
+    gaia.delete_for_me(&direct).unwrap();
+    assert!(find(&gaia, &direct).is_none());
+    assert!(gaia.messages(&direct, None, 50).unwrap().is_empty());
+    phone.sync().unwrap();
+    assert!(find(&phone, &direct).is_none());
+    hugo.sync().unwrap();
+    assert!(texts(&hugo, &direct).contains(&"ciao Hugo".to_string()));
+    // Hugo writes again: it comes back, with only the new message.
+    hugo.send_text(&direct, "di nuovo").unwrap();
+    for c in [&mut gaia, &mut phone] {
+        c.sync().unwrap();
+        assert!(find(c, &direct).is_some());
+        assert_eq!(texts(c, &direct), vec!["di nuovo".to_string()]);
+    }
+
+    // Gaia leaves Hugo's group: the others are told and take her out.
+    gaia.delete_for_me(&lunch).unwrap();
+    assert!(find(&gaia, &lunch).is_none());
+    phone.sync().unwrap();
+    assert!(find(&phone, &lunch).is_none());
+    hugo.sync().unwrap();
+    assert!(texts(&hugo, &lunch).contains(&"Gaia è uscito dal gruppo".to_string()));
+    assert!(
+        !find(&hugo, &lunch)
+            .unwrap()
+            .members
+            .contains(&gaia.me().to_string())
+    );
+    irene.sync().unwrap();
+    hugo.sync().unwrap();
+    hugo.send_text(&lunch, "senza Gaia").unwrap();
+    irene.sync().unwrap();
+    assert!(texts(&irene, &lunch).contains(&"senza Gaia".to_string()));
+    let leave_notes = texts(&irene, &lunch)
+        .iter()
+        .filter(|t| t.contains("uscito") || t.contains("tolto"))
+        .count();
+    assert_eq!(leave_notes, 1, "{:?}", texts(&irene, &lunch));
+    gaia.sync().unwrap();
+    assert!(find(&gaia, &lunch).is_none());
+
+    // Only Gaia may delete her group for everyone; the team never.
+    assert!(irene.delete_for_everyone(&alfa).is_err());
+    gaia.send_text(&alfa, "prima della fine").unwrap();
+    gaia.delete_for_everyone(&alfa).unwrap();
+    assert!(find(&gaia, &alfa).is_none());
+    for c in [&mut hugo, &mut irene] {
+        c.sync().unwrap();
+        let gone = find(c, &alfa).unwrap();
+        assert!(gone.gone && !gone.active);
+        assert_eq!(
+            texts(c, &alfa),
+            vec!["Gaia ha eliminato il gruppo".to_string()]
+        );
+        assert!(c.send_text(&alfa, "c'è nessuno?").is_err());
+    }
+    phone.sync().unwrap();
+    assert!(find(&phone, &alfa).is_none());
+    // Hugo takes the dead group off his list.
+    hugo.delete_for_me(&alfa).unwrap();
+    assert!(find(&hugo, &alfa).is_none());
+}

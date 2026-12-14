@@ -103,6 +103,15 @@ pub enum Command {
         chat: String,
         muted: bool,
     },
+    SetArchived {
+        chat: String,
+        archived: bool,
+    },
+    /// "Elimina per me": a group still going is left, any other chat is
+    /// emptied and hidden on all my devices.
+    DeleteForMe(String),
+    /// Deletes a group I created for everyone.
+    DeleteForEveryone(String),
     /// Join the call of a chat (answered with [`Event::CallReady`]); with
     /// `announce`, the chat is told that a call started.
     JoinCall {
@@ -637,6 +646,18 @@ impl Engine<'_> {
                 .client
                 .set_muted(&chat, muted)
                 .map_err(|e| e.to_string()),
+            Command::SetArchived { chat, archived } => self
+                .client
+                .set_archived(&chat, archived)
+                .map_err(|e| e.to_string()),
+            Command::DeleteForMe(chat) => self
+                .client
+                .delete_for_me(&chat)
+                .map_err(|e| format!("chat non eliminata: {e}")),
+            Command::DeleteForEveryone(chat) => self
+                .client
+                .delete_for_everyone(&chat)
+                .map_err(|e| format!("gruppo non eliminato: {e}")),
             Command::JoinCall {
                 chat,
                 video,

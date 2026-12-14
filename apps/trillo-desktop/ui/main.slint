@@ -4,7 +4,7 @@
 import { Theme } from "theme.slint";
 import { Icons, Icon, Logo, Island } from "widgets.slint";
 import { ChatItem, MessageItem, Reaction, PaneData, Colleague, PollOption, PollVoter, Palette, Avatar, IconButton, Card, ChatRow, Bubble, VoiceState } from "chat.slint";
-import { WidgetTitle, Dialog, MenuRow, PillButton, LineInput } from "kit.slint";
+import { WidgetTitle, Dialog, MenuRow, MenuLine, PillButton, DangerButton, LineInput } from "kit.slint";
 import { Cal, CalendarTab, EventDialog, PlanDialog, NextMeeting } from "calendar.slint";
 import { Emo, EmojiTarget, EmojiPicker, ReactionBar } from "emoji.slint";
 import { Stk, StickerSetup, StickerMaker } from "stickers.slint";
@@ -734,6 +734,11 @@ export component MainWindow inherits Window {
     callback search(string);
     callback open-chat(string, bool);
     callback chat-menu(string, string);
+    // Chats set aside: how many (0 while searching), and whether the list
+    // shows them instead of the others.
+    in property <int> archived-count;
+    in property <bool> archive-view;
+    callback show-archive(bool);
     callback send(int, string);
     callback attach(int);
     callback vote(int, string, int);
@@ -816,7 +821,11 @@ export component MainWindow inherits Window {
     property <int> poll-pane: -1;
     property <bool> poll-multiple: false;
     property <string> menu-chat;
+    property <ChatItem> menu-item;
     property <Point> menu-at;
+    // A deletion waiting for a yes: "me", "leave" or "all".
+    property <ChatItem> confirm-item;
+    property <string> confirm-what;
     property <int> selected-count: 0;
 
     Image {
@@ -1003,6 +1012,37 @@ export component MainWindow inherits Window {
                             padding-right: 8px;
                             spacing: 2px;
                             alignment: start;
+                            if root.list-open && root.archive-view: HorizontalLayout {
+                                padding-left: 4px;
+                                padding-bottom: 4px;
+                                spacing: 8px;
+                                IconButton { icon: Icons.chevron-left; label: "Torna alle chat"; size: 34px; clicked => { root.show-archive(false); } }
+                                Text { text: "Archiviate"; color: Theme.text; font-size: 17px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                            }
+                            if !root.archive-view && root.archived-count > 0: Rectangle {
+                                height: root.list-open ? 52px : 48px;
+                                border-radius: 16px;
+                                background: at.has-hover ? Theme.card2 : transparent;
+                                accessible-role: button;
+                                accessible-label: "Chat archiviate: \{root.archived-count}";
+                                HorizontalLayout {
+                                    padding-left: root.list-open ? 10px : 0;
+                                    padding-right: 12px;
+                                    spacing: 12px;
+                                    alignment: root.list-open ? stretch : center;
+                                    Rectangle {
+                                        width: 40px;
+                                        height: 40px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 20px;
+                                        background: Theme.card2;
+                                        Icon { name: Icons.archive; width: 18px; height: 18px; stroke: Theme.muted; }
+                                    }
+                                    if root.list-open: Text { text: "Archiviate"; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                                    if root.list-open: Text { text: root.archived-count; color: Theme.muted; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                                }
+                                at := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.show-archive(true); } }
+                            }
                             for c in root.chats: ChatRow {
                                 item: c;
                                 selected: c.open;
@@ -1011,16 +1051,23 @@ export component MainWindow inherits Window {
                                 open-side => { root.open-chat(c.id, true); }
                                 context(p) => {
                                     root.menu-chat = c.id;
+                                    root.menu-item = c;
                                     root.menu-at = { x: self.absolute-position.x + p.x, y: self.absolute-position.y + p.y };
                                 }
                             }
-                            if root.list-open && root.chats.length == 0 && root.state == 1: VerticalLayout {
+                            if root.list-open && root.archive-view: Text {
+                                text: root.chats.length == 0 ? "Nessuna chat archiviata." : "Una chat archiviata torna tra le altre quando arriva un messaggio nuovo o un trillo. Le chat silenziate restano qui finché non le togli tu.";
+                                color: Theme.muted;
+                                font-size: 11px;
+                                wrap: word-wrap;
+                            }
+                            if root.list-open && !root.archive-view && root.chats.length == 0 && root.state == 1: VerticalLayout {
                                 padding: 16px;
                                 spacing: 10px;
                                 Text { text: "Ancora nessuna chat."; color: Theme.text; font-size: 13px; font-weight: 600; }
                                 Text { text: "Premi + per scrivere a un collega o creare un gruppo."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
                             }
-                            if root.list-open && root.chats.length > 0 && root.chats.length < 8: Text {
+                            if root.list-open && !root.archive-view && root.chats.length > 0 && root.chats.length < 8: Text {
                                 text: "Clic su una chat per aprirla qui; sull'icona a destra per affiancarla (fino a 4). Trascina i divisori per dividere lo spazio, doppio clic per tornare a metà.";
                                 color: Theme.muted;
                                 font-size: 11px;
@@ -1336,7 +1383,7 @@ export component MainWindow inherits Window {
         menu := Rectangle {
             x: min(root.menu-at.x, root.width - self.width - 8px);
             y: min(root.menu-at.y, root.height - self.height - 8px);
-            width: 230px;
+            width: 250px;
             height: items.preferred-height;
             border-radius: 16px;
             background: Theme.menu;
@@ -1345,25 +1392,38 @@ export component MainWindow inherits Window {
             drop-shadow-color: #00000040;
             items := VerticalLayout {
                 padding: 6px;
-                for entry in [
-                    { id: "here", label: "Apri qui" },
-                    { id: "side", label: "Apri affiancata" },
-                    { id: "trillo", label: "Manda un trillo" },
-                    { id: "read", label: "Segna come letta" },
-                    { id: "pin", label: "Fissa o sblocca in alto" },
-                    { id: "mute", label: "Silenzia o riattiva" },
-                ]: Rectangle {
-                    height: 36px;
-                    border-radius: 10px;
-                    background: it.has-hover ? Theme.card2-hover : transparent;
-                    Text { x: 12px; text: entry.label; color: entry.id == "trillo" ? Theme.trillo-text : Theme.text; font-size: 13px; vertical-alignment: center; }
-                    it := TouchArea {
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => {
-                            root.chat-menu(root.menu-chat, entry.id);
-                            root.menu-chat = "";
-                        }
-                    }
+                MenuRow { icon: Icons.open; label: "Apri qui"; clicked => { root.chat-menu(root.menu-chat, "here"); root.menu-chat = ""; } }
+                MenuRow { icon: Icons.split; label: "Apri affiancata"; clicked => { root.chat-menu(root.menu-chat, "side"); root.menu-chat = ""; } }
+                if root.menu-item.active: MenuRow { icon: Icons.bell; label: "Manda un trillo"; tint: Theme.trillo-text; clicked => { root.chat-menu(root.menu-chat, "trillo"); root.menu-chat = ""; } }
+                MenuLine {}
+                if root.menu-item.unread > 0 || root.menu-item.trillo: MenuRow { icon: Icons.eye; label: "Segna come letta"; clicked => { root.chat-menu(root.menu-chat, "read"); root.menu-chat = ""; } }
+                MenuRow { icon: Icons.pin; label: root.menu-item.pinned ? "Non tenere in alto" : "Fissa in alto"; clicked => { root.chat-menu(root.menu-chat, "pin"); root.menu-chat = ""; } }
+                MenuRow { icon: root.menu-item.muted ? Icons.bell : Icons.bell-off; label: root.menu-item.muted ? "Riattiva gli avvisi" : "Silenzia"; clicked => { root.chat-menu(root.menu-chat, "mute"); root.menu-chat = ""; } }
+                MenuLine {}
+                MenuRow { icon: Icons.archive; label: root.menu-item.archived ? "Togli dall'archivio" : "Archivia"; clicked => { root.chat-menu(root.menu-chat, "archive"); root.menu-chat = ""; } }
+                if root.menu-item.kind == 0 || (root.menu-item.kind == 1 && !root.menu-item.active): MenuRow {
+                    icon: Icons.trash;
+                    label: root.menu-item.kind == 0 ? "Elimina per me" : "Togli dall'elenco";
+                    danger: true;
+                    clicked => { root.confirm-item = root.menu-item; root.confirm-what = "me"; root.menu-chat = ""; }
+                }
+                if root.menu-item.kind == 1 && root.menu-item.active: MenuRow {
+                    icon: Icons.leave;
+                    label: "Esci ed elimina per me";
+                    danger: true;
+                    clicked => { root.confirm-item = root.menu-item; root.confirm-what = "leave"; root.menu-chat = ""; }
+                }
+                if root.menu-item.can-delete-all: MenuRow {
+                    icon: Icons.trash;
+                    label: "Elimina il gruppo per tutti";
+                    danger: true;
+                    clicked => { root.confirm-item = root.menu-item; root.confirm-what = "all"; root.menu-chat = ""; }
+                }
+                if root.menu-item.kind == 2: Text {
+                    text: "Il gruppo di tutto il team non si può lasciare né eliminare.";
+                    color: Theme.muted;
+                    font-size: 11px;
+                    wrap: word-wrap;
                 }
             }
         }
@@ -1503,6 +1563,37 @@ export component MainWindow inherits Window {
                 clicked => {
                     root.message-action(root.deleting.pane, root.deleting.id, "delete");
                     root.deleting.id = "";
+                }
+            }
+        }
+    }
+
+    // Delete or leave a chat
+    if root.confirm-what != "": Dialog {
+        title: root.confirm-what == "all" ? "Eliminare «" + root.confirm-item.title + "» per tutti?"
+            : root.confirm-what == "leave" ? "Uscire da «" + root.confirm-item.title + "»?"
+            : root.confirm-item.kind == 0 ? "Eliminare la chat con " + root.confirm-item.title + "?"
+            : "Togliere «" + root.confirm-item.title + "» dall'elenco?";
+        card-width: 420px;
+        dismiss => { root.confirm-what = ""; }
+        Text {
+            text: root.confirm-what == "all" ? "Il gruppo, i messaggi, le foto e i file spariscono per tutti i membri, su ogni dispositivo. Non si può annullare."
+                : root.confirm-what == "leave" ? "Esci dal gruppo e la sua cronologia sparisce dai tuoi dispositivi. Gli altri vedono che sei uscito e continuano a scriversi. Per rientrare deve aggiungerti qualcuno."
+                : root.confirm-item.kind == 0 ? "I messaggi spariscono da questo PC e dagli altri tuoi dispositivi. " + root.confirm-item.title + " continua a vederli. Se ti riscrive, la chat riappare, vuota."
+                : "La sua cronologia sparisce dai tuoi dispositivi.";
+            color: Theme.muted;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 10px;
+            PillButton { text: "Annulla"; clicked => { root.confirm-what = ""; } }
+            DangerButton {
+                text: root.confirm-what == "all" ? "Elimina per tutti" : root.confirm-what == "leave" ? "Esci ed elimina" : "Elimina per me";
+                clicked => {
+                    root.chat-menu(root.confirm-item.id, root.confirm-what == "all" ? "delete-all" : root.confirm-what == "leave" ? "leave" : "delete-me");
+                    root.confirm-what = "";
                 }
             }
         }

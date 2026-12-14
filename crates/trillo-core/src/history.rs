@@ -48,6 +48,18 @@ const TABLES: &[(&str, &[&str], bool)] = &[
     ),
     ("chat_members", &["chat_id", "user_id"], false),
     (
+        "chat_flags",
+        &[
+            "chat_id",
+            "archived",
+            "hidden",
+            "cleared_seq",
+            "owner",
+            "gone",
+        ],
+        false,
+    ),
+    (
         "messages",
         &[
             "chat_id", "id", "seq", "sender", "at", "body", "edited", "deleted",

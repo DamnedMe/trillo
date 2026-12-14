@@ -56,6 +56,8 @@ struct Ui {
     users: HashMap<String, User>,
     chats: Vec<ChatSummary>,
     search: String,
+    /// The list shows the archived chats instead of the others.
+    archive_view: bool,
     panes: Vec<Pane>,
     pane_model: Rc<VecModel<PaneData>>,
     chat_model: Rc<VecModel<ChatItem>>,
@@ -157,6 +159,7 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             users: HashMap::new(),
             chats: vec![],
             search: String::new(),
+            archive_view: false,
             panes: vec![],
             pane_model,
             chat_model,
@@ -264,6 +267,12 @@ fn wire(w: &MainWindow) {
     wire_calendar(w);
     wire_stickers(w);
     wire_devices(w);
+    w.on_show_archive(|on| {
+        with_ui(|ui| {
+            ui.archive_view = on;
+            ui.refresh_chats();
+        });
+    });
     w.on_search(|text| {
         with_ui(|ui| {
             ui.search = text.to_string();
@@ -935,6 +944,7 @@ impl Ui {
             }
             Event::Chats(chats) => {
                 self.chats = chats;
+                self.drop_missing_panes();
                 self.refresh_trillo();
                 self.refresh_chats();
                 self.refresh_pane_headers();
@@ -1172,13 +1182,28 @@ impl Ui {
     fn refresh_chats(&self) {
         let needle = self.search.trim().to_lowercase();
         let open: HashSet<&str> = self.panes.iter().map(|p| p.chat.as_str()).collect();
+        // A search looks everywhere, archived chats included.
+        let archive_view = self.archive_view && needle.is_empty();
         let rows: Vec<ChatItem> = self
             .chats
             .iter()
-            .filter(|c| needle.is_empty() || c.title.to_lowercase().contains(&needle))
+            .filter(|c| {
+                if needle.is_empty() {
+                    c.archived == archive_view
+                } else {
+                    c.title.to_lowercase().contains(&needle)
+                }
+            })
             .map(|c| self.chat_item(c, open.contains(c.id.as_str())))
             .collect();
         sync_model(&self.chat_model, rows);
+        let archived = if needle.is_empty() {
+            self.chats.iter().filter(|c| c.archived).count()
+        } else {
+            0
+        };
+        self.window.set_archived_count(archived as i32);
+        self.window.set_archive_view(archive_view);
         let unread: u32 = self
             .chats
             .iter()
@@ -1226,6 +1251,16 @@ impl Ui {
             muted: c.muted,
             active: c.active,
             open,
+            archived: c.archived,
+            kind: match c.kind {
+                ChatKind::Direct => 0,
+                ChatKind::Group => 1,
+                ChatKind::Team => 2,
+            },
+            can_delete_all: c.kind == ChatKind::Group
+                && c.active
+                && c.owner.as_deref() == Some(self.me.as_str()),
+            gone: c.gone,
         }
     }
 
@@ -1404,6 +1439,23 @@ impl Ui {
         self.command(Command::MarkRead(chat.to_string()));
     }
 
+    /// A chat deleted for me leaves the screen too.
+    fn drop_missing_panes(&mut self) {
+        let before = self.panes.len();
+        for i in (0..self.panes.len()).rev() {
+            if !self.chats.iter().any(|c| c.id == self.panes[i].chat) {
+                self.panes.remove(i);
+                self.pane_model.remove(i);
+            }
+        }
+        if self.panes.len() != before {
+            let focused = self.window.get_focused_pane().max(0) as usize;
+            self.window
+                .set_focused_pane(focused.min(self.panes.len().saturating_sub(1)) as i32);
+            self.shown_changed();
+        }
+    }
+
     fn close_pane(&mut self, pane: usize) {
         if pane < self.panes.len() && self.panes.len() > 1 {
             self.panes.remove(pane);
@@ -1430,6 +1482,21 @@ impl Ui {
                 chat: chat.into(),
                 muted: !summary.is_some_and(|c| c.muted),
             }),
+            "archive" => {
+                let Some(c) = summary else { return };
+                let archived = !c.archived;
+                self.command(Command::SetArchived {
+                    chat: chat.into(),
+                    archived,
+                });
+                self.toast(&if archived {
+                    format!("«{}» archiviata", c.title)
+                } else {
+                    format!("«{}» è tornata tra le chat", c.title)
+                });
+            }
+            "delete-me" | "leave" => self.command(Command::DeleteForMe(chat.into())),
+            "delete-all" => self.command(Command::DeleteForEveryone(chat.into())),
             _ => {}
         }
     }

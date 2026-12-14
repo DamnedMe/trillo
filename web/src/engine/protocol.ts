@@ -43,6 +43,12 @@ export interface Chat {
   pinned: boolean;
   muted: boolean;
   active: boolean;
+  /** Set aside under «Archiviate». */
+  archived: boolean;
+  /** Who created it, when known: only they may delete a group for all. */
+  owner: string | null;
+  /** Deleted for everyone by who created it. */
+  gone: boolean;
 }
 
 /** Where a file is and how to open it: given back to the engine as it came. */
@@ -181,6 +187,11 @@ export interface Commands {
   send: { args: { chat: string; body: Body }; value: string };
   set_pinned: { args: { chat: string; pinned: boolean }; value: null };
   set_muted: { args: { chat: string; muted: boolean }; value: null };
+  set_archived: { args: { chat: string; archived: boolean }; value: null };
+  /** A group still going is left; any other chat is emptied and hidden. */
+  delete_for_me: { args: { chat: string }; value: null };
+  /** Deletes a group I created, for everyone. */
+  delete_for_everyone: { args: { chat: string }; value: null };
   events: { args: { from_ms: number; to_ms: number }; value: CalendarEvent[] };
   plan_event: { args: { chat: string; info: EventInfo }; value: string };
   cancel_event: { args: { chat: string; event: string }; value: null };
