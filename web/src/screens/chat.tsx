@@ -6,7 +6,8 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Chat, FileRef, Message } from '../engine/protocol';
 import { clock, dayLabel, daysAgo, isOnline, presenceDot, presenceLabel } from '../format';
 import { durationLabel } from '../media';
-import { type Outgoing, type Session, type State, words } from '../session';
+import { domainOf, firstLink } from '../links';
+import { type Outgoing, type ReadyPreview, type Session, type State, words } from '../session';
 import { Avatar } from '../ui/avatar';
 import { useBackToClose, useRing } from '../ui/hooks';
 import { Icon } from '../ui/icons';
@@ -129,6 +130,25 @@ export function Conversation({
   const [editing, setEditing] = useState<Message | null>(null);
   const [viewing, setViewing] = useState<FileRef | null>(null);
   const [recorder, setRecorder] = useState<Recorder | null>(null);
+  // The preview of the first link being written: read by the server for
+  // this phone (a browser cannot read other sites), kept by address.
+  const [previews, setPreviews] = useState<Record<string, ReadyPreview | 'loading' | 'failed'>>({});
+  const [dropped, setDropped] = useState('');
+  const linkUrl = editing ? null : firstLink(draft);
+  const preview = linkUrl && linkUrl !== dropped ? previews[linkUrl] : undefined;
+  useEffect(() => {
+    if (!linkUrl || previews[linkUrl]) return;
+    // Read once the address has stopped changing under the fingers.
+    const timer = setTimeout(() => {
+      setPreviews((all) => ({ ...all, [linkUrl]: 'loading' }));
+      session.preview(linkUrl).then(
+        (ready) => setPreviews((all) => ({ ...all, [linkUrl]: ready })),
+        () => setPreviews((all) => ({ ...all, [linkUrl]: 'failed' })),
+      );
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [linkUrl]);
+  const linkShown = preview === 'loading' || (preview !== undefined && preview !== 'failed');
   const scroller = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLInputElement>(null);
@@ -164,7 +184,9 @@ export function Conversation({
       if (text !== editing.content.text) void attempt('La modifica non è partita', () => session.edit(target, text));
       return;
     }
-    session.send(text, replyTo?.content.id);
+    const ready = preview !== undefined && preview !== 'loading' && preview !== 'failed' ? preview : undefined;
+    session.send(text, replyTo?.content.id, ready && firstLink(text) === ready.page.url ? ready : undefined);
+    setDropped('');
     setReplyTo(null);
     toLatest();
   };
@@ -280,7 +302,9 @@ export function Conversation({
     : '';
 
   return (
-    <main class={`app conversation pop${context && !recorder ? ' has-context' : ''}`}>
+    <main
+      class={`app conversation pop${context && !recorder ? ' has-context' : ''}${linkShown && !recorder ? ' has-link' : ''}`}
+    >
       <div class={`messages${shaking ? ' shake' : ''}`} ref={scroller} onScroll={onScroll}>
         <div class="thread">
           {open?.more && (
@@ -392,6 +416,35 @@ export function Conversation({
         <Recording recorder={recorder} end={(keep) => void endRecording(keep)} />
       ) : (
         <form class="glass composer" onSubmit={send}>
+          {linkShown && linkUrl && (
+            <div class="link-draft pop">
+              <span
+                class="link-thumb"
+                aria-hidden="true"
+                style={preview !== 'loading' && preview?.picture ? undefined : { background: 'var(--card-2)' }}
+              >
+                {preview !== 'loading' && preview?.picture ? (
+                  <LocalPicture bytes={preview.picture} />
+                ) : (
+                  domainOf(linkUrl).slice(0, 1).toUpperCase()
+                )}
+              </span>
+              <span class="two-lines">
+                <small>{preview === 'loading' ? 'Preparo l’anteprima…' : 'Anteprima del link'}</small>
+                <b>{preview !== 'loading' && preview ? preview.page.title : linkUrl}</b>
+                <span>{preview !== 'loading' && preview?.page.site ? preview.page.site : domainOf(linkUrl)}</span>
+              </span>
+              <button
+                type="button"
+                class="icon press"
+                aria-label="Togli l’anteprima, invia solo il link"
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => setDropped(linkUrl)}
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+          )}
           {context && (
             <div class="context">
               <Icon name={editing ? 'pencil' : 'reply'} size={16} stroke={2.2} />
@@ -984,4 +1037,15 @@ function NudgeButton({ last, busy, onPress }: { last: number | null; busy: boole
       <Icon name="bell" size={resting ? 15 : 19} stroke={2.2} />
     </button>
   );
+}
+
+/** A picture the page holds as bytes (a link's preview before it is sent). */
+function LocalPicture({ bytes }: { bytes: ArrayBuffer }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    const made = URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
+    setUrl(made);
+    return () => URL.revokeObjectURL(made);
+  }, [bytes]);
+  return url ? <img src={url} alt="" draggable={false} /> : null;
 }

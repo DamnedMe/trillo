@@ -232,6 +232,20 @@ impl Api {
         self.post(SOCKET_TICKET_PATH, &serde_json::json!({}))
     }
 
+    /// What the page at `url` says about itself, read by the server. Only
+    /// the phone asks: a browser cannot read other sites.
+    pub fn page_preview(&self, url: &str) -> ApiResult<PagePreview> {
+        let mut query = String::new();
+        for b in url.bytes() {
+            if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+                query.push(b as char);
+            } else {
+                query.push_str(&format!("%{b:02X}"));
+            }
+        }
+        self.get(&format!("{PREVIEW_PATH}?url={query}"))
+    }
+
     pub fn create_chat(&self, kind: ChatKind) -> ApiResult<ChatInfo> {
         self.post(CHATS_PATH, &CreateChat { kind })
     }

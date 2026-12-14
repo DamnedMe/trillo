@@ -46,6 +46,9 @@ cd web && TRILLO_TEST_SECRET=<codice del team di prova> npm test
 - `install.spec.ts`: Android. La prova fa la parte del browser che dice "questa pagina si può installare": la
   home lo propone una volta, un no viene ricordato, e la voce resta nelle impostazioni, insieme al link per
   scaricare l'APK quando il server ne ha uno.
+- `links.spec.ts`: un link scritto da un telefono diventa cliccabile; l'anteprima compare sopra il campo, la X
+  la toglie, e inviata arriva all'altro telefono come tessera con l'immagine (ADR 017). La risposta del server
+  è finta: qui non si raggiungono siti veri. Senza `TRILLO_TEST_SECRET` viene saltata.
 - `fakes.ts`: un finto abbonamento alle notifiche, per le prove che non ne hanno uno vero.
 
 `TRILLO_CHROMIUM` indica un Chromium già installato, se non si vuole scaricare quello di Playwright

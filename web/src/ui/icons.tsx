@@ -82,6 +82,7 @@ const SHAPES = {
     </>
   ),
   plus: <path d="M12 5v14M5 12h14" />,
+  open: <path d="M7 17 17 7M9 7h8v8" />,
   hangup: <path d={PHONE} transform="rotate(135 12 12)" />,
   video: (
     <>

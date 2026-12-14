@@ -5,7 +5,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use trillo_core::client::{Client, ClientError, ClientResult, LinkEnd, LinkRequest};
-use trillo_core::content::{Body, EventInfo, FileRef, Rsvp};
+use trillo_core::content::{Body, EventInfo, FileRef, LinkPreview, Rsvp};
 use trillo_media::voice;
 use trillo_protocol::Presence;
 use trillo_protocol::api::ChatKind;
@@ -113,6 +113,11 @@ pub enum Command {
         chat: String,
         body: Body,
     },
+    /// What the page at `url` says about itself, read by the server (the
+    /// browser cannot read other sites). Answer: a `PagePreview`.
+    Preview {
+        url: String,
+    },
     SetPinned {
         chat: String,
         pinned: bool,
@@ -209,6 +214,27 @@ pub enum Upload {
     /// Sets my profile photo: the bytes are a small square picture the page
     /// already cut (JPEG or PNG, at most 512 KB).
     SetPhoto,
+    /// Sends a text with the preview of its first link: the bytes are the
+    /// page's picture already made small (JPEG), or none. Answer: the
+    /// message's id.
+    SendLinked {
+        chat: String,
+        text: String,
+        #[serde(default)]
+        reply_to: Option<String>,
+        link: LinkMeta,
+    },
+}
+
+/// A link preview without its picture, as the page hands it over.
+#[derive(Debug, Deserialize)]
+pub struct LinkMeta {
+    pub url: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub site: String,
 }
 
 /// What the page can ask to get bytes back ([`Engine::bytes`]).
@@ -489,6 +515,7 @@ impl Engine {
                 self.client()?.mark_read(&chat)?;
                 Ok(Value::Null)
             }
+            Command::Preview { url } => Ok(json!(self.client()?.api().page_preview(&url)?)),
             Command::Send { chat, body } => {
                 if !matches!(
                     body,
@@ -626,6 +653,35 @@ impl Engine {
                     file,
                     caption,
                     forwarded_from: None,
+                };
+                Ok(json!(client.send(&chat, body)?.id))
+            }
+            Upload::SendLinked {
+                chat,
+                text,
+                reply_to,
+                link,
+            } => {
+                if text.trim().is_empty() || link.title.trim().is_empty() {
+                    return Err(ClientError::Other("messaggio vuoto".into()));
+                }
+                // Without its picture if the picture does not go up.
+                let image = if data.is_empty() {
+                    None
+                } else {
+                    client.upload("anteprima.jpg", "image/jpeg", data).ok()
+                };
+                let body = Body::Text {
+                    text,
+                    reply_to,
+                    forwarded_from: None,
+                    link: Some(LinkPreview {
+                        url: link.url,
+                        title: link.title,
+                        description: link.description,
+                        site: link.site,
+                        image,
+                    }),
                 };
                 Ok(json!(client.send(&chat, body)?.id))
             }

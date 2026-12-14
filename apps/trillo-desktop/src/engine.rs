@@ -27,6 +27,13 @@ use trillo_protocol::{
 /// Messages kept on screen per chat (older ones load on demand).
 const PAGE: u32 = 120;
 
+/// The preview that goes with a text.
+#[derive(Debug)]
+pub enum LinkJob {
+    Ready(crate::links::Fetched),
+    Fetch(String),
+}
+
 /// What the window asks for.
 #[derive(Debug)]
 pub enum Command {
@@ -37,6 +44,13 @@ pub enum Command {
     Send {
         chat: String,
         body: Body,
+    },
+    /// A text with the preview of its first link: read already while it
+    /// was typed, or to be read now (a few seconds at most).
+    SendLinked {
+        chat: String,
+        body: Body,
+        link: LinkJob,
     },
     SendFile {
         chat: String,
@@ -511,6 +525,7 @@ impl Engine<'_> {
                 .send(&chat, body)
                 .map(|_| ())
                 .map_err(|e| format!("messaggio non inviato: {e}")),
+            Command::SendLinked { chat, body, link } => self.send_linked(&chat, body, link),
             Command::SendFile {
                 chat,
                 path,
@@ -888,6 +903,39 @@ impl Engine<'_> {
             // No line just now: the next tick asks again.
             Err(e) => tracing::debug!("collegamento: {e}"),
         }
+    }
+
+    fn send_linked(&mut self, chat: &str, mut body: Body, job: LinkJob) -> Result<(), String> {
+        let fetched = match job {
+            LinkJob::Ready(f) => Some(f),
+            LinkJob::Fetch(url) => crate::links::fetch(&url),
+        };
+        if let (Some(f), Body::Text { link, .. }) = (fetched, &mut body) {
+            // Without its picture if the picture does not go up.
+            let image = f.image.as_ref().and_then(|bytes| {
+                let file = self
+                    .client
+                    .upload("anteprima.jpg", "image/jpeg", bytes)
+                    .ok()?;
+                // My own copy shows at once, without downloading it back.
+                (self.emit)(Event::ChatPhoto {
+                    blob: file.blob.clone(),
+                    bytes: Some(bytes.clone()),
+                });
+                Some(file)
+            });
+            *link = Some(trillo_core::content::LinkPreview {
+                url: f.url,
+                title: f.title,
+                description: f.description,
+                site: f.site,
+                image,
+            });
+        }
+        self.client
+            .send(chat, body)
+            .map(|_| ())
+            .map_err(|e| format!("messaggio non inviato: {e}"))
     }
 
     fn send_file(

@@ -7,6 +7,7 @@
 //! - [`api`]: the server's HTTP API; `live`: its WebSocket notifications.
 //! - [`calendar`]: events and meetings, kept in the local archive.
 //! - [`history`]: the copy of the archive handed to a newly linked device.
+//! - [`links`]: links in a text and what a page says about itself.
 //! - [`trillo`]: the nudge rules.
 //! - [`time`]: clocks that also work in a browser.
 //!
@@ -20,6 +21,7 @@ pub mod client;
 pub mod content;
 pub mod history;
 mod http;
+pub use trillo_protocol::links;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod live;
 pub mod store;

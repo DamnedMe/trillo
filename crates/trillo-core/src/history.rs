@@ -245,6 +245,7 @@ mod tests {
                 text: text.into(),
                 reply_to: None,
                 forwarded_from: None,
+                link: None,
             },
         }
     }

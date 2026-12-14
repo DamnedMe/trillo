@@ -107,6 +107,7 @@ fn three_colleagues_chat_end_to_end() {
                 text: "Ciao!".into(),
                 reply_to: Some(hello.clone()),
                 forwarded_from: None,
+                link: None,
             },
         )
         .unwrap();

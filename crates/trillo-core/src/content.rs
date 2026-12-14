@@ -30,6 +30,11 @@ pub enum Body {
         /// Display name of the original author, when forwarded.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         forwarded_from: Option<String>,
+        /// A preview of the first link in the text, made by the sender's
+        /// device and sent encrypted with the message, so that neither the
+        /// server nor who reads ever opens the site (see ADR 017).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        link: Option<LinkPreview>,
     },
     /// A file stored encrypted on the server.
     File {
@@ -117,6 +122,22 @@ pub struct EventInfo {
     /// Minutes before the start for the reminder (0: none).
     #[serde(default)]
     pub reminder_min: u32,
+}
+
+/// What a link leads to, as its page describes itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkPreview {
+    /// The address as it is opened (with its scheme).
+    pub url: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// The site's own name, or its domain.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub site: String,
+    /// The page's picture, re-encoded small and stored encrypted like a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<FileRef>,
 }
 
 /// An answer to an event.
@@ -258,6 +279,7 @@ mod tests {
             text: "ciao".into(),
             reply_to: None,
             forwarded_from: None,
+            link: None,
         };
         assert_eq!(Content::new(text).notify(), Some(Notify::Message));
         assert_eq!(Content::new(Body::Trillo).notify(), Some(Notify::Trillo));
@@ -283,6 +305,7 @@ mod tests {
             text: "ciao".into(),
             reply_to: Some("abc".into()),
             forwarded_from: None,
+            link: None,
         });
         assert_eq!(Content::from_bytes(&c.to_bytes()), Some(c));
 
