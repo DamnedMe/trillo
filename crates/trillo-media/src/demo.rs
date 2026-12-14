@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::synth::{Generator, Pattern};
 use crate::{
     CallCommand, CallEvent, CallHandle, EventSink, LOCAL_ID, LocalVideo, ScreenOption,
-    ScreenSource, VideoFrame, VideoKind,
+    ScreenSource, Thumbnail, VideoFrame, VideoKind,
 };
 
 /// Simulated colleagues: id, name, backdrop hue.
@@ -81,7 +81,14 @@ pub fn start(sink: EventSink) -> CallHandle {
                 }
             }
             CallCommand::ListScreens => {
-                sink(CallEvent::ScreenOptions(demo_screen_options()));
+                let sink = sink.clone();
+                std::thread::spawn(move || {
+                    let options = demo_screen_options();
+                    sink(CallEvent::ScreenOptions(options.clone()));
+                    // Pictures arrive a moment later, as in a real call.
+                    std::thread::sleep(Duration::from_millis(400));
+                    sink(CallEvent::ScreenOptions(with_demo_pictures(options)));
+                });
             }
             CallCommand::ShareScreen(source) if !st.sharing => {
                 st.sharing = true;
@@ -141,6 +148,7 @@ fn demo_screen_options() -> Vec<ScreenOption> {
             id: i as u64,
         },
         label: label.to_string(),
+        thumbnail: None,
     });
     let windows = windows
         .iter()
@@ -152,8 +160,37 @@ fn demo_screen_options() -> Vec<ScreenOption> {
                 id: 100 + i as u64,
             },
             label: label.to_string(),
+            thumbnail: None,
         });
     screens.chain(windows).collect()
+}
+
+/// Drawn stand-ins for window pictures: a title bar and a few blocks.
+fn with_demo_pictures(mut options: Vec<ScreenOption>) -> Vec<ScreenOption> {
+    let tints = [[22u8, 163, 74], [37, 99, 235], [124, 58, 237]];
+    for (n, option) in options.iter_mut().filter(|o| o.source.window).enumerate() {
+        let (w, h) = (1280u32, 800u32);
+        let tint = tints[n % tints.len()];
+        let mut bgra = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                let c = if y < 90 {
+                    tint
+                } else if (x / 160 + y / 120 + n as u32).is_multiple_of(3)
+                    && x % 160 > 16
+                    && y % 120 > 16
+                {
+                    [70, 70, 78]
+                } else {
+                    [235, 235, 240]
+                };
+                bgra[i..i + 4].copy_from_slice(&[c[2], c[1], c[0], 255]);
+            }
+        }
+        option.thumbnail = Thumbnail::from_bgra(&bgra, w, h, (w * 4) as usize);
+    }
+    options
 }
 
 fn local_camera(sink: &EventSink) -> Option<LocalVideo> {

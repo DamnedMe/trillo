@@ -36,7 +36,7 @@ use tokio::sync::mpsc;
 
 use crate::{
     CallCommand, CallEvent, CallHandle, EventSink, LOCAL_ID, LocalVideo, ScreenOption,
-    ScreenSource, VideoFrame, VideoKind,
+    ScreenSource, Thumbnail, VideoFrame, VideoKind,
 };
 
 /// Where and how to join.
@@ -211,7 +211,11 @@ async fn run(
                     }
                     Some(CallCommand::ListScreens) => {
                         let sink = sink.clone();
-                        std::thread::spawn(move || sink(CallEvent::ScreenOptions(list_screen_options())));
+                        std::thread::spawn(move || {
+                            let options = list_screen_options();
+                            sink(CallEvent::ScreenOptions(options.clone()));
+                            sink(CallEvent::ScreenOptions(with_window_pictures(options)));
+                        });
                     }
                     Some(CallCommand::ShareScreen(chosen)) => {
                         if screen.is_none() {
@@ -513,10 +517,56 @@ fn list_screen_options() -> Vec<ScreenOption> {
                 } else {
                     format!("Schermo {}", i + 1)
                 },
+                thumbnail: None,
             });
         }
     }
     options
+}
+
+/// Most windows given a picture in the list; the rest show an icon.
+const MAX_WINDOW_PICTURES: usize = 24;
+
+/// Takes one small picture of each window in `options`.
+fn with_window_pictures(mut options: Vec<ScreenOption>) -> Vec<ScreenOption> {
+    for option in options
+        .iter_mut()
+        .filter(|o| o.source.window)
+        .take(MAX_WINDOW_PICTURES)
+    {
+        option.thumbnail = window_picture(option.source.id);
+    }
+    options
+}
+
+/// One frame of a window, shrunk. A capturer can need a few tries before
+/// its first frame, so it gets five.
+fn window_picture(id: u64) -> Option<Thumbnail> {
+    let mut capturer = DesktopCapturer::new(DesktopCapturerOptions::new(
+        DesktopCaptureSourceType::Window,
+    ))?;
+    let source = capturer
+        .get_source_list()
+        .into_iter()
+        .find(|s| s.id() == id)?;
+    let (tx, rx) = std::sync::mpsc::channel::<Option<Thumbnail>>();
+    capturer.start_capture(Some(source), move |result| {
+        if let Ok(frame) = result {
+            let _ = tx.send(Thumbnail::from_bgra(
+                frame.data(),
+                frame.width() as u32,
+                frame.height() as u32,
+                frame.stride() as usize,
+            ));
+        }
+    });
+    for _ in 0..5 {
+        capturer.capture_frame();
+        if let Ok(picture) = rx.recv_timeout(Duration::from_millis(80)) {
+            return picture;
+        }
+    }
+    None
 }
 
 /// Captures a screen or a window on its own thread at about 15 frames per
@@ -571,10 +621,7 @@ impl ScreenCapture {
                     #[cfg(target_os = "linux")]
                     None => (None, String::new()),
                     #[cfg(not(target_os = "linux"))]
-                    None => (
-                        capturer.get_source_list().into_iter().next(),
-                        String::new(),
-                    ),
+                    None => (capturer.get_source_list().into_iter().next(), String::new()),
                 };
 
                 capturer.start_capture(pick, move |result| {

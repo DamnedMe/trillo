@@ -53,8 +53,6 @@ struct UiCall {
     toast_timer: slint::Timer,
     handle: Option<CallHandle>,
     generation: u64,
-    /// Your own share, while it runs: window or screen, and what it shows.
-    own_share: Option<(bool, String)>,
     /// The list offered by the "what to share" dialog.
     share_options: Vec<ScreenOption>,
     /// Ask what to share in our own dialog (Windows, demo). On Linux the
@@ -109,7 +107,6 @@ pub fn open(config: Config) -> anyhow::Result<()> {
             toast_timer: slint::Timer::default(),
             handle: None,
             generation: 0,
-            own_share: None,
             share_options: vec![],
             use_picker: false,
         })
@@ -300,7 +297,6 @@ fn start_call(window: &CallWindow, config: &Config) {
             screen: None,
         }];
         call.started = None;
-        call.own_share = None;
         call.use_picker = cfg!(windows)
             || matches!(config.mode, Mode::Demo)
             || std::env::var("TRILLO_SCREEN_PICKER").is_ok_and(|v| v == "1");
@@ -503,15 +499,20 @@ impl UiCall {
             CallEvent::ParticipantLeft { id } => self.participants.retain(|p| p.id != id),
             CallEvent::VideoEnded { participant, kind } => {
                 if participant == LOCAL_ID && kind == VideoKind::Screen {
-                    self.own_share = None;
                     window.set_sharing(false);
                 }
                 self.set_video(&(participant, kind), None);
                 return;
             }
-            CallEvent::ScreenShareStarted { window: is_window, label } => {
-                self.own_share = Some((is_window, label));
+            CallEvent::ScreenShareStarted {
+                window: is_window,
+                label,
+            } => {
+                window.set_share_is_window(is_window);
+                window.set_share_label(label.into());
+                window.set_share_bar_hidden(false);
                 window.set_sharing(true);
+                return;
             }
             CallEvent::ScreenOptions(options) => {
                 let choices = |windows: bool| {
@@ -522,6 +523,16 @@ impl UiCall {
                         .map(|(i, o)| ShareChoice {
                             label: o.label.clone().into(),
                             index: i as i32,
+                            has_thumb: o.thumbnail.is_some(),
+                            thumb: o
+                                .thumbnail
+                                .as_ref()
+                                .map(|t| {
+                                    Image::from_rgba8(SharedPixelBuffer::clone_from_slice(
+                                        &t.rgba, t.width, t.height,
+                                    ))
+                                })
+                                .unwrap_or_default(),
                         })
                         .collect();
                     ModelRc::new(VecModel::from(list))
@@ -596,30 +607,8 @@ impl UiCall {
         };
         let mut keys = vec![];
         let mut tiles = vec![];
-        // Shared screens first: they are what people look at. Your own is a
-        // still card, never the captured picture (see VideoTile).
-        if let Some((is_window, label)) = &self.own_share {
-            let me = self.participants.iter().find(|p| p.id == LOCAL_ID);
-            keys.push((LOCAL_ID.to_string(), VideoKind::Screen));
-            tiles.push(Tile {
-                id: LOCAL_ID.into(),
-                name: if *is_window {
-                    "Stai condividendo una finestra".into()
-                } else {
-                    "Stai condividendo lo schermo".into()
-                },
-                initials: me.map(|p| initials(&p.name)).unwrap_or_default().into(),
-                hue: hue_for(LOCAL_ID),
-                video: Image::default(),
-                has_video: false,
-                muted: false,
-                speaking: false,
-                hand: false,
-                is_local: true,
-                is_screen: true,
-                detail: label.clone().into(),
-            });
-        }
+        // Shared screens first: they are what people look at. Your own is
+        // never shown: the call window would capture itself (a bar says it).
         for p in &self.participants {
             if let Some(screen) = &p.screen {
                 keys.push((p.id.clone(), VideoKind::Screen));
@@ -639,7 +628,6 @@ impl UiCall {
                     hand: false,
                     is_local: p.id == LOCAL_ID,
                     is_screen: true,
-                    detail: SharedString::new(),
                 });
             }
         }
@@ -657,7 +645,6 @@ impl UiCall {
                 hand: p.hand,
                 is_local: p.id == LOCAL_ID,
                 is_screen: false,
-                detail: SharedString::new(),
             });
         }
         // Only other people's screens go big by themselves: yours is a card.

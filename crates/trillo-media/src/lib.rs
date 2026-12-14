@@ -74,14 +74,18 @@ pub enum CallEvent {
     Speaking {
         participants: Vec<String>,
     },
-    /// What can be shared, answering [`CallCommand::ListScreens`].
+    /// What can be shared, answering [`CallCommand::ListScreens`]. It comes
+    /// twice: at once without pictures, then the same list with them.
     ScreenOptions(Vec<ScreenOption>),
     /// Your own screen share is running. `label` says what is shared, e.g.
     /// "Schermo 1" or a window title (empty when the system chose it).
     ///
     /// Your own share sends no preview frames: showing the shared screen
     /// inside the call window would capture itself again and again.
-    ScreenShareStarted { window: bool, label: String },
+    ScreenShareStarted {
+        window: bool,
+        label: String,
+    },
     /// Something went wrong but the call goes on.
     Warning(String),
     /// The call ended, by choice or because the connection dropped.
@@ -117,6 +121,57 @@ pub struct ScreenOption {
     pub source: ScreenSource,
     /// "Schermo 1", or the window title.
     pub label: String,
+    /// A small picture of the window, when it could be taken.
+    pub thumbnail: Option<Thumbnail>,
+}
+
+/// A small RGBA picture (8 bits per channel), at most [`Thumbnail::MAX_W`] wide.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Thumbnail {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl Thumbnail {
+    pub const MAX_W: u32 = 320;
+    pub const MAX_H: u32 = 200;
+
+    /// Shrinks a BGRA desktop frame (rows `stride` bytes apart) to fit
+    /// MAX_W x MAX_H, by nearest pixel: enough for a picker card.
+    pub fn from_bgra(data: &[u8], width: u32, height: u32, stride: usize) -> Option<Self> {
+        if width == 0
+            || height == 0
+            || data.len() < stride * (height as usize - 1) + width as usize * 4
+        {
+            return None;
+        }
+        let scale = (Self::MAX_W as f32 / width as f32)
+            .min(Self::MAX_H as f32 / height as f32)
+            .min(1.0);
+        let w = ((width as f32 * scale) as u32).max(1);
+        let h = ((height as f32 * scale) as u32).max(1);
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            let sy = (y as u64 * height as u64 / h as u64) as usize;
+            for x in 0..w {
+                let sx = (x as u64 * width as u64 / w as u64) as usize;
+                let i = sy * stride + sx * 4;
+                rgba.extend_from_slice(&[data[i + 2], data[i + 1], data[i], 255]);
+            }
+        }
+        Some(Self {
+            width: w,
+            height: h,
+            rgba,
+        })
+    }
+}
+
+impl std::fmt::Debug for Thumbnail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Thumbnail({}x{})", self.width, self.height)
+    }
 }
 
 /// Whether the window title belongs to Trillo itself, which is never
@@ -205,4 +260,32 @@ pub enum LocalVideo {
     #[cfg(feature = "camera")]
     Webcam(camera::Webcam),
     Synthetic(synth::Generator),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thumbnail_shrinks_and_swaps_channels() {
+        // 640x400 blue-ish BGRA frame with 8 bytes of row padding.
+        let (w, h, stride) = (640u32, 400u32, 640 * 4 + 8);
+        let mut data = vec![0u8; stride * h as usize];
+        for row in data.chunks_exact_mut(stride) {
+            for px in row[..w as usize * 4].chunks_exact_mut(4) {
+                px.copy_from_slice(&[200, 100, 10, 255]);
+            }
+        }
+        let t = Thumbnail::from_bgra(&data, w, h, stride).unwrap();
+        assert_eq!((t.width, t.height), (320, 200));
+        assert_eq!(&t.rgba[..4], &[10, 100, 200, 255]);
+        assert!(Thumbnail::from_bgra(&data[..10], w, h, stride).is_none());
+    }
+
+    #[test]
+    fn own_windows_are_recognised() {
+        assert!(is_own_window("Trillo"));
+        assert!(is_own_window("Trillo · Videochiamata"));
+        assert!(!is_own_window("Trillo note.txt - Blocco note"));
+    }
 }
