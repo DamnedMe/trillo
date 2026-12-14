@@ -337,8 +337,10 @@ component Pane inherits Card {
         Rectangle {
             height: 72px;
             HorizontalLayout {
+                // The same 16px inset as the messages and the composer below,
+                // so the last button lines up with the microphone button.
                 padding-left: 16px;
-                padding-right: 12px;
+                padding-right: 16px;
                 spacing: 12px;
                 // Avatar and name: in a chat for two, a click opens the
                 // other person's profile card.
@@ -446,7 +448,11 @@ component Pane inherits Card {
                         }
                         t := TouchArea { mouse-cursor: trillo-btn.resting ? MouseCursor.default : MouseCursor.pointer; clicked => { root.trillo(); } }
                     }
-                    if root.can-close: IconButton { icon: Icons.close; label: "Chiudi questa chat"; size: 32px; tint: Theme.muted; clicked => { root.close(); } }
+                    // Smaller than the others: centred on the same line.
+                    if root.can-close: VerticalLayout {
+                        alignment: center;
+                        IconButton { icon: Icons.close; label: "Chiudi questa chat"; size: 32px; tint: Theme.muted; clicked => { root.close(); } }
+                    }
                 }
             }
             Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
