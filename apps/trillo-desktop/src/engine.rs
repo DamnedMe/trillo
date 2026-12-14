@@ -43,6 +43,13 @@ pub enum Command {
         path: PathBuf,
         caption: String,
     },
+    /// A file that is not on the disk (a pasted picture).
+    SendBytes {
+        chat: String,
+        name: String,
+        bytes: Vec<u8>,
+        caption: String,
+    },
     /// A recorded voice message, already encoded.
     SendVoice {
         chat: String,
@@ -492,6 +499,12 @@ impl Engine<'_> {
                 path,
                 caption,
             } => self.send_file(&chat, &path, caption),
+            Command::SendBytes {
+                chat,
+                name,
+                bytes,
+                caption,
+            } => self.send_bytes(&chat, name, bytes, caption),
             Command::SendVoice {
                 chat,
                 data,
@@ -850,6 +863,16 @@ impl Engine<'_> {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "file".into());
+        self.send_bytes(chat, name, bytes, caption)
+    }
+
+    fn send_bytes(
+        &mut self,
+        chat: &str,
+        name: String,
+        bytes: Vec<u8>,
+        caption: String,
+    ) -> Result<(), String> {
         let mime = mime_for(&name);
         let file = self
             .client
