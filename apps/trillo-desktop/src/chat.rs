@@ -148,6 +148,9 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
     window
         .global::<Opz>()
         .set_archived_row(settings.archived_row);
+    // macOS keeps its own frame and traffic lights; elsewhere the window
+    // buttons are part of the top bar.
+    window.set_own_frame(!cfg!(target_os = "macos"));
     let pane_model = Rc::new(VecModel::<PaneData>::default());
     let chat_model = Rc::new(VecModel::<ChatItem>::default());
     let reply_model = Rc::new(VecModel::<SharedString>::default());
