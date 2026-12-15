@@ -5,7 +5,8 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 
 import type { Chat, FileRef, Message } from '../engine/protocol';
 import { clock, dayLabel, daysAgo, isOnline, presenceDot, presenceLabel } from '../format';
-import { durationLabel } from '../media';
+import { documentKind } from '../docs/kind';
+import { durationLabel, isPicture } from '../media';
 import { domainOf, firstLink } from '../links';
 import { type Outgoing, type ReadyPreview, type Session, type State, words } from '../session';
 import { Avatar } from '../ui/avatar';
@@ -14,6 +15,7 @@ import { Icon } from '../ui/icons';
 import { Choice, Sheet } from '../ui/sheet';
 import { LONGEST_SECONDS, Recorder } from '../voice';
 import { Bubble, type BubbleItem, usePlayer } from './bubbles';
+import { DocumentViewer } from './document';
 import { EventForm } from './events';
 import { otherOf } from './home';
 
@@ -534,9 +536,17 @@ export function Conversation({
         </form>
       )}
 
-      {viewing && (
-        <Viewer file={viewing} session={session} close={() => setViewing(null)} fail={setFailure} />
-      )}
+      {viewing &&
+        (isPicture(viewing) || documentKind(viewing) === 'other' ? (
+          <Viewer file={viewing} session={session} close={() => setViewing(null)} fail={setFailure} />
+        ) : (
+          <DocumentViewer
+            file={viewing}
+            kind={documentKind(viewing) as 'pdf' | 'text'}
+            session={session}
+            close={() => setViewing(null)}
+          />
+        ))}
 
       {over && (
         <Sheet title={SHEET_TITLES[over.kind]} close={close}>

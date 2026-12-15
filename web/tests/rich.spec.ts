@@ -18,6 +18,29 @@ function watch(page: Page): string[] {
   return errors;
 }
 
+/** A PDF of two pages, 200 x 100 points, with a black square in the middle of each. */
+function samplePdf(): Buffer {
+  const content = '80 30 40 40 re f';
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R >>',
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R >>',
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  objects.forEach((body, i) => {
+    offsets.push(pdf.length);
+    pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) pdf += `${String(offset).padStart(10, '0')} 00000 n \n`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(pdf, 'latin1');
+}
+
 /** A phone of its own (nothing shared with the others), signed up as `name`. */
 async function phone(browser: Browser, baseURL: string, name: string): Promise<Page> {
   const context = await browser.newContext({ baseURL, permissions: ['microphone'] });
@@ -141,16 +164,48 @@ test('two phones exchange everything a chat can hold', async ({ browser, baseURL
 
   const notes = 'Appunti della riunione\n'.repeat(40);
   await send('Documento', [{ name: 'appunti.txt', mimeType: 'text/plain', buffer: Buffer.from(notes) }]);
-  const card = bruno.getByRole('button', { name: 'Scarica appunti.txt' });
+  // A text file opens in the reader, without being saved...
+  const card = bruno.getByRole('button', { name: 'Apri appunti.txt' });
   await expect(card).toContainText('cifrato', { timeout: 30_000 });
-  const download = bruno.waitForEvent('download');
   await card.click();
+  const reader = bruno.getByRole('dialog', { name: 'appunti.txt' });
+  await expect(reader.locator('.doc-text')).toContainText('Appunti della riunione');
+  await expect(reader).toContainText('Testo · 40 righe');
+  // ...and is saved from there.
+  const download = bruno.waitForEvent('download');
+  await reader.getByRole('button', { name: 'Scarica il documento' }).click();
   const saved = await download;
   expect(saved.suggestedFilename()).toBe('appunti.txt');
   const stream = await saved.createReadStream();
   const chunks: Buffer[] = [];
   for await (const chunk of stream) chunks.push(chunk as Buffer);
   expect(Buffer.concat(chunks).toString()).toBe(notes);
+  await bruno.goBack();
+  await expect(bruno.getByRole('dialog')).toHaveCount(0);
+
+  // A PDF: its pages are drawn on the phone, by the reader of its own.
+  await send('Documento', [{ name: 'preventivo.pdf', mimeType: 'application/pdf', buffer: samplePdf() }]);
+  await bruno.getByRole('button', { name: 'Apri preventivo.pdf' }).click({ timeout: 30_000 });
+  const pdf = bruno.getByRole('dialog', { name: 'preventivo.pdf' });
+  await expect(pdf).toContainText('PDF · 2 pagine');
+  await expect(pdf.locator('.doc-where')).toHaveText('Pagina 1 di 2');
+  // The black square in the middle of the first page, on white paper.
+  const page1 = pdf.getByRole('img', { name: 'Pagina 1' });
+  await expect
+    .poll(() =>
+      page1.evaluate((canvas: HTMLCanvasElement) => {
+        if (canvas.width === 0) return 'vuota';
+        const paint = canvas.getContext('2d')!;
+        const corner = paint.getImageData(1, 1, 1, 1).data;
+        const middle = paint.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data;
+        return `${corner[0]},${middle[0]}`;
+      }),
+    )
+    .toBe('255,0');
+  await pdf.getByRole('button', { name: 'Ingrandisci' }).click();
+  await expect(pdf.getByRole('button', { name: 'Adatta allo schermo' })).toHaveText('125%');
+  await bruno.goBack();
+  await expect(bruno.getByRole('dialog')).toHaveCount(0);
 
   // A voice message: recorded on one phone, played on the other.
   await anna.getByRole('button', { name: 'Registra un messaggio vocale' }).click();

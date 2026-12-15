@@ -21,6 +21,7 @@ use trillo_protocol::{Presence, api::ChatKind};
 use crate::attach::{self, Clip, Source, Staged};
 use crate::calendar::{self, Calendar, Ctx};
 use crate::devices;
+use crate::document::Documents;
 use crate::engine::{self, Command, Event, LinkJob, LinkStep};
 use crate::links::{self, Fetched};
 use crate::media::{self, Media};
@@ -29,8 +30,8 @@ use crate::settings::{self, Settings};
 use crate::stickers::{self, Stickers};
 use crate::voice::{self, Voice};
 use crate::{
-    Attachment, Cal, ChatItem, Colleague, Dev, LinkStrip, MainWindow, MessageItem, MessageMenu,
-    Opz, PaneData, PollOption, PollVoter, Reaction, SoundChoice, Stk, WidgetFile,
+    Attachment, Cal, ChatItem, Colleague, Dev, Doc, LinkStrip, MainWindow, MessageItem,
+    MessageMenu, Opz, PaneData, PollOption, PollVoter, Reaction, SoundChoice, Stk, WidgetFile,
 };
 
 /// Most chats on screen at once.
@@ -95,6 +96,8 @@ struct Ui {
     media: Media,
     /// The photo open large over the window.
     viewing: Option<FileRef>,
+    /// The document read over the window.
+    docs: Documents,
     /// Asks the engine how the link of a phone is going, once a second
     /// from the moment a code is out to the end.
     link_timer: slint::Timer,
@@ -180,6 +183,7 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
         |loaded| post(move |ui| ui.sticker_loaded(loaded)),
     );
     let media = Media::new(&window, |loaded| post(move |ui| ui.photo_loaded(loaded)));
+    let docs = Documents::new(&window, |ready| post(move |ui| ui.docs.ready(ready)));
     let voice = Voice::new(&window);
     window.show()?;
 
@@ -212,6 +216,7 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             pending_direct_call: None,
             stickers,
             media,
+            docs,
             viewing: None,
             link_timer: slint::Timer::default(),
             link_expires: 0,
@@ -397,6 +402,28 @@ fn wire(w: &MainWindow) {
             ui.media.closed();
         });
     });
+    {
+        let d = w.global::<Doc>();
+        d.on_close(|| {
+            with_ui(|ui| ui.docs.closed());
+        });
+        d.on_save(|| {
+            with_ui(|ui| {
+                if let Some(file) = ui.docs.file() {
+                    save_dialog(file);
+                }
+            });
+        });
+        d.on_zoom(|step| {
+            with_ui(|ui| ui.docs.zoom(step));
+        });
+        d.on_scrolled(|top, height| {
+            with_ui(|ui| ui.docs.scrolled(top, height));
+        });
+        d.on_resized(|width| {
+            with_ui(|ui| ui.docs.resized(width));
+        });
+    }
     w.on_viewer_save(|| {
         with_ui(|ui| {
             if let Some(file) = ui.viewing.clone() {
@@ -1276,6 +1303,7 @@ impl Ui {
             Event::StickerSent { sticker, file } => self.stickers.sent(&sticker, file),
             Event::Sticker { blob, png } => self.stickers.downloaded(&blob, png),
             Event::ChatPhoto { blob, bytes } => self.media.downloaded(&blob, bytes),
+            Event::Document { blob, bytes } => self.docs.downloaded(&blob, bytes),
             Event::Photo { avatar, pixels } => {
                 self.photos.insert(avatar, pixels.map(Image::from_rgba8));
                 self.refresh_me();
@@ -2457,8 +2485,9 @@ impl Ui {
         });
     }
 
-    /// A click on a file: a photo opens large, a video in the player, any
-    /// other file asks where to save it.
+    /// A click on a file: a photo opens large, a video in the player, a
+    /// PDF or a text file in the reader, any other file asks where to save
+    /// it.
     fn file_clicked(&mut self, pane: usize, id: &str) {
         let file = match self.message(pane, id).map(|m| &m.content.body) {
             Some(Body::File { file, .. }) => file.clone(),
@@ -2476,7 +2505,14 @@ impl Ui {
                 self.toast("Apro il video…");
                 self.command(Command::PlayVideo(file));
             }
-            _ => save_dialog(file),
+            _ => match trillo_docs::kind(&file.name, &file.mime) {
+                kind @ (trillo_docs::Kind::Pdf | trillo_docs::Kind::Text) => {
+                    if self.docs.view(&file, kind) {
+                        self.command(Command::LoadDocument(file));
+                    }
+                }
+                trillo_docs::Kind::Other => save_dialog(file),
+            },
         }
     }
 

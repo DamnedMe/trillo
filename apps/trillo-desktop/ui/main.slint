@@ -10,6 +10,7 @@ import { Emo, EmojiTarget, EmojiPicker, ReactionBar } from "emoji.slint";
 import { Stk, StickerSetup, StickerMaker } from "stickers.slint";
 import { Dev, DevicesDialog } from "devices.slint";
 import { Opz, SettingsPage } from "settings.slint";
+import { Doc, DocumentViewer } from "document.slint";
 
 export { VoiceState }
 
@@ -2365,6 +2366,9 @@ export component MainWindow inherits Window {
             vn := Text { text: root.viewer-note; color: #FFFFFF; font-size: 13px; }
         }
     }
+
+    // A document, read over the window
+    if Doc.open: DocumentViewer {}
 
     // Short messages at the bottom
     if root.toast != "": Rectangle {

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { FileRef, LinkPreview, Message } from '../engine/protocol';
 import { domainOf, findLinks, openable } from '../links';
 import { clock } from '../format';
+import { documentKind } from '../docs/kind';
 import { durationLabel, isPicture, LARGEST_SHOWN, sizeLabel } from '../media';
 import type { Session, State } from '../session';
 import { Avatar } from '../ui/avatar';
@@ -188,9 +189,22 @@ function Picture({
   );
 }
 
-function FileCard({ file, session, fail }: { file: FileRef; session: Session; fail: (text: string) => void }) {
+function FileCard({
+  file,
+  session,
+  view,
+  fail,
+}: {
+  file: FileRef;
+  session: Session;
+  view: (file: FileRef) => void;
+  fail: (text: string) => void;
+}) {
   const [busy, setBusy] = useState(false);
+  // A PDF or a text file opens in the reader; anything else is saved.
+  const readable = documentKind(file) !== 'other';
   const save = async () => {
+    if (readable) return view(file);
     if (busy) return;
     setBusy(true);
     try {
@@ -202,7 +216,12 @@ function FileCard({ file, session, fail }: { file: FileRef; session: Session; fa
     }
   };
   return (
-    <button type="button" class="attachment press" aria-label={`Scarica ${file.name}`} onClick={() => void save()}>
+    <button
+      type="button"
+      class="attachment press"
+      aria-label={readable ? `Apri ${file.name}` : `Scarica ${file.name}`}
+      onClick={() => void save()}
+    >
       <span class="tile">
         <Icon name={busy ? 'download' : 'file'} size={18} />
       </span>
@@ -483,7 +502,7 @@ export function Bubble({
         {isPicture(content.file) ? (
           <Picture file={content.file} session={session} label={content.file.name} view={view} />
         ) : (
-          <FileCard file={content.file} session={session} fail={fail} />
+          <FileCard file={content.file} session={session} view={view} fail={fail} />
         )}
         {content.caption && <span class="text">{content.caption}</span>}
       </>

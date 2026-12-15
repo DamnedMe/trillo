@@ -19,6 +19,7 @@ mod call;
 mod chat;
 mod config;
 mod devices;
+mod document;
 mod emoji;
 mod emoji_font;
 mod engine;
