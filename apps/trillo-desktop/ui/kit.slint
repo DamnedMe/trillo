@@ -22,7 +22,10 @@ export component Dialog inherits Rectangle {
     background: Theme.overlay;
     TouchArea { clicked => { root.dismiss(); } }
     card := Rectangle {
-        width: root.card-width;
+        // Never wider than the window, and centred in it.
+        width: min(root.card-width, root.width - 40px);
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
         height: min(root.height - 40px, inner.preferred-height);
         border-radius: 26px;
         background: Theme.menu;
@@ -35,11 +38,11 @@ export component Dialog inherits Rectangle {
         Flickable {
             content-height: inner.preferred-height;
             inner := VerticalLayout {
-                width: root.card-width;
+                width: card.width;
                 height: self.preferred-height;
                 padding: 22px;
                 spacing: 14px;
-                if root.title != "": Text { text: root.title; color: Theme.text; font-size: 20px; font-weight: 700; font-family: "Space Grotesk"; }
+                if root.title != "": Text { text: root.title; color: Theme.text; font-size: 20px; font-weight: 700; font-family: "Space Grotesk"; wrap: word-wrap; }
                 @children
             }
         }
