@@ -284,7 +284,8 @@ test('a phone that is not looking is told with a notification that hides the tex
       ]);
 
     // A trillo says it is one, and is not kept for a phone that is off for hours.
-    await anna.getByRole('button', { name: 'Manda un trillo' }).click();
+    await anna.getByRole('button', { name: /^Trilli di oggi/ }).click();
+    await anna.getByRole('dialog', { name: 'Trilli di oggi' }).getByRole('button', { name: /^Manda un trillo/ }).click();
     const second = await service.next(1);
     expect(second, 'a notification for the trillo').not.toBeNull();
     expect(second!.headers.ttl).toBe('3600');

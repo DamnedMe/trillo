@@ -15,7 +15,7 @@ async function phone(browser: Browser, baseURL: string, name: string): Promise<P
   return page;
 }
 
-test('one trillo a minute: the bell recharges in a ring', async ({ browser, baseURL }) => {
+test('trilli are counted on the bell, one a minute, and do not fill the chat', async ({ browser, baseURL }) => {
   test.skip(!secret, 'TRILLO_TEST_SECRET non impostato');
   test.setTimeout(180_000);
 
@@ -31,20 +31,39 @@ test('one trillo a minute: the bell recharges in a ring', async ({ browser, base
   await field.fill('ciao');
   await field.press('Enter');
 
-  // The first trillo goes, and the bell starts recharging.
-  await anna.getByRole('button', { name: 'Manda un trillo' }).click();
-  const resting = anna.getByRole('button', { name: /^Trillo in ricarica, pronto tra \d+ secondi$/ });
-  await expect(resting).toBeVisible();
+  // The bell opens the trilli of today; from there the first trillo goes,
+  // and the bell starts recharging with a magenta 1 on its corner.
+  const bell = anna.getByRole('button', { name: /^Trilli di oggi/ });
+  await expect(bell).toHaveAccessibleName('Trilli di oggi: nessuno');
+  await bell.click();
+  const sheet = anna.getByRole('dialog', { name: 'Trilli di oggi' });
+  await expect(sheet.getByText('Nessun trillo oggi.')).toBeVisible();
+  await sheet.getByRole('button', { name: 'Manda un trillo a Bruno' }).click();
+  await expect(sheet).toBeHidden();
+  await expect(bell).toHaveAccessibleName(/^Trilli di oggi: 1\. Il prossimo tra \d+ secondi$/);
+  await expect(anna.locator('.nudge-count')).toHaveText('1');
   await expect(anna.locator('.nudge-ring .charge')).toBeVisible();
   await expect(bruno.locator('.chat-row.trillo')).toBeVisible({ timeout: 30_000 });
 
-  // A second tap inside the minute says how long is left and sends nothing.
-  await resting.click();
-  await expect(anna.getByRole('alert')).toHaveText(/^Un trillo al minuto: il prossimo tra \d+ secondi\.$/);
-  await expect(anna.getByText(/^Hai mandato un trillo/)).toHaveCount(1);
+  // The chat has no line for it: it is in the sheet, with the button
+  // waiting for the minute to pass.
+  await expect(anna.getByText(/^Hai mandato un trillo/)).toHaveCount(0);
+  await bell.click();
+  await expect(sheet.locator('.trilli-list li')).toHaveCount(1);
+  await expect(sheet.getByText('Hai mandato un trillo')).toBeVisible();
+  await expect(sheet.getByRole('button', { name: /^Il prossimo tra \d+ secondi$/ })).toBeDisabled();
+  await anna.keyboard.press('Escape');
+  await expect(sheet).toBeHidden();
+
+  // Bruno sees the same count on his bell, and no line in the chat.
+  await bruno.locator('.chat-row').filter({ hasText: annaName }).click();
+  await expect(bruno.locator('.nudge-count')).toHaveText('1');
+  await expect(bruno.getByText(/mandato un trillo/)).toHaveCount(0);
+  await bruno.getByRole('button', { name: /^Trilli di oggi/ }).click();
+  await expect(bruno.getByRole('dialog', { name: 'Trilli di oggi' }).getByText('Anna ti ha mandato un trillo')).toBeVisible();
 
   // Back and in again: the ring is still there, it lives in the chat, not on the screen.
   await anna.getByRole('button', { name: 'Torna alle chat' }).click();
   await anna.locator('.chat-row').filter({ hasText: brunoName }).click();
-  await expect(anna.getByRole('button', { name: /^Trillo in ricarica/ })).toBeVisible();
+  await expect(anna.getByRole('button', { name: /^Trilli di oggi: 1\. Il prossimo tra/ })).toBeVisible();
 });

@@ -3,7 +3,7 @@
 
 import { Theme } from "theme.slint";
 import { Icons, Icon, Logo, Island } from "widgets.slint";
-import { ChatItem, MessageItem, Reaction, PaneData, Colleague, PollOption, PollVoter, Palette, Avatar, IconButton, Card, ChatRow, Bubble, VoiceState } from "chat.slint";
+import { ChatItem, MessageItem, Reaction, PaneData, TrilloEntry, Colleague, PollOption, PollVoter, Palette, Avatar, IconButton, Card, ChatRow, Bubble, VoiceState } from "chat.slint";
 import { WidgetTitle, Dialog, MenuRow, MenuLine, PillButton, DangerButton, LineInput } from "kit.slint";
 import { Cal, CalendarTab, EventDialog, PlanDialog, NextMeeting } from "calendar.slint";
 import { Emo, EmojiTarget, EmojiPicker, ReactionBar } from "emoji.slint";
@@ -28,7 +28,7 @@ export struct MessageMenu {
     saveable: bool,
 }
 
-export { ChatItem, MessageItem, Reaction, PaneData, Colleague, PollOption, PollVoter }
+export { ChatItem, MessageItem, Reaction, PaneData, TrilloEntry, Colleague, PollOption, PollVoter }
 
 import "fonts/Inter-400.ttf";
 import "fonts/Inter-500.ttf";
@@ -442,7 +442,9 @@ component Pane inherits Card {
     property <string> cid: data.chat-id;
     // Narrow when four chats share the screen: icons only in the header.
     property <bool> compact: self.width < 600px;
-    changed cid => { composer.text = ""; list.stick = true; root.profile-open = false; }
+    changed cid => { composer.text = ""; list.stick = true; root.profile-open = false; root.trilli-open = false; }
+    // The trilli of today, under the bell.
+    property <bool> trilli-open: false;
     // The other person's profile card, under the header.
     property <bool> profile-open: false;
 
@@ -518,7 +520,7 @@ component Pane inherits Card {
                         background: self.resting ? (Theme.dark ? #FFFFFF0F : #18181B0A) : t.has-hover ? Theme.trillo : Theme.trillo-soft;
                         animate background { duration: Theme.quick; }
                         accessible-role: button;
-                        accessible-label: self.resting ? "Trillo in ricarica, pronto tra \{root.trillo-left} secondi" : "Manda un trillo";
+                        accessible-label: "Trilli di oggi: \{root.data.trilli.length}" + (self.resting ? ", il prossimo tra \{root.trillo-left} secondi" : "");
                         HorizontalLayout {
                             alignment: center;
                             spacing: 5px;
@@ -566,7 +568,26 @@ component Pane inherits Card {
                                 vertical-alignment: center;
                             }
                         }
-                        t := TouchArea { mouse-cursor: trillo-btn.resting ? MouseCursor.default : MouseCursor.pointer; clicked => { root.trillo(); } }
+                        // The trilli of today: a magenta dot with the count on the corner.
+                        if root.data.trilli.length > 0: Rectangle {
+                            x: parent.width - self.width + 6px;
+                            y: -6px;
+                            width: max(20px, count.preferred-width + 10px);
+                            height: 20px;
+                            border-radius: 10px;
+                            background: Theme.trillo;
+                            border-width: 2px;
+                            border-color: Theme.menu;
+                            count := Text {
+                                text: root.data.trilli.length > 99 ? "99+" : root.data.trilli.length;
+                                color: #FFFFFF;
+                                font-size: 11px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                        t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.profile-open = false; root.trilli-open = !root.trilli-open; } }
                     }
                     // Smaller than the others: centred on the same line.
                     if root.can-close: VerticalLayout {
@@ -847,6 +868,95 @@ component Pane inherits Card {
                 IconButton { icon: Icons.phone; label: "Chiamata"; size: 40px; clicked => { root.profile-open = false; root.call(false); } }
                 IconButton { icon: Icons.video; label: "Videochiamata"; size: 40px; clicked => { root.profile-open = false; root.call(true); } }
                 IconButton { icon: Icons.bell; label: "Manda un trillo"; size: 40px; tint: Theme.trillo-text; clicked => { root.profile-open = false; root.trillo(); } }
+            }
+        }
+    }
+
+    // The trilli of today, under the bell, with the button to send one.
+    if root.trilli-open: TouchArea { clicked => { root.trilli-open = false; } }
+    Rectangle {
+        x: root.width - self.width - 16px;
+        y: root.trilli-open ? 68px : 58px;
+        width: min(320px, root.width - 32px);
+        height: tcol.preferred-height;
+        opacity: root.trilli-open ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity, y { duration: Theme.quick; easing: ease-out; }
+        border-radius: 22px;
+        background: Theme.menu;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 10px;
+        drop-shadow-color: #00000040;
+        accessible-role: groupbox;
+        accessible-label: "Trilli di oggi";
+        TouchArea {}
+        tcol := VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: "Trilli di oggi"; color: Theme.text; font-size: 16px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                Text { text: "si azzera a mezzanotte"; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+            }
+            if root.data.trilli.length == 0: Text {
+                text: "Nessun trillo oggi.";
+                color: Theme.muted;
+                font-size: 13px;
+            }
+            if root.data.trilli.length > 0: VerticalLayout {
+                spacing: 2px;
+                for e[i] in root.data.trilli: HorizontalLayout {
+                    visible: i < 6;
+                    height: i < 6 ? 36px : 0px;
+                    spacing: 10px;
+                    Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        width: 26px;
+                        height: 26px;
+                        border-radius: 13px;
+                        background: e.mine ? Theme.card2 : Theme.trillo-soft;
+                        Icon { x: 6.5px; y: 6.5px; width: 13px; height: 13px; name: e.mine ? Icons.arrow-out : Icons.arrow-in; stroke: e.mine ? Theme.muted : Theme.trillo-text; stroke-width: 2.4px; }
+                    }
+                    Text { text: e.text; color: Theme.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                    Text { text: e.time; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                }
+                if root.data.trilli.length > 6: Text {
+                    text: "e altri \{root.data.trilli.length - 6} prima";
+                    color: Theme.muted;
+                    font-size: 12px;
+                }
+            }
+            send-trillo := Rectangle {
+                property <bool> resting: root.trillo-left > 0;
+                height: 40px;
+                border-radius: 20px;
+                background: self.resting ? Theme.card2 : sendt.has-hover ? Theme.trillo-text : Theme.trillo;
+                animate background { duration: Theme.quick; }
+                accessible-role: button;
+                accessible-label: self.resting ? "Il prossimo trillo tra \{root.trillo-left} secondi" : "Manda un trillo";
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    Icon { y: (parent.height - self.height) / 2; width: 16px; height: 16px; name: Icons.bell; stroke: send-trillo.resting ? Theme.muted : #FFFFFF; }
+                    Text {
+                        text: send-trillo.resting ? "Il prossimo tra \{root.trillo-left} s" : root.data.trillo-to != "" ? "Manda un trillo a " + root.data.trillo-to : "Manda un trillo";
+                        color: send-trillo.resting ? Theme.muted : #FFFFFF;
+                        font-size: 13px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+                sendt := TouchArea {
+                    mouse-cursor: send-trillo.resting ? MouseCursor.default : MouseCursor.pointer;
+                    clicked => {
+                        if (!send-trillo.resting) {
+                            root.trilli-open = false;
+                            root.trillo();
+                        }
+                    }
+                }
             }
         }
     }
