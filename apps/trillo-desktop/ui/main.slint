@@ -1010,7 +1010,7 @@ export component MainWindow inherits Window {
     callback voice(int, string);
     callback voice-seek(int, string, float);
     callback message-menu(int, string, Point);
-    // reply, forward, copy, edit, delete (after confirming)
+    // reply, forward, copy, edit, delete, delete-me (after confirming)
     callback message-action(int, string, string);
     callback forward-to(int, string, string);
     callback join-call(int, string);
@@ -1765,7 +1765,7 @@ export component MainWindow inherits Window {
                 if root.msg-menu.editable: MenuRow { icon: Icons.pencil; label: "Modifica"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "edit"); root.msg-menu.id = ""; } }
                 if root.msg-menu.saveable: MenuRow { icon: Icons.download; label: "Salva con nome"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "save"); root.msg-menu.id = ""; } }
                 if root.msg-menu.keepable: MenuRow { icon: Icons.plus; label: "Aggiungi ai miei adesivi"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "keep-sticker"); root.msg-menu.id = ""; } }
-                if root.msg-menu.mine: MenuRow { icon: Icons.trash; label: "Elimina per tutti"; danger: true; clicked => { root.deleting = root.msg-menu; root.msg-menu.id = ""; } }
+                MenuRow { icon: Icons.trash; label: "Elimina"; danger: true; clicked => { root.deleting = root.msg-menu; root.msg-menu.id = ""; } }
             }
         }
     }
@@ -1849,19 +1849,33 @@ export component MainWindow inherits Window {
         }
     }
 
-    // Delete a message for everybody
+    // Delete a message: for me (any message), or for everybody (mine)
     if root.deleting.id != "": Dialog {
         title: "Eliminare il messaggio?";
-        card-width: 400px;
+        card-width: 440px;
         dismiss => { root.deleting.id = ""; }
-        Text { text: "Sparisce per tutti i partecipanti; al suo posto resta la scritta «Messaggio eliminato»."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+        Text {
+            text: root.deleting.mine
+                ? "«Elimina per tutti» lo toglie a tutti i partecipanti e al suo posto resta la scritta «Messaggio eliminato». «Elimina per me» lo toglie solo da questo PC e dagli altri tuoi dispositivi."
+                : "Sparisce da questo PC e dagli altri tuoi dispositivi. Gli altri partecipanti continuano a vederlo.";
+            color: Theme.muted;
+            font-size: 13px;
+            wrap: word-wrap;
+        }
         HorizontalLayout {
             alignment: end;
             spacing: 10px;
             PillButton { text: "Annulla"; clicked => { root.deleting.id = ""; } }
             PillButton {
-                text: "Elimina";
-                primary: true;
+                text: "Elimina per me";
+                primary: !root.deleting.mine;
+                clicked => {
+                    root.message-action(root.deleting.pane, root.deleting.id, "delete-me");
+                    root.deleting.id = "";
+                }
+            }
+            if root.deleting.mine: DangerButton {
+                text: "Elimina per tutti";
                 clicked => {
                     root.message-action(root.deleting.pane, root.deleting.id, "delete");
                     root.deleting.id = "";

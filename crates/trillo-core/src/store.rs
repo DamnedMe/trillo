@@ -71,6 +71,11 @@ fn trillo_key(chat: &str, sender: &str) -> String {
     format!("trillo:{chat}:{sender}")
 }
 
+/// The note that remembers a message deleted for me.
+fn hidden_key(chat: &str, id: &str) -> String {
+    format!("hidden:{chat}:{id}")
+}
+
 /// The note that remembers that someone left a group on their own.
 fn left_key(chat: &str, user: &str) -> String {
     format!("left:{chat}:{user}")
@@ -571,6 +576,81 @@ impl Store {
         Ok(())
     }
 
+    /// "Elimina per me" on one message: it leaves this device with its
+    /// reactions and votes, and a note keeps it from coming back (from a
+    /// replay or from the history handed to a new device).
+    pub fn hide_message(&self, chat: &str, id: &str) -> StoreResult<()> {
+        let latest: Option<String> = self
+            .db
+            .query_row(
+                "SELECT id FROM messages WHERE chat_id = ?1 ORDER BY seq DESC, at DESC LIMIT 1",
+                [chat],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute(
+            "INSERT OR IGNORE INTO notes (key, value) VALUES (?1, 1)",
+            [hidden_key(chat, id)],
+        )?;
+        tx.execute(
+            "DELETE FROM messages WHERE chat_id = ?1 AND id = ?2",
+            [chat, id],
+        )?;
+        tx.execute(
+            "DELETE FROM reactions WHERE chat_id = ?1 AND target = ?2",
+            [chat, id],
+        )?;
+        tx.execute(
+            "DELETE FROM votes WHERE chat_id = ?1 AND poll = ?2",
+            [chat, id],
+        )?;
+        tx.commit()?;
+        // The list says what came last: only if that was this message.
+        if latest.as_deref() == Some(id) {
+            self.refresh_preview(chat)?;
+        }
+        Ok(())
+    }
+
+    /// Whether this message was deleted for me.
+    fn is_hidden(&self, chat: &str, id: &str) -> StoreResult<bool> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT 1 FROM notes WHERE key = ?1",
+                [hidden_key(chat, id)],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    /// The chat list shows the newest message still here.
+    fn refresh_preview(&self, chat: &str) -> StoreResult<()> {
+        let latest: Option<(String, bool)> = self
+            .db
+            .query_row(
+                "SELECT body, deleted FROM messages WHERE chat_id = ?1 \
+                 ORDER BY seq DESC, at DESC LIMIT 1",
+                [chat],
+                |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)),
+            )
+            .optional()?;
+        let preview = match latest {
+            None => String::new(),
+            Some((_, true)) => "Messaggio eliminato".to_string(),
+            Some((body, false)) => serde_json::from_str::<Content>(&body)
+                .map(|c| c.preview())
+                .unwrap_or_default(),
+        };
+        self.db.execute(
+            "UPDATE chats SET last_preview = ?2 WHERE id = ?1",
+            params![chat, preview],
+        )?;
+        Ok(())
+    }
+
     /// The name a group was given (empty if none), before any fallback.
     pub fn raw_title(&self, chat: &str) -> StoreResult<String> {
         Ok(self
@@ -778,7 +858,7 @@ impl Store {
                         return Ok(false);
                     }
                 }
-                if seq <= self.cleared_seq(chat)? {
+                if seq <= self.cleared_seq(chat)? || self.is_hidden(chat, &content.id)? {
                     // Deleted for me already.
                     return Ok(false);
                 }
@@ -1247,6 +1327,47 @@ mod tests {
         let msgs = s.messages("c1", None, 50, "me").unwrap();
         assert!(!msgs[1].deleted);
         assert!(matches!(msgs[1].content.body, Body::Trillo));
+    }
+
+    #[test]
+    fn a_message_deleted_for_me_stays_gone_here_only() {
+        let s = Store::in_memory().unwrap();
+        s.save_chat("c1", ChatKind::Group, 10).unwrap();
+        let first = text("ciao");
+        let poll = Content::new(Body::Poll {
+            question: "Pizza?".into(),
+            options: vec!["sì".into(), "no".into()],
+            multiple: false,
+        });
+        s.apply("c1", &first, 1, "anna", 20, false).unwrap();
+        s.apply("c1", &poll, 2, "anna", 21, false).unwrap();
+        let vote = Content::new(Body::Vote {
+            poll: poll.id.clone(),
+            choices: vec![0],
+        });
+        s.apply("c1", &vote, 3, "me", 22, true).unwrap();
+        assert_eq!(s.chats("me").unwrap()[0].last_preview, "📊 Pizza?");
+
+        s.hide_message("c1", &poll.id).unwrap();
+        let msgs = s.messages("c1", None, 50, "me").unwrap();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].content.id, first.id);
+        assert_eq!(s.chats("me").unwrap()[0].last_preview, "ciao");
+        let votes: i64 =
+            s.db.query_row("SELECT COUNT(*) FROM votes", [], |r| r.get(0))
+                .unwrap();
+        assert_eq!(votes, 0);
+
+        // Heard again (a replay, a history): it does not come back.
+        s.apply("c1", &poll, 2, "anna", 21, false).unwrap();
+        assert_eq!(s.messages("c1", None, 50, "me").unwrap().len(), 1);
+        // An edit for it finds nothing; new messages still arrive.
+        s.apply("c1", &text("dopo"), 4, "anna", 23, false).unwrap();
+        assert_eq!(s.messages("c1", None, 50, "me").unwrap().len(), 2);
+
+        s.hide_message("c1", &first.id).unwrap();
+        s.hide_message("c1", "dopo-non-esiste").unwrap();
+        assert_eq!(s.chats("me").unwrap()[0].last_preview, "dopo");
     }
 
     #[test]

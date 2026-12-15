@@ -575,18 +575,34 @@ export function Conversation({
             <>
               <div class="sheet-head">
                 <h2>Eliminare il messaggio?</h2>
-                <p>Sparisce per tutti, e nella chat resta scritto che è stato eliminato.</p>
+                <p>
+                  {withdrawable(over.message, me)
+                    ? '«Elimina per tutti» lo toglie a tutti e nella chat resta scritto che è stato eliminato. «Elimina per me» lo toglie solo dai tuoi dispositivi.'
+                    : 'Sparisce dai tuoi dispositivi. Gli altri continuano a vederlo.'}
+                </p>
               </div>
               <div class="sheet-actions">
+                {withdrawable(over.message, me) && (
+                  <button
+                    type="button"
+                    class="wide danger press"
+                    onClick={() => {
+                      close();
+                      void attempt('Il messaggio non è stato eliminato', () => session.remove(over.message.content.id));
+                    }}
+                  >
+                    Elimina per tutti
+                  </button>
+                )}
                 <button
                   type="button"
-                  class="wide danger press"
+                  class={`wide ${withdrawable(over.message, me) ? 'soft' : 'danger'} press`}
                   onClick={() => {
                     close();
-                    void attempt('Il messaggio non è stato eliminato', () => session.remove(over.message.content.id));
+                    void attempt('Il messaggio non è stato eliminato', () => session.hide(over.message.content.id));
                   }}
                 >
-                  Elimina per tutti
+                  Elimina per me
                 </button>
                 <button type="button" class="wide soft press" onClick={close}>
                   Annulla
@@ -714,6 +730,13 @@ const SHEET_TITLES: Record<Over['kind'], string> = {
 
 // ---- what can be done with a message --------------------------------------------
 
+/** What I wrote or sent can be taken back for everybody (a meeting is called off instead). */
+function withdrawable(message: Message, me: string | undefined): boolean {
+  return (
+    message.sender === me && ['text', 'file', 'voice', 'sticker', 'poll'].includes(message.content.type)
+  );
+}
+
 function Actions({
   message,
   mine,
@@ -773,7 +796,7 @@ function Actions({
         {mine && liveEvent && (
           <Choice icon={<Icon name="close" size={20} />} label="Annulla la riunione" danger onClick={cancelEvent} />
         )}
-        {mine && <Choice icon={<Icon name="trash" size={20} />} label="Elimina per tutti" danger onClick={remove} />}
+        <Choice icon={<Icon name="trash" size={20} />} label="Elimina" danger onClick={remove} />
       </div>
     </>
   );

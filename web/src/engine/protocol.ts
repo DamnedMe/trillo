@@ -215,6 +215,8 @@ export interface Commands {
   delete_for_me: { args: { chat: string }; value: null };
   /** Deletes a group I created, for everyone. */
   delete_for_everyone: { args: { chat: string }; value: null };
+  /** «Elimina per me» on one message: gone here and on my other devices. */
+  hide_message: { args: { chat: string; id: string }; value: null };
   events: { args: { from_ms: number; to_ms: number }; value: CalendarEvent[] };
   plan_event: { args: { chat: string; info: EventInfo }; value: string };
   cancel_event: { args: { chat: string; event: string }; value: null };
