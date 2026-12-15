@@ -2308,6 +2308,10 @@ impl Ui {
                     target: id.to_string(),
                 },
             }),
+            "delete-me" => self.command(Command::HideMessage {
+                chat,
+                id: id.to_string(),
+            }),
             "save" => self.save_file(pane, id),
             "keep-sticker" => {
                 let Body::Sticker { file, label } = &m.content.body else {

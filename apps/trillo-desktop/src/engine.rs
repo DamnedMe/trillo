@@ -135,6 +135,11 @@ pub enum Command {
     DeleteForMe(String),
     /// Deletes a group I created for everyone.
     DeleteForEveryone(String),
+    /// "Elimina per me" on one message: gone here and on my other devices.
+    HideMessage {
+        chat: String,
+        id: String,
+    },
     /// Join the call of a chat (answered with [`Event::CallReady`]); with
     /// `announce`, the chat is told that a call started.
     JoinCall {
@@ -699,6 +704,10 @@ impl Engine<'_> {
                 .client
                 .delete_for_everyone(&chat)
                 .map_err(|e| format!("gruppo non eliminato: {e}")),
+            Command::HideMessage { chat, id } => self
+                .client
+                .hide_message(&chat, &id)
+                .map_err(|e| format!("messaggio non eliminato: {e}")),
             Command::JoinCall {
                 chat,
                 video,

@@ -99,8 +99,8 @@ pub fn chat_path(chat: &str) -> String {
     format!("{CHATS_PATH}/{chat}")
 }
 
-/// `POST` [`MyChat`]: archived or cleared on one of your devices, to be
-/// done on the others too. Nobody else is told.
+/// `POST` [`MyChat`]: archived, cleared or one message deleted on one of
+/// your devices, to be done on the others too. Nobody else is told.
 pub fn my_chat_path(chat: &str) -> String {
     format!("{ME_PATH}/chats/{chat}")
 }
@@ -388,6 +388,10 @@ pub struct MyChat {
     /// hides until a newer message arrives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleared_through: Option<u64>,
+    /// Deleted for me: this one message (its id, chosen by who sent it)
+    /// goes away and does not come back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -516,6 +520,10 @@ pub enum EventBody {
         archived: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cleared_through: Option<u64>,
+        /// One message deleted for me (see [`MyChat::hidden`]); devices
+        /// that do not know it yet ignore it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hidden: Option<String>,
     },
 }
 
@@ -661,6 +669,7 @@ mod tests {
                     chat_id: "c_1".into(),
                     archived: Some(true),
                     cleared_through: None,
+                    hidden: Some("m_1".into()),
                 },
                 "my_chat",
             ),

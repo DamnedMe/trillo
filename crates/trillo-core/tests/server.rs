@@ -884,6 +884,25 @@ fn chats_are_archived_left_and_deleted() {
         assert_eq!(texts(c, &direct), vec!["di nuovo".to_string()]);
     }
 
+    // One message deleted for Gaia: gone from her devices, Hugo keeps it.
+    hugo.send_text(&direct, "solo per oggi").unwrap();
+    gaia.sync().unwrap();
+    let id = gaia
+        .messages(&direct, None, 50)
+        .unwrap()
+        .into_iter()
+        .find(|m| matches!(&m.content.body, Body::Text { text, .. } if text == "solo per oggi"))
+        .unwrap()
+        .content
+        .id;
+    gaia.hide_message(&direct, &id).unwrap();
+    phone.sync().unwrap();
+    hugo.sync().unwrap();
+    for c in [&gaia, &phone] {
+        assert_eq!(texts(c, &direct), vec!["di nuovo".to_string()]);
+    }
+    assert!(texts(&hugo, &direct).contains(&"solo per oggi".to_string()));
+
     // Gaia leaves Hugo's group: the others are told and take her out.
     gaia.delete_for_me(&lunch).unwrap();
     assert!(find(&gaia, &lunch).is_none());

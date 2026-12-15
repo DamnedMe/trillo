@@ -577,6 +577,14 @@ export class Session {
     return this.post(this.openId, { type: 'delete', target });
   }
 
+  /** «Elimina per me»: the message leaves my devices; the others keep it. */
+  async hide(target: string): Promise<void> {
+    const chat = this.openId;
+    await this.engine.call('hide_message', { chat, id: target });
+    if (this.state.open?.id === chat) await this.reloadOpen(chat);
+    await this.reload('chats');
+  }
+
   poll(question: string, options: string[], multiple: boolean): Promise<void> {
     return this.post(this.openId, { type: 'poll', question, options, multiple });
   }

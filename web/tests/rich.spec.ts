@@ -187,6 +187,14 @@ test('two phones exchange everything a chat can hold', async ({ browser, baseURL
   await expect(anna.locator('.poll')).toContainText('2 persone hanno votato');
   await expect(anna.locator('.poll-faces .avatar')).toHaveCount(2);
 
+  // Bruno deletes Anna's poll for himself: gone from his phone, still on hers.
+  await longPress(bruno, bruno.locator('.bubble[data-kind="poll"]'));
+  await bruno.getByRole('button', { name: 'Elimina', exact: true }).click();
+  await expect(bruno.getByRole('dialog').getByRole('button', { name: 'Elimina per tutti' })).toHaveCount(0);
+  await bruno.getByRole('dialog').getByRole('button', { name: 'Elimina per me' }).click();
+  await expect(bruno.locator('.poll')).toHaveCount(0);
+  await expect(anna.locator('.poll')).toHaveCount(1);
+
   // A meeting of Bruno's: Anna says yes from the chat and finds it in her calendar.
   await bruno.getByRole('button', { name: /^Allega/ }).click();
   await bruno.getByRole('button', { name: 'Riunione', exact: true }).click();
@@ -242,7 +250,7 @@ test('two phones exchange everything a chat can hold', async ({ browser, baseURL
   // By its title: the group's row can still say "Hai aggiunto Bruno…" for a moment.
   await anna.locator('.chat-row').filter({ has: anna.locator('b', { hasText: brunoName }) }).click();
   await longPress(anna, anna.locator('.turn.mine .bubble').filter({ hasText: 'ciao Bruno, ci sei?' }));
-  await anna.getByRole('button', { name: 'Elimina per tutti' }).click();
+  await anna.getByRole('button', { name: 'Elimina', exact: true }).click();
   await anna.getByRole('dialog').getByRole('button', { name: 'Elimina per tutti' }).click();
   await expect(bruno.locator('.turn:not(.mine) .bubble').first()).toHaveText('Messaggio eliminato', { timeout: 30_000 });
 

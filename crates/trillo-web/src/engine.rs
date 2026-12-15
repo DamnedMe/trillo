@@ -139,6 +139,11 @@ pub enum Command {
     DeleteForEveryone {
         chat: String,
     },
+    /// "Elimina per me" on one message: gone here and on my other devices.
+    HideMessage {
+        chat: String,
+        id: String,
+    },
     /// The events that touch `from_ms..to_ms`, for the calendar.
     Events {
         from_ms: i64,
@@ -564,6 +569,10 @@ impl Engine {
             }
             Command::DeleteForEveryone { chat } => {
                 self.client()?.delete_for_everyone(&chat)?;
+                Ok(Value::Null)
+            }
+            Command::HideMessage { chat, id } => {
+                self.client()?.hide_message(&chat, &id)?;
                 Ok(Value::Null)
             }
             Command::Events { from_ms, to_ms } => {

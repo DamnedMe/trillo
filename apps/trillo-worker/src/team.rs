@@ -1048,10 +1048,18 @@ impl Team {
         Ok(Response::empty()?)
     }
 
-    /// Archived or cleared on one device: the caller's other devices are told.
+    /// Archived, cleared or a message deleted on one device: the caller's
+    /// other devices are told.
     fn my_chat(&self, caller: &Caller, chat: &str, body: MyChat) -> ApiResult<Response> {
-        if body.archived.is_none() && body.cleared_through.is_none() {
+        if body.archived.is_none() && body.cleared_through.is_none() && body.hidden.is_none() {
             return Err(bad("niente da cambiare"));
+        }
+        if body
+            .hidden
+            .as_ref()
+            .is_some_and(|id| id.is_empty() || id.len() > 128)
+        {
+            return Err(bad("messaggio non valido"));
         }
         if self.chat_info(chat)?.is_none() && !self.deleted(chat)? {
             return Err(ApiError(404, "conversazione inesistente"));
@@ -1060,6 +1068,7 @@ impl Team {
             chat_id: chat.to_string(),
             archived: body.archived,
             cleared_through: body.cleared_through,
+            hidden: body.hidden,
         };
         let devices: Vec<String> = query(
             &self.sql(),

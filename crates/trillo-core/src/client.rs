@@ -736,6 +736,7 @@ impl Client {
                 chat_id,
                 archived,
                 cleared_through,
+                hidden,
             } => {
                 if self.store.chat_kind(chat_id)?.is_none() {
                     return Ok(());
@@ -746,6 +747,10 @@ impl Client {
                 }
                 if let Some(archived) = archived {
                     self.store.set_archived(chat_id, *archived)?;
+                }
+                if let Some(id) = hidden {
+                    self.store.hide_message(chat_id, id)?;
+                    updates.push(Update::Changed(chat_id.clone()));
                 }
                 updates.push(Update::Chats);
             }
@@ -842,11 +847,28 @@ impl Client {
             chat,
             &MyChat {
                 archived: Some(archived),
-                cleared_through: None,
+                ..MyChat::default()
             },
         );
         if let Err(e) = told {
             tracing::warn!(chat, "archiviata solo qui: {e}");
+        }
+        Ok(())
+    }
+
+    /// "Elimina per me" on one message, mine or somebody else's: it goes
+    /// away here and on my other devices; the others still see it.
+    pub fn hide_message(&self, chat: &str, id: &str) -> ClientResult<()> {
+        self.store.hide_message(chat, id)?;
+        let told = self.api.my_chat(
+            chat,
+            &MyChat {
+                hidden: Some(id.to_string()),
+                ..MyChat::default()
+            },
+        );
+        if let Err(e) = told {
+            tracing::warn!(chat, "messaggio eliminato solo qui: {e}");
         }
         Ok(())
     }
@@ -873,8 +895,8 @@ impl Client {
         let told = self.api.my_chat(
             chat,
             &MyChat {
-                archived: None,
                 cleared_through: Some(through),
+                ..MyChat::default()
             },
         );
         if let Err(e) = told {
