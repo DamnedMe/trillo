@@ -913,11 +913,11 @@ component Pane inherits Card {
                     spacing: 10px;
                     Rectangle {
                         y: (parent.height - self.height) / 2;
-                        width: 26px;
-                        height: 26px;
-                        border-radius: 13px;
+                        width: 28px;
+                        height: 28px;
+                        border-radius: 14px;
                         background: e.mine ? Theme.card2 : Theme.trillo-soft;
-                        Icon { x: 6.5px; y: 6.5px; width: 13px; height: 13px; name: e.mine ? Icons.arrow-out : Icons.arrow-in; stroke: e.mine ? Theme.muted : Theme.trillo-text; stroke-width: 2.4px; }
+                        Icon { x: 5px; y: 5px; width: 18px; height: 18px; name: e.mine ? Icons.arrow-out : Icons.arrow-in; stroke: e.mine ? Theme.muted : Theme.trillo-text; stroke-width: 2.4px; }
                     }
                     Text { text: e.text; color: Theme.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                     Text { text: e.time; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
