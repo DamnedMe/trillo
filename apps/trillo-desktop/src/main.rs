@@ -36,6 +36,28 @@ mod voice;
 
 slint::include_modules!();
 
+/// The main window draws its own title bar (`no-frame`). On Windows such a
+/// window gets no shadow and square corners unless asked for: ask for the
+/// same ones a framed window has. Windows with a frame are not affected.
+fn select_backend() {
+    #[cfg(windows)]
+    {
+        use slint::winit_030::winit::platform::windows::{
+            CornerPreference, WindowAttributesExtWindows,
+        };
+        let selected = slint::BackendSelector::new()
+            .with_winit_window_attributes_hook(|attributes| {
+                attributes
+                    .with_undecorated_shadow(true)
+                    .with_corner_preference(CornerPreference::Round)
+            })
+            .select();
+        if let Err(e) = selected {
+            tracing::warn!("window shadow not available: {e}");
+        }
+    }
+}
+
 fn main() -> anyhow::Result<()> {
     // Two rustls providers are compiled in (ureq brings aws-lc-rs, LiveKit's
     // TLS brings ring): without a choice the first TLS connection that asks
@@ -47,6 +69,7 @@ fn main() -> anyhow::Result<()> {
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
+    select_backend();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // Started with the computer (the installer's autostart): open in the
     // background, ready for messages and trilli.

@@ -881,6 +881,34 @@ component Pane inherits Card {
 
 // ---- the window ---------------------------------------------------------------
 
+// Minimize / maximize / close, drawn like the other round buttons of the
+// top bar (the window has no system frame). Close turns red on hover.
+component WindowButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> close: false;
+    callback clicked();
+    width: 40px;
+    height: 40px;
+    border-radius: self.height / 2;
+    background: touch.has-hover ? (close ? Theme.danger : Theme.button-hover) : Theme.button;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { root.clicked(); }
+    Icon {
+        name: root.icon;
+        width: 18px;
+        height: 18px;
+        stroke: root.close && touch.has-hover ? #FFFFFF : Theme.text;
+        animate stroke { duration: Theme.quick; }
+    }
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component MainWindow inherits Window {
     title: "Trillo";
     icon: @image-url("../assets/trillo.png");
@@ -888,6 +916,12 @@ export component MainWindow inherits Window {
     preferred-height: 860px;
     min-width: 900px;
     min-height: 600px;
+    // Our own title bar: the window buttons live in the top islands
+    // (Rust turns this off on macOS, which keeps its native frame).
+    in property <bool> own-frame: true;
+    no-frame: root.own-frame;
+    // Edges for resizing a frameless window (none while maximized).
+    resize-border-width: root.own-frame && !root.maximized ? 6px : 0px;
     default-font-family: "Inter";
     background: Theme.dark ? #030304 : #EEF0F5;
 
@@ -1077,6 +1111,18 @@ export component MainWindow inherits Window {
         image-fit: cover;
     }
 
+    // Dragging the empty parts of the top bar moves the window; a double
+    // click maximizes or restores it, as with a system title bar.
+    if root.own-frame: WindowMoveArea {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: 16px + 52px + 6px;
+        TouchArea {
+            double-clicked => { root.maximized = !root.maximized; }
+        }
+    }
+
     content := VerticalLayout {
         x: root.shake-x;
         padding-top: 16px;
@@ -1192,6 +1238,31 @@ export component MainWindow inherits Window {
                         accessible-label: "Il tuo stato: " + root.me-status;
                         Avatar { initials: root.me-initials; hue: root.me-hue; photo: root.me-photo; presence: root.me-presence; size: 40px; }
                         TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.presence-open = !root.presence-open; } }
+                    }
+                    if root.own-frame: Rectangle {
+                        width: 13px;
+                        Rectangle {
+                            width: 1px;
+                            height: 22px;
+                            background: Theme.button-hover;
+                        }
+                    }
+                    if root.own-frame: WindowButton {
+                        icon: Icons.minimize;
+                        label: "Riduci a icona";
+                        clicked => { root.minimized = true; }
+                    }
+                    if root.own-frame: WindowButton {
+                        icon: root.maximized ? Icons.restore : Icons.maximize;
+                        label: root.maximized ? "Ripristina" : "Ingrandisci";
+                        clicked => { root.maximized = !root.maximized; }
+                    }
+                    if root.own-frame: WindowButton {
+                        icon: Icons.close;
+                        label: "Chiudi";
+                        close: true;
+                        // The same path as the system close button.
+                        clicked => { root.close(); }
                     }
                 }
             }
