@@ -52,7 +52,7 @@ test('trilli are counted on the bell, one a minute, and do not fill the chat', a
   await expect(sheet.locator('.trilli-list li')).toHaveCount(1);
   await expect(sheet.getByText('Hai mandato un trillo')).toBeVisible();
   await expect(sheet.getByRole('button', { name: /^Il prossimo tra \d+ secondi$/ })).toBeDisabled();
-  await anna.keyboard.press('Escape');
+  await anna.getByRole('button', { name: 'Chiudi', exact: true }).last().click({ position: { x: 20, y: 20 } });
   await expect(sheet).toBeHidden();
 
   // Bruno sees the same count on his bell, and no line in the chat.
