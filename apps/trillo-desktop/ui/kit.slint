@@ -133,5 +133,5 @@ export component LineInput inherits Rectangle {
         accepted => { root.accepted(); }
         edited => { root.edited(); }
     }
-    if input.text == "": Text { x: 14px; text: root.placeholder; color: Theme.muted; font-size: 14px; vertical-alignment: center; }
+    if input.text == "": Text { x: 14px; width: parent.width - 28px; text: root.placeholder; color: Theme.muted; font-size: 14px; vertical-alignment: center; overflow: elide; }
 }

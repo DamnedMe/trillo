@@ -1905,9 +1905,9 @@ export component MainWindow inherits Window {
     if root.presence-open: Rectangle {
         TouchArea { clicked => { root.presence-open = false; } }
         Rectangle {
-            x: root.width - self.width - 10px;
+            x: max(10px, root.width - self.width - 10px);
             y: 76px;
-            width: 280px;
+            width: min(300px, root.width - 20px);
             height: plist.preferred-height;
             border-radius: 20px;
             background: Theme.menu;
@@ -1929,7 +1929,7 @@ export component MainWindow inherits Window {
                     }
                 }
                 status-input := LineInput {
-                    placeholder: "Messaggio di stato (es. in riunione fino alle 15)";
+                    placeholder: "Scrivi un messaggio di stato";
                     text: root.me-status;
                     accepted => { root.set-presence(root.me-presence, self.text); root.presence-open = false; }
                 }
