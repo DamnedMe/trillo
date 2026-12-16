@@ -121,7 +121,12 @@ async fn run(
     };
 
     let mut room_options = RoomOptions::default();
-    room_options.adaptive_stream = true;
+    // No adaptive stream here: with it the server sends every remote video
+    // at its lowest layer (320x180) until the client reports how big each
+    // video is drawn, and this SDK has no way to report it. Without it the
+    // server starts at the best layer and steps down only when the network
+    // cannot carry it.
+    room_options.adaptive_stream = false;
     room_options.dynacast = true;
     if let Some(key) = options.e2ee_key.clone() {
         room_options.encryption = Some(E2eeOptions {
