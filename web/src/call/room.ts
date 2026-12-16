@@ -114,7 +114,7 @@ export async function enter(
     dynacast: true,
     encryption: { keyProvider: keys, worker: new E2eeWorker() },
     audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    videoCaptureDefaults: { facingMode: 'user', resolution: VideoPresets.h540.resolution },
+    videoCaptureDefaults: { facingMode: 'user', resolution: VideoPresets.h720.resolution },
     disconnectOnPageLeave: true,
   });
 
