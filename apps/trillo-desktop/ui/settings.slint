@@ -8,6 +8,7 @@ import { Avatar, Card } from "chat.slint";
 import { PillButton, LineInput } from "kit.slint";
 import { Dev } from "devices.slint";
 import { Stk } from "stickers.slint";
+import { Agt } from "agents.slint";
 
 export struct SoundChoice {
     id: string,
@@ -31,7 +32,7 @@ export struct OpenerRow {
 
 export global Opz {
     in-out property <bool> open: false;
-    // profilo, aspetto, suoni, dispositivi, adesivi, team, aggiornamento
+    // profilo, aspetto, suoni, dispositivi, adesivi, agenti, team, aggiornamento
     in-out property <string> cat: "profilo";
 
     // Team e server: what is saved, and the fields while they are edited.
@@ -415,6 +416,7 @@ export component SettingsPage inherits Rectangle {
                     NavRow { icon: Icons.file; label: "File"; on: Opz.cat == "file"; clicked => { Opz.cat = "file"; } }
                     NavRow { icon: Icons.smartphone; label: "Dispositivi"; on: Opz.cat == "dispositivi"; clicked => { Opz.cat = "dispositivi"; Dev.shown(); } }
                     NavRow { icon: Icons.smile; label: "Adesivi"; on: Opz.cat == "adesivi"; clicked => { Opz.cat = "adesivi"; } }
+                    NavRow { icon: Icons.bot; label: "Agenti (MCP)"; on: Opz.cat == "agenti"; clicked => { Opz.cat = "agenti"; } }
                     NavRow { icon: Icons.users; label: "Team e server"; on: Opz.cat == "team"; clicked => { Opz.cat = "team"; } }
                     NavRow {
                         icon: "M21 12a9 9 0 1 1-3-6.7L21 8 M21 3v5h-5";
@@ -452,6 +454,7 @@ export component SettingsPage inherits Rectangle {
                                     : Opz.cat == "file" ? "File"
                                     : Opz.cat == "dispositivi" ? "Dispositivi"
                                     : Opz.cat == "adesivi" ? "Adesivi"
+                                    : Opz.cat == "agenti" ? "Agenti (MCP)"
                                     : Opz.cat == "team" ? "Team e server"
                                     : "Aggiornamento software";
                                 color: Theme.text;
@@ -466,6 +469,7 @@ export component SettingsPage inherits Rectangle {
                                     : Opz.cat == "file" ? "Con che cosa si aprono i file che ricevi. Vale solo per questo computer."
                                     : Opz.cat == "dispositivi" ? "Dove hai fatto l'accesso. Ogni dispositivo ha le sue chiavi."
                                     : Opz.cat == "adesivi" ? "Gli adesivi si creano con Google Gemini, con la tua chiave."
+                                    : Opz.cat == "agenti" ? "Un agente di intelligenza artificiale (Claude Code, Codex, Cursor…) può leggere le chat che scegli e scrivere per te, con il tuo permesso. Funziona solo su questo computer."
                                     : Opz.cat == "team" ? "Il server a cui si collega Trillo. Cambiarlo serve di rado."
                                     : "Trillo si aggiorna da solo dal server del team: qui vedi a che punto è.";
                                 color: Theme.muted;
@@ -647,6 +651,134 @@ export component SettingsPage inherits Rectangle {
                                     clicked => { Stk.setup-open = true; }
                                 }
                             }
+                        }
+
+                        // ---- Agenti (MCP)
+                        if Opz.cat == "agenti": Group {
+                            title: "SERVER PER GLI AGENTI";
+                            Row {
+                                label: "Attivo";
+                                desc: Agt.status;
+                                Toggle {
+                                    label: "Server per gli agenti attivo";
+                                    on: Agt.enabled;
+                                    toggled(on) => { Agt.set-enabled(on); }
+                                }
+                            }
+                            Line {}
+                            Row {
+                                label: "Porta";
+                                desc: "Cambiala solo se un altro programma usa già questa.";
+                                port-input := LineInput {
+                                    width: 110px;
+                                    placeholder: "47615";
+                                    text: Agt.port;
+                                    accepted => { Agt.set-port(self.text); }
+                                }
+                            }
+                        }
+                        if Opz.cat == "agenti": Group {
+                            title: "CHE COSA PUÒ FARE";
+                            VerticalLayout {
+                                padding-top: 14px;
+                                padding-bottom: 14px;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    spacing: 2px;
+                                    Text { text: "Chat che vede"; color: Theme.text; font-size: 15px; font-weight: 600; }
+                                    Text { text: "Le altre per gli agenti non esistono."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                                }
+                                Choices {
+                                    options: [
+                                        { id: "nessuna", label: "Nessuna" },
+                                        { id: "scelte", label: "Solo quelle che scelgo" },
+                                        { id: "tutte", label: "Tutte" },
+                                    ];
+                                    chosen: Agt.chats;
+                                    picked(id) => { Agt.set-chats(id); }
+                                }
+                                if Agt.chats == "scelte": VerticalLayout {
+                                    for c[i] in Agt.chat-rows: HorizontalLayout {
+                                        height: 40px;
+                                        spacing: 10px;
+                                        Text { text: c.title; color: Theme.text; font-size: 14px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                        Toggle { y: 6px; label: c.title; on: c.on; toggled(on) => { Agt.set-chat(c.id, on); } }
+                                    }
+                                }
+                            }
+                            Line {}
+                            Row {
+                                label: "Può scrivere";
+                                desc: "Messaggi, reazioni, sondaggi, voti e trilli, nelle chat che vede.";
+                                Toggle { label: "Gli agenti possono scrivere"; on: Agt.write; toggled(on) => { Agt.set-write(on); } }
+                            }
+                            Line {}
+                            Row {
+                                label: "Rivedi prima di inviare";
+                                desc: Agt.review ? "Ogni cosa che scrive ti aspetta sopra la casella del messaggio: la invii, la modifichi o la scarti."
+                                    : "Quello che scrive parte subito, a nome tuo.";
+                                Toggle { label: "Rivedi prima di inviare"; on: Agt.review; toggled(on) => { Agt.set-review(on); } }
+                            }
+                            Line {}
+                            Row {
+                                label: "Calendario";
+                                desc: "Vede le riunioni e quando i colleghi sono occupati.";
+                                Toggle { label: "Gli agenti vedono il calendario"; on: Agt.calendar; toggled(on) => { Agt.set-calendar(on); } }
+                            }
+                            Line {}
+                            Row {
+                                label: "Programmare riunioni";
+                                desc: "Propone riunioni e risponde agli inviti per te.";
+                                Toggle { label: "Gli agenti programmano riunioni"; on: Agt.meetings; toggled(on) => { Agt.set-meetings(on); } }
+                            }
+                        }
+                        if Opz.cat == "agenti": Group {
+                            title: "COLLEGA UN AGENTE";
+                            Row {
+                                label: "Claude Code";
+                                desc: "Copia il comando e incollalo nel terminale.";
+                                PillButton { text: "Copia il comando"; primary: true; enabled: Agt.enabled; clicked => { Agt.connect("claude"); } }
+                            }
+                            Line {}
+                            Row {
+                                label: "Codex";
+                                desc: "Trillo lo aggiunge al file di Codex (~/.codex/config.toml).";
+                                PillButton { text: "Aggiungi"; enabled: Agt.enabled; clicked => { Agt.connect("codex"); } }
+                            }
+                            Line {}
+                            Row {
+                                label: "Cursor e VS Code";
+                                desc: "Si aprono e chiedono di aggiungere Trillo.";
+                                HorizontalLayout {
+                                    alignment: end;
+                                    spacing: 8px;
+                                    PillButton { text: "Cursor"; enabled: Agt.enabled; clicked => { Agt.connect("cursor"); } }
+                                    PillButton { text: "VS Code"; enabled: Agt.enabled; clicked => { Agt.connect("vscode"); } }
+                                }
+                            }
+                            Line {}
+                            Row {
+                                label: "Altri agenti";
+                                desc: Agt.url != "" ? "Indirizzo " + Agt.url + ", con l'intestazione Authorization: Bearer e il codice segreto." : "Accendi il server per vedere l'indirizzo.";
+                                HorizontalLayout {
+                                    alignment: end;
+                                    spacing: 8px;
+                                    PillButton { text: "Copia JSON"; enabled: Agt.enabled; clicked => { Agt.connect("json"); } }
+                                    PillButton { text: "Copia il codice"; enabled: Agt.enabled; clicked => { Agt.connect("token"); } }
+                                }
+                            }
+                            Line {}
+                            Row {
+                                label: "Nuovo codice segreto";
+                                desc: "Gli agenti collegati finora non entrano più: andranno ricollegati.";
+                                PillButton { text: "Cambia codice"; enabled: Agt.enabled; clicked => { Agt.new-token(); } }
+                            }
+                        }
+                        if Opz.cat == "agenti" && Agt.done != "": Text {
+                            text: Agt.done;
+                            color: Theme.muted;
+                            font-size: 13px;
+                            wrap: word-wrap;
                         }
 
                         // ---- Team e server

@@ -11,6 +11,7 @@ members = [
     "crates/trillo-stickers",
     "crates/trillo-web",
     "crates/trillo-docs",
+    "crates/trillo-mcp",
     "apps/trillo-desktop",
     "apps/trillo-installer",
     "apps/trillo-server",
@@ -37,6 +38,7 @@ trillo-push = { path = "crates/trillo-push" }
 trillo-update = { path = "crates/trillo-update" }
 trillo-stickers = { path = "crates/trillo-stickers" }
 trillo-docs = { path = "crates/trillo-docs" }
+trillo-mcp = { path = "crates/trillo-mcp" }
 
 anyhow = "1"
 thiserror = "2"

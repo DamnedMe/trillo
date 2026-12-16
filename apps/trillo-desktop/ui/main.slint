@@ -13,6 +13,7 @@ import { Opz, SettingsPage } from "settings.slint";
 import { CallsTab } from "calls.slint";
 import { Doc, DocumentViewer } from "document.slint";
 import { Fil, FilesPanel } from "files.slint";
+import { Agt, AgentCard, AgentCardView, AgentFreeBar } from "agents.slint";
 
 export { VoiceState }
 
@@ -404,6 +405,9 @@ component Pane inherits Card {
     // Files waiting to leave with the next message, and files dragged over
     // the window that would land here.
     in property <[Attachment]> attachments;
+    // What agents propose here, and until when they write alone ("" no).
+    in property <[AgentCard]> agent-cards;
+    in property <string> agent-free;
     in property <LinkStrip> link-strip;
     callback composer-edited(string);
     callback drop-link();
@@ -725,6 +729,9 @@ component Pane inherits Card {
                     }
                 }
             }
+            // What agents propose to write here, and whether they write alone.
+            for c in root.agent-cards: AgentCardView { card: c; }
+            if root.agent-free != "": AgentFreeBar { chat-id: root.cid; until: root.agent-free; }
             if root.attachments.length > 0: Flickable {
                 height: 76px;
                 content-width: max(self.width, strip.preferred-width);
@@ -1149,6 +1156,9 @@ export component MainWindow inherits Window {
     callback attach(int);
     // Files waiting above each pane's composer, Ctrl+V and taking one away.
     in property <[[Attachment]]> attachments;
+    // Per pane: what agents propose there, and until when they write alone.
+    in property <[[AgentCard]]> agent-cards;
+    in property <[string]> agent-frees;
     // The preview of the link being written in each pane.
     in property <[LinkStrip]> link-strips;
     callback composer-edited(int, string);
@@ -1664,6 +1674,8 @@ export component MainWindow inherits Window {
                         emoji-text: root.emoji-text;
                         sticker-mine: Stk.sent-pane == i;
                         attachments: root.attachments[i];
+                        agent-cards: root.agent-cards[i];
+                        agent-free: root.agent-frees[i];
                         link-strip: root.link-strips[i];
                         composer-edited(t) => { root.composer-edited(i, t); }
                         drop-link => { root.drop-link(i); }

@@ -63,6 +63,10 @@ pub struct Settings {
     /// `zoom.rs`).
     #[serde(default = "hundred")]
     pub zoom: i32,
+    /// What AI agents may do through the local MCP server (Impostazioni >
+    /// Agenti), with the secret they connect with.
+    #[serde(default)]
+    pub agenti: trillo_mcp::Policy,
 }
 
 fn hundred() -> i32 {
@@ -97,6 +101,7 @@ impl Settings {
             open_other: String::new(),
             widgets: crate::widgets::default_names(),
             zoom: 100,
+            agenti: trillo_mcp::Policy::default(),
         }
     }
 
@@ -234,6 +239,13 @@ mod tests {
             open_other: "/usr/bin/libreoffice".into(),
             widgets: vec!["team".into()],
             zoom: 125,
+            agenti: trillo_mcp::Policy {
+                enabled: true,
+                token: "abc".into(),
+                chats: trillo_mcp::Access::Scelte,
+                chosen: vec!["c1".into()],
+                ..trillo_mcp::Policy::default()
+            },
         }
     }
 

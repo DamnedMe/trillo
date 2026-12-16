@@ -1,0 +1,248 @@
+// Agents (MCP): what an AI agent proposes to write in a chat, waiting for
+// the user's OK above the composer, and the time windows in which agents
+// write alone. The settings page is in settings.slint (Agenti).
+
+import { Theme } from "theme.slint";
+import { Icons, Icon } from "widgets.slint";
+import { PillButton, LineInput } from "kit.slint";
+
+export struct AgentCard {
+    id: string,
+    chat-id: string,
+    // "Claude Code", "Cursor"…
+    agent: string,
+    // "messaggio", "reazione", "sondaggio", "voto", "evento", "risposta", "trillo".
+    kind: string,
+    text: string,
+    // What it answers or concerns ("Anna: ci sei domani?"), or "".
+    about: string,
+    pictures: int,
+    // The agent asks to write alone here for this many minutes (0: no).
+    ask-minutes: int,
+    ask-reason: string,
+}
+
+// A chat in the list of Impostazioni > Agenti.
+export struct AgentChatRow {
+    id: string,
+    title: string,
+    on: bool,
+}
+
+export global Agt {
+    // ---- in the chats
+    callback approve(string, bool);
+    callback discard(string);
+    // The text goes into the composer of `chat` (string 2): the user sends it.
+    callback edit(string);
+    callback revise(string, string);
+    callback stop-free(string);
+
+    // ---- Impostazioni > Agenti
+    in property <bool> enabled;
+    // "In ascolto su http://127.0.0.1:47615/mcp", or why it is not.
+    in property <string> status;
+    in property <bool> status-error;
+    in property <string> url;
+    in property <string> port;
+    // "nessuna", "scelte", "tutte".
+    in property <string> chats;
+    in property <[AgentChatRow]> chat-rows;
+    in property <bool> write;
+    in property <bool> review: true;
+    in property <bool> calendar;
+    in property <bool> meetings;
+    // What was just copied or done ("Comando copiato"), shown under the buttons.
+    in property <string> done;
+    callback set-enabled(bool);
+    callback set-chats(string);
+    callback set-chat(string, bool);
+    callback set-write(bool);
+    callback set-review(bool);
+    callback set-calendar(bool);
+    callback set-meetings(bool);
+    callback set-port(string);
+    // "claude", "codex", "cursor", "vscode", "json", "token".
+    callback connect(string);
+    callback new-token();
+}
+
+// The kind of thing proposed, as the card's title says it.
+component Kind inherits Text {
+    in property <string> kind;
+    text: kind == "messaggio" ? "un messaggio"
+        : kind == "reazione" ? "una reazione"
+        : kind == "sondaggio" ? "un sondaggio"
+        : kind == "voto" ? "un voto"
+        : kind == "evento" ? "una riunione"
+        : kind == "risposta" ? "una risposta all'invito"
+        : "un trillo";
+}
+
+// One proposal, above the composer of its chat.
+export component AgentCardView inherits Rectangle {
+    in property <AgentCard> card;
+    // The feedback field is open.
+    property <bool> asking;
+    property <bool> grant;
+    // A new proposal in the same place starts closed.
+    property <string> shown-id: card.id;
+    changed shown-id => { asking = false; grant = false; }
+    property <string> send-label: card.kind == "messaggio" ? "Invia"
+        : card.kind == "reazione" ? "Aggiungi"
+        : card.kind == "sondaggio" ? "Pubblica"
+        : card.kind == "voto" ? "Vota"
+        : card.kind == "evento" ? "Programma"
+        : card.kind == "risposta" ? "Rispondi"
+        : "Trilla";
+    border-radius: 18px;
+    background: Theme.card2;
+    border-width: 1px;
+    border-color: Theme.line;
+    accessible-role: groupbox;
+    accessible-label: card.agent + " propone " + kind-text.text;
+
+    VerticalLayout {
+        padding: 12px;
+        padding-left: 14px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: Theme.button-on;
+                Icon { name: Icons.bot; width: 13px; height: 13px; stroke: Theme.button-on-text; }
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 4px;
+                Text { text: root.card.agent; color: Theme.text; font-size: 13px; font-weight: 700; vertical-alignment: center; }
+                Text { text: "propone"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                kind-text := Kind { kind: root.card.kind; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+            }
+        }
+
+        if root.card.about != "": Text {
+            text: (root.card.kind == "messaggio" ? "In risposta a " : root.card.kind == "reazione" ? "Su " : "") + root.card.about;
+            color: Theme.muted;
+            font-size: 12px;
+            overflow: elide;
+        }
+
+        // What would be sent.
+        Flickable {
+            height: min(body.preferred-height, 150px);
+            content-height: body.preferred-height;
+            body := Text {
+                width: parent.width;
+                text: root.card.text;
+                color: Theme.text;
+                font-size: root.card.kind == "reazione" ? 24px : 14px;
+                font-weight: root.card.kind == "messaggio" ? 400 : 600;
+                wrap: word-wrap;
+            }
+        }
+        if root.card.pictures > 0: Text {
+            text: root.card.pictures == 1 ? "+ 1 immagine" : "+ " + root.card.pictures + " immagini";
+            color: Theme.muted;
+            font-size: 12px;
+        }
+
+        // The agent asks to go on alone for a while.
+        if root.card.ask-minutes > 0: Rectangle {
+            border-radius: 12px;
+            background: grant ? Theme.button-on.with-alpha(0.08) : Theme.card;
+            height: ask.preferred-height;
+            accessible-role: checkbox;
+            accessible-checked: grant;
+            accessible-label: "Lascia scrivere da solo";
+            ask := HorizontalLayout {
+                padding: 10px;
+                spacing: 10px;
+                Rectangle {
+                    y: 2px;
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 5px;
+                    border-width: grant ? 0px : 1.5px;
+                    border-color: Theme.muted;
+                    background: grant ? Theme.button-on : transparent;
+                    if grant: Icon { name: Icons.check; width: 12px; height: 12px; stroke: Theme.button-on-text; }
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    Text {
+                        text: "Dopo questo, lascialo scrivere da solo qui per " + root.card.ask-minutes + " min";
+                        color: Theme.text;
+                        font-size: 13px;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                    }
+                    if root.card.ask-reason != "": Text { text: root.card.ask-reason; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                }
+            }
+            TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.grant = !root.grant; } }
+        }
+
+        if asking: HorizontalLayout {
+            spacing: 8px;
+            feedback := LineInput {
+                horizontal-stretch: 1;
+                placeholder: "Che cosa cambiare? (es. più breve, dai del lei)";
+                accepted => { if (self.text != "") { Agt.revise(root.card.id, self.text); } }
+                init => { self.focus-input(); }
+            }
+            PillButton { text: "Chiedi"; primary: true; enabled: feedback.text != ""; clicked => { Agt.revise(root.card.id, feedback.text); } }
+            PillButton { text: "Annulla"; clicked => { root.asking = false; } }
+        }
+
+        if !asking: HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            PillButton { text: "Scarta"; clicked => { Agt.discard(root.card.id); } }
+            if root.card.kind == "messaggio": PillButton { text: "Chiedi modifiche"; clicked => { root.asking = true; } }
+            if root.card.kind == "messaggio": PillButton { text: "Modifica tu"; clicked => { Agt.edit(root.card.id); } }
+            PillButton { text: root.send-label; primary: true; clicked => { Agt.approve(root.card.id, root.grant); } }
+        }
+    }
+}
+
+// Agents write alone in this chat until a time.
+export component AgentFreeBar inherits Rectangle {
+    in property <string> chat-id;
+    // "15:30".
+    in property <string> until;
+    height: 40px;
+    border-radius: 20px;
+    background: Theme.card2;
+    border-width: 1px;
+    border-color: Theme.line;
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 4px;
+        spacing: 8px;
+        Icon { y: (parent.height - self.height) / 2; name: Icons.bot; width: 16px; height: 16px; stroke: Theme.text; }
+        Text {
+            horizontal-stretch: 1;
+            text: "Gli agenti scrivono qui senza chiederti fino alle " + root.until;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Rectangle {
+            y: 4px;
+            height: 32px;
+            width: stop.preferred-width + 24px;
+            border-radius: 16px;
+            background: st.has-hover ? Theme.button-hover : Theme.button;
+            accessible-role: button;
+            accessible-label: "Ferma gli agenti in questa chat";
+            stop := Text { text: "Ferma"; color: Theme.text; font-size: 13px; font-weight: 600; }
+            st := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Agt.stop-free(root.chat-id); } }
+        }
+    }
+}
