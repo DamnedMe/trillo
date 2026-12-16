@@ -20,13 +20,16 @@ function watch(page: Page): string[] {
 
 /** A PDF of two pages, 200 x 100 points, with a black square in the middle of each. */
 function samplePdf(): Buffer {
-  const content = '80 30 40 40 re f';
+  // A black square in the middle, and a line of text above it.
+  const content = '80 30 40 40 re f BT /F1 10 Tf 10 82 Td (Ciao Trillo) Tj ET';
+  const page = '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R /Resources << /Font << /F1 6 0 R >> >> >>';
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R >>',
+    page,
     `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 4 0 R >>',
+    page,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   ];
   let pdf = '%PDF-1.4\n';
   const offsets: number[] = [];
@@ -192,7 +195,22 @@ test('two phones exchange everything a chat can hold', async ({ browser, baseURL
   await expect(sheet.locator('th')).toHaveText(['Persona', 'Ore', 'Nota']);
   await expect(sheet.locator('tbody tr').first().locator('td')).toHaveText(['Giulia', '32', 'Analisi; prima parte']);
   await expect(sheet.locator('tbody td.num')).toHaveText(['32', '28']);
+  // Nothing selected: the copy button takes the whole table, as a
+  // spreadsheet pastes it.
+  await bruno.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await sheet.getByRole('button', { name: 'Copia il testo' }).click();
+  await expect(sheet.getByRole('status')).toHaveText('Testo copiato');
+  expect(await bruno.evaluate(() => navigator.clipboard.readText())).toBe(
+    'Persona\tOre\tNota\nGiulia\t32\tAnalisi; prima parte\nMarco\t28\tDesign',
+  );
   await bruno.goBack();
+  await expect(bruno.getByRole('dialog')).toHaveCount(0);
+  // The arrow on the bubble downloads it without opening it.
+  const arrow = bruno.getByRole('button', { name: 'Scarica ore.csv senza aprirlo' });
+  const fetched = bruno.waitForEvent('download');
+  await arrow.click();
+  expect((await fetched).suggestedFilename()).toBe('ore.csv');
+  await expect(bruno.getByRole('button', { name: 'ore.csv scaricato: scaricalo di nuovo' })).toBeVisible();
   await expect(bruno.getByRole('dialog')).toHaveCount(0);
 
   // A PDF: its pages are drawn on the phone, by the reader of its own.
@@ -214,6 +232,26 @@ test('two phones exchange everything a chat can hold', async ({ browser, baseURL
       }),
     )
     .toBe('255,0');
+  // Its text lies over the drawing, where it is printed, to be selected.
+  const words = pdf.locator('.doc-words').first();
+  await expect(words).toHaveText('Ciao Trillo');
+  const box = await words.locator('span').first().evaluate((span) => {
+    const s = (span as HTMLElement).style;
+    return [parseFloat(s.left), parseFloat(s.top)];
+  });
+  expect(box[0]).toBeCloseTo(5, 0);
+  expect(box[1]).toBeGreaterThan(5);
+  expect(box[1]).toBeLessThan(15);
+  await words.evaluate((layer) => {
+    const range = document.createRange();
+    range.selectNodeContents(layer);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+  });
+  await pdf.getByRole('button', { name: 'Copia il testo' }).click();
+  await expect(pdf.getByRole('status')).toHaveText('Selezione copiata');
+  expect(await bruno.evaluate(() => navigator.clipboard.readText())).toBe('Ciao Trillo');
   await pdf.getByRole('button', { name: 'Ingrandisci' }).click();
   await expect(pdf.getByRole('button', { name: 'Adatta allo schermo' })).toHaveText('125%');
   await bruno.goBack();

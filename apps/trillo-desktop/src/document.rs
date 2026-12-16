@@ -8,7 +8,7 @@
 //! around them are drawn, and the ones far off are let go, so a long
 //! document weighs no more than a short one.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -16,9 +16,9 @@ use std::sync::{Arc, Mutex};
 
 use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
 use trillo_core::content::FileRef;
-use trillo_docs::Kind;
+use trillo_docs::{Kind, Words};
 
-use crate::{Doc, DocCell, DocPage, MainWindow};
+use crate::{Doc, DocCell, DocMark, DocPage, MainWindow};
 
 /// The widest a page is shown at the window's width, in logical pixels.
 const FIT_MAX: f32 = 860.0;
@@ -32,6 +32,12 @@ const ZOOMS: [f32; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
 const FIT: usize = 2;
 /// Lines of text in each piece the window lays out.
 const LINES_PER_PIECE: usize = 60;
+/// The table's rows, header and side space (as in document.slint).
+const HEADER_TALL: f32 = 40.0;
+const ROW_TALL: f32 = 34.0;
+const TABLE_SIDE: f32 = 10.0;
+/// How close to the top or bottom edge a drag scrolls the pages.
+const EDGE: f32 = 32.0;
 
 type Pixels = SharedPixelBuffer<Rgba8Pixel>;
 
@@ -44,6 +50,11 @@ enum Job {
         generation: u64,
         page: usize,
         width: u32,
+    },
+    /// The text of a page, to select it.
+    Words {
+        generation: u64,
+        page: usize,
     },
 }
 
@@ -59,6 +70,11 @@ pub enum Ready {
         width: u32,
         pixels: Option<Pixels>,
     },
+    Words {
+        generation: u64,
+        page: usize,
+        words: Words,
+    },
 }
 
 /// The pages wanted now, as (page, width in pixels); the thread skips any
@@ -67,10 +83,13 @@ type Wanted = Arc<Mutex<HashMap<usize, u32>>>;
 
 fn work(jobs: Receiver<Job>, current: Arc<AtomicU64>, wanted: Wanted, ready: impl Fn(Ready)) {
     let mut open: Option<(u64, trillo_docs::Document)> = None;
+    // Pages whose text was already handed over.
+    let mut read: HashSet<usize> = HashSet::new();
     for job in jobs {
         match job {
             Job::Open { generation, bytes } => {
                 open = None;
+                read.clear();
                 if generation != current.load(Ordering::Relaxed) {
                     continue;
                 }
@@ -114,6 +133,30 @@ fn work(jobs: Receiver<Job>, current: Arc<AtomicU64>, wanted: Wanted, ready: imp
                     width,
                     pixels,
                 });
+                // A drawn page can be selected: its text comes along (it
+                // takes a millisecond or two).
+                if read.insert(page) {
+                    let words = doc.words(page).unwrap_or_default();
+                    ready(Ready::Words {
+                        generation,
+                        page,
+                        words,
+                    });
+                }
+            }
+            Job::Words { generation, page } => {
+                let Some((at, doc)) = &open else { continue };
+                if *at != generation || generation != current.load(Ordering::Relaxed) {
+                    continue;
+                }
+                if read.insert(page) {
+                    let words = doc.words(page).unwrap_or_default();
+                    ready(Ready::Words {
+                        generation,
+                        page,
+                        words,
+                    });
+                }
             }
         }
     }
@@ -142,6 +185,33 @@ pub struct Documents {
     /// What is on screen: from, and how tall.
     view: (f32, f32),
     pages: Rc<VecModel<DocPage>>,
+    /// The text of the pages read so far.
+    words: HashMap<usize, Words>,
+    /// The text file or the table on screen, to copy it.
+    text: String,
+    table: Option<trillo_docs::Table>,
+    /// Where the mouse was pressed, and what is selected.
+    pressed: Option<Spot>,
+    selected: Selected,
+    /// Pages that show a selection now.
+    marked: HashSet<usize>,
+}
+
+/// A place in the document: a character of a PDF page, or a table cell
+/// (row -1 is the header).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Spot {
+    Character(usize, usize),
+    Cell(i64, usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Selected {
+    Nothing,
+    /// From one spot to another, either order.
+    Range(Spot, Spot),
+    /// Everything (Ctrl+A).
+    All,
 }
 
 impl Documents {
@@ -181,6 +251,12 @@ impl Documents {
             drawn: HashMap::new(),
             view: (0.0, 800.0),
             pages,
+            words: HashMap::new(),
+            text: String::new(),
+            table: None,
+            pressed: None,
+            selected: Selected::Nothing,
+            marked: HashSet::new(),
         }
     }
 
@@ -254,6 +330,7 @@ impl Documents {
         if let Some(table) = trillo_docs::table(&file.name, &file.mime, &text) {
             return self.show_table(file, table, cut);
         }
+        self.text = text.clone();
         let lines: Vec<&str> = text.split('\n').collect();
         let mut pieces: Vec<slint::SharedString> = lines
             .chunks(LINES_PER_PIECE)
@@ -328,6 +405,7 @@ impl Documents {
         });
         d.set_kind(2);
         d.set_note("".into());
+        self.table = Some(table);
     }
 
     /// The document thread has something ready.
@@ -374,6 +452,20 @@ impl Documents {
                     row.picture = Image::from_rgba8(pixels);
                     self.pages.set_row_data(page, row);
                     self.drawn.insert(page, width);
+                }
+            }
+            Ready::Words {
+                generation,
+                page,
+                words,
+            } => {
+                if generation != self.generation() {
+                    return;
+                }
+                self.words.insert(page, words);
+                // A selection reaching this page shows on it now.
+                if self.selected != Selected::Nothing {
+                    self.mark();
                 }
             }
         }
@@ -449,6 +541,7 @@ impl Documents {
                     .unwrap_or_default(),
                 width,
                 height: h,
+                marks: self.pages.row_data(i).map(|r| r.marks).unwrap_or_default(),
             })
             .collect();
         if self.pages.row_count() == rows.len() {
@@ -547,6 +640,12 @@ impl Documents {
         self.zoom = FIT;
         self.view = (0.0, self.view.1);
         self.pages.set_vec(vec![]);
+        self.words.clear();
+        self.text.clear();
+        self.table = None;
+        self.pressed = None;
+        self.selected = Selected::Nothing;
+        self.marked.clear();
         if let Some(w) = self.window.upgrade() {
             let d = w.global::<Doc>();
             d.set_text(ModelRc::default());
@@ -556,6 +655,269 @@ impl Documents {
             d.set_viewport_y(0.0);
             d.set_where("".into());
             d.set_widest(0.0);
+            d.set_has_selection(false);
+            d.set_table_mark_height(0.0);
+        }
+    }
+
+    // ---- selecting and copying ------------------------------------------
+
+    /// The character of page `page` at `x`, `y` (logical pixels from the
+    /// page's corner; past its edges while dragging). A drag may run onto
+    /// the pages above and below.
+    fn character_at(&self, page: usize, x: f32, y: f32) -> Option<Spot> {
+        let &(top, _) = self.tops.get(page)?;
+        let at = top + y;
+        // The page under that height, or the nearest.
+        let p = self
+            .tops
+            .iter()
+            .position(|&(t, h)| at < t + h + GAP / 2.0)
+            .unwrap_or(self.tops.len() - 1);
+        let (t, h) = self.tops[p];
+        let width = self.fit * ZOOMS[self.zoom];
+        let index = self.words.get(&p)?.at(x / width, (at - t) / h)?;
+        Some(Spot::Character(p, index))
+    }
+
+    /// The mouse went down on page `page`.
+    pub fn page_pressed(&mut self, page: usize, x: f32, y: f32) {
+        self.pressed = self.character_at(page, x, y);
+        self.select(Selected::Nothing);
+    }
+
+    /// The mouse moved with its button down, from page `page`.
+    pub fn page_dragged(&mut self, page: usize, x: f32, y: f32) {
+        let Some(from) = self.pressed else { return };
+        if let Some(to) = self.character_at(page, x, y) {
+            self.select(if to == from {
+                Selected::Nothing
+            } else {
+                Selected::Range(from, to)
+            });
+        }
+        // Near the top or bottom of the screen, the pages scroll along.
+        let Some(&(top, _)) = self.tops.get(page) else {
+            return;
+        };
+        let at = top + y;
+        let (view, height) = self.view;
+        let total = self.tops.last().map_or(0.0, |(t, h)| t + h + 88.0);
+        let step = if at < view + EDGE {
+            -(view.min(EDGE))
+        } else if at > view + height - EDGE {
+            (total - height - view).clamp(0.0, EDGE)
+        } else {
+            0.0
+        };
+        if step != 0.0
+            && let Some(w) = self.window.upgrade()
+        {
+            w.global::<Doc>().set_viewport_y(-(view + step));
+        }
+    }
+
+    /// A double click on page `page`: its word.
+    pub fn page_double_clicked(&mut self, page: usize, x: f32, y: f32) {
+        let Some(Spot::Character(p, i)) = self.character_at(page, x, y) else {
+            return;
+        };
+        if let Some((a, b)) = self.words.get(&p).and_then(|w| w.word(i)) {
+            self.select(Selected::Range(
+                Spot::Character(p, a),
+                Spot::Character(p, b),
+            ));
+        }
+    }
+
+    /// The cell at `x`, `y` in the table (row -1 is the header).
+    fn cell_at(&self, x: f32, y: f32) -> Option<Spot> {
+        let table = self.table.as_ref()?;
+        let row = if y < HEADER_TALL {
+            -1
+        } else {
+            (((y - HEADER_TALL) / ROW_TALL).floor() as i64).clamp(0, table.rows.len() as i64 - 1)
+        };
+        let widths = column_widths(table);
+        let mut left = TABLE_SIDE;
+        let mut column = widths.len().saturating_sub(1);
+        for (c, w) in widths.iter().enumerate() {
+            if x < left + w {
+                column = c;
+                break;
+            }
+            left += w;
+        }
+        Some(Spot::Cell(row, column))
+    }
+
+    pub fn table_pressed(&mut self, x: f32, y: f32) {
+        self.pressed = self.cell_at(x, y);
+        self.select(match self.pressed {
+            Some(cell) => Selected::Range(cell, cell),
+            None => Selected::Nothing,
+        });
+    }
+
+    pub fn table_dragged(&mut self, x: f32, y: f32) {
+        if let (Some(from), Some(to)) = (self.pressed, self.cell_at(x, y)) {
+            self.select(Selected::Range(from, to));
+        }
+    }
+
+    /// Ctrl+A: the whole document (a PDF's pages are read for it).
+    pub fn select_all(&mut self) {
+        if self.sizes.is_empty() && self.table.is_none() {
+            return;
+        }
+        let generation = self.generation();
+        for page in (0..self.sizes.len()).filter(|p| !self.words.contains_key(p)) {
+            let _ = self.jobs.send(Job::Words { generation, page });
+        }
+        self.select(Selected::All);
+    }
+
+    fn select(&mut self, selected: Selected) {
+        self.selected = selected;
+        self.mark();
+    }
+
+    /// Shows the selection: strips on the pages, a frame on the table.
+    fn mark(&mut self) {
+        let Some(w) = self.window.upgrade() else {
+            return;
+        };
+        let d = w.global::<Doc>();
+        d.set_has_selection(self.selected != Selected::Nothing);
+        if let Some(table) = &self.table {
+            let range = match self.selected {
+                Selected::All => Some((
+                    (-1, 0),
+                    (table.rows.len() as i64 - 1, table.header.len() - 1),
+                )),
+                Selected::Range(Spot::Cell(r1, c1), Spot::Cell(r2, c2)) => {
+                    Some(((r1.min(r2), c1.min(c2)), (r1.max(r2), c1.max(c2))))
+                }
+                _ => None,
+            };
+            let Some(((r0, c0), (r1, c1))) = range else {
+                d.set_table_mark_height(0.0);
+                return;
+            };
+            let widths = column_widths(table);
+            let row_top = |r: i64| {
+                if r < 0 {
+                    0.0
+                } else {
+                    HEADER_TALL + r as f32 * ROW_TALL
+                }
+            };
+            let row_bottom = |r: i64| {
+                if r < 0 {
+                    HEADER_TALL
+                } else {
+                    HEADER_TALL + (r + 1) as f32 * ROW_TALL
+                }
+            };
+            d.set_table_mark_x(TABLE_SIDE + widths[..c0].iter().sum::<f32>());
+            d.set_table_mark_width(widths[c0..=c1].iter().sum());
+            d.set_table_mark_y(row_top(r0));
+            d.set_table_mark_height(row_bottom(r1) - row_top(r0));
+            return;
+        }
+        let ranges = self.page_ranges();
+        let now: HashSet<usize> = ranges.keys().copied().collect();
+        for page in self.marked.union(&now).copied().collect::<Vec<_>>() {
+            let Some(mut row) = self.pages.row_data(page) else {
+                continue;
+            };
+            let marks: Vec<DocMark> = match (ranges.get(&page), self.words.get(&page)) {
+                (Some(&(a, b)), Some(words)) => words
+                    .strips(a, b)
+                    .into_iter()
+                    .map(|s| DocMark {
+                        x: s.left,
+                        y: s.top,
+                        w: s.right - s.left,
+                        h: s.bottom - s.top,
+                    })
+                    .collect(),
+                _ => vec![],
+            };
+            row.marks = ModelRc::new(VecModel::from(marks));
+            self.pages.set_row_data(page, row);
+        }
+        self.marked = now;
+    }
+
+    /// For each PDF page with selected text (and its text read), the
+    /// first and last character selected.
+    fn page_ranges(&self) -> HashMap<usize, (usize, usize)> {
+        let mut out = HashMap::new();
+        let (from, to) = match self.selected {
+            Selected::Nothing => return out,
+            Selected::All => ((0, 0), (usize::MAX, usize::MAX)),
+            Selected::Range(Spot::Character(p1, i1), Spot::Character(p2, i2)) => {
+                let (a, b) = ((p1, i1), (p2, i2));
+                (a.min(b), a.max(b))
+            }
+            Selected::Range(..) => return out,
+        };
+        for (&page, words) in &self.words {
+            if page < from.0 || page > to.0 || words.is_empty() {
+                continue;
+            }
+            let last = words.characters.len() - 1;
+            let a = if page == from.0 { from.1.min(last) } else { 0 };
+            let b = if page == to.0 { to.1.min(last) } else { last };
+            out.insert(page, (a, b));
+        }
+        out
+    }
+
+    /// The text to copy: what is selected, or everything when nothing is.
+    pub fn copy(&mut self) -> Copied {
+        if let Some(table) = &self.table {
+            let (r0, c0, r1, c1) = match self.selected {
+                Selected::Range(Spot::Cell(r1, c1), Spot::Cell(r2, c2)) => {
+                    (r1.min(r2), c1.min(c2), r1.max(r2), c1.max(c2))
+                }
+                _ => (-1, 0, table.rows.len() as i64 - 1, table.header.len() - 1),
+            };
+            let row = |r: i64| -> Vec<&str> {
+                let cells = if r < 0 {
+                    &table.header
+                } else {
+                    &table.rows[r as usize]
+                };
+                cells[c0..=c1].iter().map(|c| c.as_str()).collect()
+            };
+            return Copied::Text(trillo_docs::tsv((r0..=r1).map(row)));
+        }
+        if self.sizes.is_empty() {
+            return match self.text.trim().is_empty() {
+                true => Copied::Nothing,
+                false => Copied::Text(self.text.clone()),
+            };
+        }
+        if self.selected == Selected::Nothing {
+            self.select_all();
+        }
+        if self.selected == Selected::All && self.words.len() < self.sizes.len() {
+            return Copied::NotYet;
+        }
+        let ranges = self.page_ranges();
+        let mut pages: Vec<_> = ranges.into_iter().collect();
+        pages.sort();
+        let text = pages
+            .into_iter()
+            .map(|(page, (a, b))| self.words[&page].copy(a, b))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        if text.trim().is_empty() {
+            Copied::Nothing
+        } else {
+            Copied::Text(text)
         }
     }
 
@@ -566,6 +928,15 @@ impl Documents {
             w.global::<Doc>().set_open(false);
         }
     }
+}
+
+/// What Ctrl+C found.
+pub enum Copied {
+    Text(String),
+    /// A PDF with no text: scanned pages, pictures only.
+    Nothing,
+    /// The pages are still being read (Ctrl+A on a long PDF).
+    NotYet,
 }
 
 /// The page with the most of itself on screen (the first, on a tie).

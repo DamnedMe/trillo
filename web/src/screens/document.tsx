@@ -4,8 +4,8 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
-import { type DocumentKind, ending, readTable, readText, type Table } from '../docs/kind';
-import type { DrawnPage, PdfReader } from '../docs/reader';
+import { type DocumentKind, ending, pageText, readTable, readText, type Table, tsv } from '../docs/kind';
+import type { DrawnPage, PageCharacter, PdfReader } from '../docs/reader';
 import type { FileRef } from '../engine/protocol';
 import { sizeLabel } from '../media';
 import type { Session } from '../session';
@@ -57,6 +57,12 @@ export function DocumentViewer({
   // The width in pixels each page holds a drawing at, and those asked for.
   const drawn = useRef(new Map<number, number>());
   const asked = useRef(new Map<number, number>());
+  // The text of the pages read so far, laid invisibly over them so that it
+  // can be selected (with the mouse, or a long press on the phone).
+  const [words, setWords] = useState<Map<number, PageCharacter[]>>(new Map());
+  const wordsNow = useRef(words);
+  wordsNow.current = words;
+  const [copied, setCopied] = useState('');
 
   const width = Math.round(fit * share(zoom));
   const tops: [number, number][] = [];
@@ -101,6 +107,7 @@ export function DocumentViewer({
         const pdf = new PdfReader();
         reader.current = pdf;
         pdf.onPage = (page) => paint(page);
+        pdf.onWords = (page, characters) => setWords((had) => new Map(had).set(page, characters));
         const found = await pdf.open(bytes);
         if (!wanted) return;
         setInfo(`PDF · ${plural(found.length, 'pagina', 'pagine')} · ${sizeLabel(file.size)}`);
@@ -189,6 +196,46 @@ export function DocumentViewer({
 
   useEffect(drawVisible, [sizes, width]);
 
+  /** The selection in the document, or all of its text. */
+  async function copy(): Promise<void> {
+    const selection = window.getSelection();
+    const box = scroller.current;
+    let chosen =
+      selection && box && !selection.isCollapsed && box.contains(selection.anchorNode) ? selection.toString() : '';
+    if (!chosen) {
+      if (text !== null) chosen = text;
+      else if (table) chosen = tsv([table.header, ...table.rows]);
+      else if (reader.current && sizes.length > 0) {
+        // Every page's text: those not read yet are asked for.
+        for (let i = 0; i < sizes.length; i++) if (!wordsNow.current.has(i)) reader.current.words(i);
+        for (let tries = 0; tries < 100 && wordsNow.current.size < sizes.length; tries++) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+        chosen = sizes
+          .map((_, i) => pageText(wordsNow.current.get(i) ?? []))
+          .filter((t) => t.trim() !== '')
+          .join('\n\n');
+      }
+    }
+    if (chosen.trim() === '') {
+      flash('Questo documento non ha testo da copiare (forse è una scansione)');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(chosen);
+      flash(selection && !selection.isCollapsed ? 'Selezione copiata' : 'Testo copiato');
+    } catch {
+      flash('Non sono riuscito a copiare il testo');
+    }
+  }
+
+  const flashTimer = useRef(0);
+  function flash(message: string): void {
+    setCopied(message);
+    clearTimeout(flashTimer.current);
+    flashTimer.current = window.setTimeout(() => setCopied(''), 2500);
+  }
+
   const zoomTo = (next: number) => {
     const box = scroller.current;
     if (!box || next === zoom) return;
@@ -217,6 +264,7 @@ export function DocumentViewer({
                   role="img"
                   aria-label={`Pagina ${i + 1}`}
                 />
+                {words.has(i) && <TextLayer characters={words.get(i)!} height={h} />}
               </div>
             ))}
           </div>
@@ -264,6 +312,11 @@ export function DocumentViewer({
           <b>{file.name}</b>
           <small>{info}</small>
         </span>
+        {!note && (
+          <button type="button" class="icon press" aria-label="Copia il testo" onClick={() => void copy()}>
+            <Icon name="copy" />
+          </button>
+        )}
         <button
           type="button"
           class="icon press"
@@ -295,6 +348,36 @@ export function DocumentViewer({
         </div>
       )}
       {note && <div class="doc-note">{note}</div>}
+      {copied && (
+        <div class="doc-copied fade-in" role="status">
+          {copied}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A page's text, invisible, each character over its place on the drawing:
+ *  what the person selects is this text. Spaces and line breaks sit between
+ *  the characters so that a copy reads as the page does. */
+function TextLayer({ characters, height }: { characters: PageCharacter[]; height: number }) {
+  return (
+    <div class="doc-words">
+      {characters.map((c, i) => [
+        i === 0 ? null : c.gap === 2 ? <br key={`b${i}`} /> : c.gap === 1 ? ' ' : null,
+        <span
+          key={i}
+          style={{
+            left: `${c.left * 100}%`,
+            top: `${c.top * 100}%`,
+            width: `${(c.right - c.left) * 100}%`,
+            height: `${(c.bottom - c.top) * 100}%`,
+            fontSize: `${(c.bottom - c.top) * height * 0.82}px`,
+          }}
+        >
+          {c.text}
+        </span>,
+      ])}
     </div>
   );
 }

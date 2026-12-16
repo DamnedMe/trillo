@@ -39,6 +39,47 @@ impl Pdf {
             rgba: p.rgba,
         })
     }
+
+    /// The text of page `index`, where it sits (see [`crate::Words`]).
+    pub fn words(&self, index: usize) -> Option<PageWords> {
+        let words = self.document.words(index)?;
+        let mut texts = Vec::with_capacity(words.characters.len());
+        let mut boxes = Vec::with_capacity(words.characters.len() * 4);
+        let mut gaps = Vec::with_capacity(words.characters.len());
+        for c in words.characters {
+            boxes.extend([c.left, c.top, c.right, c.bottom]);
+            gaps.push(match c.gap {
+                crate::Gap::None => 0,
+                crate::Gap::Space => 1,
+                crate::Gap::Line => 2,
+            });
+            texts.push(c.text);
+        }
+        Some(PageWords { texts, boxes, gaps })
+    }
+}
+
+/// The characters of a page, in reading order: their text, their boxes
+/// (left, top, right, bottom as shares of the page, four numbers each),
+/// and what comes before each (0 nothing, 1 a space, 2 a new line).
+#[wasm_bindgen]
+pub struct PageWords {
+    texts: Vec<String>,
+    boxes: Vec<f32>,
+    gaps: Vec<u8>,
+}
+
+#[wasm_bindgen]
+impl PageWords {
+    pub fn texts(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.texts)
+    }
+    pub fn boxes(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.boxes)
+    }
+    pub fn gaps(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.gaps)
+    }
 }
 
 /// A drawn page.

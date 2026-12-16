@@ -5,12 +5,22 @@
 import { Theme } from "theme.slint";
 import { Icons, Icon } from "widgets.slint";
 
+// A strip of selected text on a page, as shares of the page.
+export struct DocMark {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+}
+
 export struct DocPage {
     // Empty until it is drawn (and again once it is far off screen).
     picture: image,
     // As shown, at the current zoom.
     width: length,
     height: length,
+    // The selected text on it, a strip per line.
+    marks: [DocMark],
 }
 
 export struct DocCell {
@@ -63,6 +73,23 @@ export global Doc {
     callback scrolled(length, length);
     // The space the pages are shown in changed.
     callback resized(length);
+    // Selecting text: the mouse down, dragged, or double-clicked on page
+    // n (from 0), at a point from the page's corner.
+    callback page-pressed(int, length, length);
+    callback page-dragged(int, length, length);
+    callback page-double-clicked(int, length, length);
+    // Selecting cells: the mouse down or dragged, from the table's corner.
+    callback table-pressed(length, length);
+    callback table-dragged(length, length);
+    // The selected cells, framed.
+    in property <length> table-mark-x;
+    in property <length> table-mark-y;
+    in property <length> table-mark-width;
+    in property <length> table-mark-height;
+    in property <bool> has-selection;
+    // Ctrl+A, and Ctrl+C (or the button): the selection, or everything.
+    callback select-all();
+    callback copy();
 }
 
 component RoundButton inherits Rectangle {
@@ -90,7 +117,17 @@ export component DocumentViewer inherits Rectangle {
     init => { keys.focus(); }
     TouchArea {}
     keys := FocusScope {
+        width: 100%;
+        height: 100%;
         key-pressed(e) => {
+            if (e.modifiers.control && (e.text == "c" || e.text == "C") && Doc.kind != 1) {
+                Doc.copy();
+                return accept;
+            }
+            if (e.modifiers.control && (e.text == "a" || e.text == "A") && Doc.kind != 1) {
+                Doc.select-all();
+                return accept;
+            }
             if (e.text == Key.Escape) {
                 Doc.close();
                 return accept;
@@ -125,7 +162,6 @@ export component DocumentViewer inherits Rectangle {
             }
             reject
         }
-    }
 
     flick := Flickable {
         x: 0;
@@ -135,6 +171,8 @@ export component DocumentViewer inherits Rectangle {
         content-width: column.width;
         content-height: column.preferred-height;
         content-y <=> Doc.viewport-y;
+        // The mouse selects text; the wheel and fingers still scroll.
+        mouse-drag-pan-enabled: false;
         changed content-y => { Doc.scrolled(-self.content-y, self.height); }
         changed width => { Doc.resized(self.width); }
         init => { Doc.resized(self.width); }
@@ -170,6 +208,28 @@ export component DocumentViewer inherits Rectangle {
                             height: 100%;
                             source: page.picture;
                             image-fit: fill;
+                        }
+                        for mark in page.marks: Rectangle {
+                            x: mark.x * parent.width - 1px;
+                            y: mark.y * parent.height;
+                            width: mark.w * parent.width + 2px;
+                            height: mark.h * parent.height;
+                            background: #2563EB55;
+                        }
+                        TouchArea {
+                            mouse-cursor: MouseCursor.text;
+                            pointer-event(e) => {
+                                if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                                    keys.focus();
+                                    Doc.page-pressed(i, self.mouse-x, self.mouse-y);
+                                }
+                            }
+                            moved => {
+                                if (self.pressed) {
+                                    Doc.page-dragged(i, self.mouse-x, self.mouse-y);
+                                }
+                            }
+                            double-clicked => { Doc.page-double-clicked(i, self.mouse-x, self.mouse-y); }
                         }
                     }
                 }
@@ -240,6 +300,30 @@ export component DocumentViewer inherits Rectangle {
                             }
                         }
                     }
+                    if Doc.table-mark-height > 0: Rectangle {
+                        x: Doc.table-mark-x;
+                        y: Doc.table-mark-y;
+                        width: Doc.table-mark-width;
+                        height: Doc.table-mark-height;
+                        background: #2563EB26;
+                        border-width: 1.5px;
+                        border-color: #2563EB;
+                        border-radius: 4px;
+                    }
+                    TouchArea {
+                        mouse-cursor: MouseCursor.default;
+                        pointer-event(e) => {
+                            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) {
+                                keys.focus();
+                                Doc.table-pressed(self.mouse-x, self.mouse-y);
+                            }
+                        }
+                        moved => {
+                            if (self.pressed) {
+                                Doc.table-dragged(self.mouse-x, self.mouse-y);
+                            }
+                        }
+                    }
                 }
             }
             if Doc.kind == 1 && Doc.text.length > 0: HorizontalLayout {
@@ -254,9 +338,14 @@ export component DocumentViewer inherits Rectangle {
                     VerticalLayout {
                         padding: 28px;
                         spacing: 0;
-                        for piece in Doc.text: Text {
+                        // Read-only fields: the text can be selected with the
+                        // mouse and copied with Ctrl+C.
+                        for piece in Doc.text: TextInput {
                             text: piece;
+                            read-only: true;
                             color: Theme.text;
+                            selection-background-color: #2563EB55;
+                            selection-foreground-color: Theme.text;
                             font-size: 13px;
                             font-family: Doc.text-font;
                             wrap: word-wrap;
@@ -287,6 +376,11 @@ export component DocumentViewer inherits Rectangle {
             spacing: 1px;
             Text { text: Doc.title; color: #FFFFFF; font-size: 14px; font-weight: 600; overflow: elide; }
             if Doc.info != "": Text { text: Doc.info; color: #FFFFFFA6; font-size: 12px; overflow: elide; }
+        }
+        if Doc.note == "": RoundButton {
+            icon: Icons.copy;
+            label: Doc.has-selection ? "Copia la selezione (Ctrl+C)" : "Copia tutto il testo";
+            clicked => { Doc.copy(); }
         }
         if Doc.can-open-outside: RoundButton { icon: Icons.open; label: Doc.open-outside-label; clicked => { Doc.open-outside(); } }
         RoundButton { icon: Icons.download; label: "Salva"; clicked => { Doc.save(); } }
@@ -345,5 +439,6 @@ export component DocumentViewer inherits Rectangle {
             wrap: word-wrap;
             horizontal-alignment: center;
         }
+    }
     }
 }

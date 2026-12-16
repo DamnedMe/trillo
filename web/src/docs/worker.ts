@@ -12,13 +12,17 @@ declare const self: DedicatedWorkerGlobalScope;
 export type DocRequest =
   | { kind: 'open'; bytes: ArrayBuffer }
   | { kind: 'draw'; page: number; width: number }
+  // The text of a page, without drawing it (to copy a whole document).
+  | { kind: 'words'; page: number }
   // No longer wanted: scrolled past before they were drawn.
   | { kind: 'forget'; pages: number[] };
 
 export type DocReply =
   | { kind: 'opened'; sizes: number[] }
   | { kind: 'failed'; message: string }
-  | { kind: 'page'; page: number; width: number; height: number; asked: number; pixels: ArrayBuffer };
+  | { kind: 'page'; page: number; width: number; height: number; asked: number; pixels: ArrayBuffer }
+  // The characters of a page (see PageWords in crates/trillo-docs/src/web.rs).
+  | { kind: 'words'; page: number; texts: string[]; boxes: Float32Array; gaps: Uint8Array };
 
 let pdf: Pdf | undefined;
 const ready = init({ module_or_path: wasmUrl });
@@ -26,6 +30,21 @@ const ready = init({ module_or_path: wasmUrl });
 // Pages asked while others were being drawn: only the latest wish for each.
 const queue = new Map<number, number>();
 let busy = false;
+// Pages whose text was already handed over.
+const read = new Set<number>();
+
+/** Hands over the text of a page, once: it comes with its first drawing. */
+function words(page: number): void {
+  if (!pdf || read.has(page)) return;
+  read.add(page);
+  const found = pdf.words(page);
+  if (!found) return;
+  const texts = found.texts();
+  const boxes = found.boxes();
+  const gaps = found.gaps();
+  found.free();
+  reply({ kind: 'words', page, texts, boxes, gaps }, [boxes.buffer as ArrayBuffer, gaps.buffer as ArrayBuffer]);
+}
 
 function reply(message: DocReply, transfer: Transferable[] = []): void {
   self.postMessage(message, transfer);
@@ -48,6 +67,7 @@ function drain(): void {
         pixels.buffer as ArrayBuffer,
       ]);
     }
+    words(page);
   } finally {
     busy = false;
   }
@@ -68,6 +88,8 @@ self.onmessage = async (event: MessageEvent<DocRequest>) => {
   } else if (message.kind === 'draw') {
     queue.set(message.page, message.width);
     drain();
+  } else if (message.kind === 'words') {
+    words(message.page);
   } else {
     for (const page of message.pages) queue.delete(page);
   }

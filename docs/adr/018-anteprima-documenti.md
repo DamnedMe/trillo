@@ -37,6 +37,17 @@ anteprima senza scaricarlo per forza.
    con il nome ripulito e **solo per un elenco di estensioni di documenti** (`opener.rs`): programmi, script
    (anche `.js`, `.bat`, `.ps1`), collegamenti e pagine web non si passano mai al computer, si salvano. Sul
    telefono non c'è scelta: il browser non può aprire app a piacere; "Scarica" passa il file al telefono.
+8. **Copiare il testo** (chiesto da Damian il 2026-12-16). Nei PDF `trillo-docs` (`words.rs`) legge da hayro
+   ogni glifo con il suo carattere e la sua posizione, compreso il testo invisibile delle scansioni con OCR, e
+   li mette in ordine di lettura (righe per altezza, spazi dove il vuoto supera ~0,18 della grandezza). Sul PC
+   si trascina per evidenziare, doppio clic prende la parola, Ctrl+A tutto, Ctrl+C o il pulsante in alto copia
+   (senza selezione copia tutto). Nelle tabelle si trascina su un rettangolo di celle e si copia separato da tab,
+   così si incolla in Excel. Sul telefono un livello di testo invisibile sopra la pagina (come pdf.js) usa la
+   selezione del browser. Una scansione senza OCR non ha testo: lo dice.
+9. **Scaricare senza aprire** (scelta A sul canvas). Sul file in chat c'è una freccia: la scheda apre
+   l'anteprima, la freccia salva e basta. Sul PC va nella cartella Download senza chiedere (mai sovrascrive:
+   "nome (2).pdf"), mostra un giro mentre scarica, poi la spunta e "Salvato in … · Mostra nella cartella".
+   Il menu del clic destro ha "Scarica" e "Salva con nome…". Sul telefono la freccia passa il file al browser.
 
 **Limiti.** I PDF protetti da password non si aprono (lo dice e invita a salvarli). Del testo si mostrano i
 primi 512 kB. Il PC usa ancora la release con `panic = "abort"`: un PDF che facesse andare in panico hayro

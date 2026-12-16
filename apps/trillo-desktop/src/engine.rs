@@ -126,6 +126,9 @@ pub enum Command {
         chat: String,
         seq: u64,
     },
+    /// Downloads a file straight into the Download folder, under a name
+    /// no other file there has; answered with [`Event::Downloaded`].
+    Download(trillo_core::content::FileRef),
     /// Writes a downloaded file to `to`.
     SaveFile {
         file: trillo_core::content::FileRef,
@@ -306,6 +309,11 @@ pub enum Event {
     ChatPhoto {
         blob: String,
         bytes: Option<Vec<u8>>,
+    },
+    /// A file downloaded into the Download folder: where it went, or why not.
+    Downloaded {
+        blob: String,
+        saved: Result<PathBuf, String>,
     },
     /// A document to read, downloaded and decrypted; `None` when it could
     /// not be had.
@@ -580,6 +588,7 @@ impl Engine<'_> {
                 | Command::LoadVoice(_)
                 | Command::LoadChatPhoto(_)
                 | Command::LoadDocument(_)
+                | Command::Download(_)
                 | Command::OpenOutside { .. }
                 | Command::PlayVideo(_)
                 | Command::Devices
@@ -746,6 +755,25 @@ impl Engine<'_> {
                     }
                 })
                 .map_err(|e| e.to_string()),
+            Command::Download(file) => {
+                let saved = self
+                    .client
+                    .download(&file)
+                    .map_err(|e| format!("Download non riuscito: {e}"))
+                    .and_then(|bytes| {
+                        let dir = dirs::download_dir()
+                            .or_else(dirs::home_dir)
+                            .ok_or_else(|| "Non trovo la cartella Download".to_string())?;
+                        let _ = std::fs::create_dir_all(&dir);
+                        crate::opener::write_new(&dir, &file.name, &bytes)
+                            .map_err(|e| format!("File non salvato: {e}"))
+                    });
+                (self.emit)(Event::Downloaded {
+                    blob: file.blob.clone(),
+                    saved,
+                });
+                Ok(())
+            }
             Command::SaveFile { file, to } => self
                 .client
                 .download(&file)

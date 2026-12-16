@@ -201,36 +201,47 @@ function FileCard({
   view: (file: FileRef) => void;
   fail: (text: string) => void;
 }) {
-  const [busy, setBusy] = useState(false);
+  // The arrow downloads without opening: 'busy' while it comes, 'done' after.
+  const [state, setState] = useState<'idle' | 'busy' | 'done'>('idle');
   // A PDF or a text file opens in the reader; anything else is saved.
   const readable = documentKind(file) !== 'other';
-  const save = async () => {
-    if (readable) return view(file);
-    if (busy) return;
-    setBusy(true);
+  const download = async () => {
+    if (state === 'busy') return;
+    setState('busy');
     try {
       await session.media.save(file);
+      setState('done');
     } catch {
+      setState('idle');
       fail(`«${file.name}» non si è potuto scaricare: controlla la connessione e riprova.`);
-    } finally {
-      setBusy(false);
     }
   };
+  const meta = state === 'busy' ? 'Scarico…' : state === 'done' ? `Scaricato · ${sizeLabel(file.size)}` : `${sizeLabel(file.size)} · cifrato`;
   return (
-    <button
-      type="button"
-      class="attachment press"
-      aria-label={readable ? `Apri ${file.name}` : `Scarica ${file.name}`}
-      onClick={() => void save()}
-    >
-      <span class="tile">
-        <Icon name={busy ? 'download' : 'file'} size={18} />
-      </span>
-      <span class="two-lines">
-        <b>{file.name}</b>
-        <span>{busy ? 'Scarico…' : `${sizeLabel(file.size)} · cifrato`}</span>
-      </span>
-    </button>
+    <div class="attachment-row">
+      <button
+        type="button"
+        class="attachment press"
+        aria-label={readable ? `Apri ${file.name}` : `Scarica ${file.name}`}
+        onClick={() => (readable ? view(file) : void download())}
+      >
+        <span class="tile">
+          <Icon name="file" size={18} />
+        </span>
+        <span class="two-lines">
+          <b>{file.name}</b>
+          <span>{meta}</span>
+        </span>
+      </button>
+      <button
+        type="button"
+        class={`attachment-save press${state === 'busy' ? ' busy' : state === 'done' ? ' done' : ''}`}
+        aria-label={state === 'done' ? `${file.name} scaricato: scaricalo di nuovo` : `Scarica ${file.name} senza aprirlo`}
+        onClick={() => void download()}
+      >
+        {state === 'busy' ? <span class="ring" aria-hidden="true" /> : <Icon name={state === 'done' ? 'check' : 'download'} size={17} />}
+      </button>
+    </div>
   );
 }
 

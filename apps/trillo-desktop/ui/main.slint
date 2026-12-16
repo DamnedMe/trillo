@@ -27,7 +27,7 @@ export struct MessageMenu {
     forwardable: bool,
     // A sticker that is not among mine yet.
     keepable: bool,
-    // A photo or a video, which a click opens instead of saving.
+    // A file: "Scarica" and "Salva con nome".
     saveable: bool,
 }
 
@@ -445,6 +445,8 @@ component Pane inherits Card {
     callback new-poll();
     callback vote(string, int);
     callback file(string);
+    // The arrow on a file's bubble: download it (or, once done, show it).
+    callback file-download(string);
     callback react(string, string);
     callback reply(string);
     callback cancel-reply();
@@ -655,6 +657,7 @@ component Pane inherits Card {
                         group-chat: root.data.group;
                         vote(i) => { root.vote(m.id, i); }
                         file-clicked => { root.file(m.id); }
+                        file-download => { root.file-download(m.id); }
                         react(e) => { root.react(m.id, e); }
                         reactions(p) => { root.reactions(m.id, p); }
                         reply => { root.reply(m.id); }
@@ -1170,6 +1173,7 @@ export component MainWindow inherits Window {
     in-out property <string> drag-chat;
     callback vote(int, string, int);
     callback file(int, string);
+    callback file-download(int, string);
     callback react(int, string, string);
     callback reply(int, string);
     callback cancel-reply(int);
@@ -1700,6 +1704,7 @@ export component MainWindow inherits Window {
                         new-poll => { root.poll-pane = i; }
                         vote(id, o) => { root.vote(i, id, o); }
                         file(id) => { root.file(i, id); }
+                        file-download(id) => { root.file-download(i, id); }
                         react(id, e) => { root.react(i, id, e); }
                         reply(id) => { root.reply(i, id); }
                         cancel-reply => { root.cancel-reply(i); }
@@ -2139,7 +2144,8 @@ export component MainWindow inherits Window {
                     if root.msg-menu.forwardable: MenuRow { icon: Icons.forward; label: "Inoltra"; clicked => { root.forwarding = root.msg-menu; root.msg-menu.id = ""; } }
                     if root.msg-menu.copyable: MenuRow { icon: Icons.copy; label: "Copia il testo"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "copy"); root.msg-menu.id = ""; } }
                     if root.msg-menu.editable: MenuRow { icon: Icons.pencil; label: "Modifica"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "edit"); root.msg-menu.id = ""; } }
-                    if root.msg-menu.saveable: MenuRow { icon: Icons.download; label: "Salva con nome"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "save"); root.msg-menu.id = ""; } }
+                    if root.msg-menu.saveable: MenuRow { icon: Icons.download; label: "Scarica"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "download"); root.msg-menu.id = ""; } }
+                    if root.msg-menu.saveable: MenuRow { icon: Icons.download; label: "Salva con nome…"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "save"); root.msg-menu.id = ""; } }
                     if root.msg-menu.keepable: MenuRow { icon: Icons.plus; label: "Aggiungi ai miei adesivi"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "keep-sticker"); root.msg-menu.id = ""; } }
                     MenuRow { icon: Icons.trash; label: "Elimina"; danger: true; clicked => { root.deleting = root.msg-menu; root.msg-menu.id = ""; } }
                 }

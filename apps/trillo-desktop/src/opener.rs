@@ -183,6 +183,90 @@ pub fn open(path: &Path, bytes: &[u8], opener: &Opener) -> std::io::Result<()> {
     }
 }
 
+/// A file name safe to write: the last part of what the sender called it,
+/// without characters folders do not allow nor a leading dot (which would
+/// hide it), "file" when nothing is left.
+pub fn safe_name(name: &str) -> String {
+    let name = name.rsplit(['/', '\\']).next().unwrap_or("");
+    let clean: String = name
+        .chars()
+        .filter(|c| !c.is_control())
+        .map(|c| if "<>:\"|?*".contains(c) { '_' } else { c })
+        .take(150)
+        .collect();
+    let clean = clean
+        .trim()
+        .trim_start_matches('.')
+        .trim_end_matches(['.', ' ']);
+    if clean.is_empty() {
+        "file".into()
+    } else {
+        clean.to_string()
+    }
+}
+
+/// Writes `bytes` in `dir` as `name`, or "name (2).ext" and on when that is
+/// taken: nothing already there is ever overwritten. Gives the path.
+pub fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    let name = safe_name(name);
+    let (stem, ending) = match name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+        _ => (name.clone(), String::new()),
+    };
+    for n in 1..1000 {
+        let path = if n == 1 {
+            dir.join(&name)
+        } else {
+            dir.join(format!("{stem} ({n}){ending}"))
+        };
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                if let Err(e) = f.write_all(bytes) {
+                    drop(f);
+                    let _ = std::fs::remove_file(&path);
+                    return Err(e);
+                }
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("troppi file con lo stesso nome"))
+}
+
+/// Opens the folder holding `path`, with the file selected where the
+/// computer allows it (Windows, Mac; elsewhere the folder opens).
+pub fn reveal(path: &Path) -> std::io::Result<()> {
+    let mut command = if cfg!(windows) {
+        let mut c = std::process::Command::new("explorer");
+        let mut arg = std::ffi::OsString::from("/select,");
+        arg.push(path);
+        c.arg(arg);
+        c
+    } else if cfg!(target_os = "macos") {
+        let mut c = std::process::Command::new("open");
+        c.arg("-R").arg(path);
+        c
+    } else {
+        return crate::stickers::open_url(&path.parent().unwrap_or(path).to_string_lossy());
+    };
+    let mut child = command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
 /// Starts `program` on `path`. On a Mac an application is a folder that
 /// `open -a` starts.
 fn run(program: &Path, path: &Path) -> std::io::Result<()> {
@@ -219,6 +303,28 @@ mod tests {
             size: 1,
             mime: String::new(),
         }
+    }
+
+    #[test]
+    fn downloads_never_overwrite_and_keep_to_their_folder() {
+        assert_eq!(safe_name("../../etc/passwd"), "passwd");
+        assert_eq!(safe_name("C:\\Windows\\x.pdf"), "x.pdf");
+        assert_eq!(safe_name(".bashrc"), "bashrc");
+        assert_eq!(safe_name("a<b>:c?.txt"), "a_b__c_.txt");
+        assert_eq!(safe_name(" .. "), "file");
+        let dir = std::env::temp_dir().join(format!("trillo-scarica-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = write_new(&dir, "Preventivo.pdf", b"uno").unwrap();
+        let b = write_new(&dir, "Preventivo.pdf", b"due").unwrap();
+        let c = write_new(&dir, "LEGGIMI", b"tre").unwrap();
+        let d = write_new(&dir, "LEGGIMI", b"quattro").unwrap();
+        assert_eq!(a.file_name().unwrap(), "Preventivo.pdf");
+        assert_eq!(b.file_name().unwrap(), "Preventivo (2).pdf");
+        assert_eq!(d.file_name().unwrap(), "LEGGIMI (2)");
+        assert_eq!(std::fs::read(&a).unwrap(), b"uno");
+        assert_eq!(std::fs::read(&c).unwrap(), b"tre");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
