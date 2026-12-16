@@ -1055,7 +1055,11 @@ export component MainWindow inherits Window {
     // Edges for resizing a frameless window (none while maximized).
     resize-border-width: root.own-frame && !root.maximized ? 6px : 0px;
     default-font-family: "Inter";
-    background: Theme.dark ? #030304 : #EEF0F5;
+    // Rounded only while it floats (see `frame` below).
+    property <bool> rounded: root.own-frame && !root.maximized && !root.full-screen;
+    property <length> corner: 34px;
+    property <color> ground: Theme.dark ? #030304 : #EEF0F5;
+    background: root.rounded ? transparent : root.ground;
 
     in-out property <bool> dark <=> Theme.dark;
     // 0 connecting, 1 ready, 2 failed
@@ -1258,1452 +1262,1472 @@ export component MainWindow inherits Window {
     property <string> confirm-what;
     property <int> selected-count: 0;
 
-    Image {
-        width: parent.width;
-        height: parent.height;
-        source: Theme.background;
-        image-fit: cover;
-    }
+    // The window floats with corners as round as the bento inside it: 34 =
+    // the 24 of a card + the 10 of margin around the cards, so the curves
+    // run parallel. Maximized or full screen it fills the screen, square.
+    // The window itself is transparent beyond the corners (winit windows
+    // are created transparent; the Window background is then left clear).
+    frame := Rectangle {
+        border-radius: root.rounded ? root.corner : 0px;
+        clip: true;
+        background: root.ground;
 
-    // Dragging the empty parts of the top bar moves the window; a double
-    // click maximizes or restores it, as with a system title bar.
-    if root.own-frame: WindowMoveArea {
-        x: 0;
-        y: 0;
-        width: root.width;
-        height: 16px + 52px + 6px;
-        TouchArea {
-            double-clicked => { root.maximized = !root.maximized; }
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: Theme.background;
+            image-fit: cover;
         }
-    }
 
-    content := VerticalLayout {
-        x: root.shake-x;
-        padding-top: 16px;
-        padding-bottom: 16px;
-        padding-left: 10px;
-        padding-right: 10px;
-        spacing: 12px;
+        // Dragging the empty parts of the top bar moves the window; a double
+        // click maximizes or restores it, as with a system title bar.
+        if root.own-frame: WindowMoveArea {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: 10px + 52px + 6px;
+            TouchArea {
+                double-clicked => { root.maximized = !root.maximized; }
+            }
+        }
 
-        // Floating islands
-        HorizontalLayout {
-            height: 52px;
-            Island {
-                width: brand.preferred-width + 34px;
-                brand := HorizontalLayout {
-                    alignment: center;
-                    spacing: 10px;
-                    brand-logo := Logo { y: 10px; }
-                    Text { text: "Trillo"; color: Theme.text; font-family: "Space Grotesk"; font-size: 18px; font-weight: 700; vertical-alignment: center; }
-                }
-                // A click on the mark makes it ring once; ten in a row, each
-                // within a second and a half of the one before, are a surprise.
-                property <int> clicks: 0;
-                property <duration> last-click;
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        brand-logo.ring();
-                        parent.clicks = animation-tick() - parent.last-click < 1500ms ? parent.clicks + 1 : 1;
-                        parent.last-click = animation-tick();
-                        if parent.clicks >= 10 {
-                            parent.clicks = 0;
-                            Opz.surprise();
+        content := VerticalLayout {
+            x: root.shake-x;
+            // The same 10px all around, as at the sides.
+            padding-top: 10px;
+            padding-bottom: 10px;
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 12px;
+
+            // Floating islands
+            HorizontalLayout {
+                height: 52px;
+                Island {
+                    width: brand.preferred-width + 34px;
+                    brand := HorizontalLayout {
+                        alignment: center;
+                        spacing: 10px;
+                        brand-logo := Logo { y: 10px; }
+                        Text { text: "Trillo"; color: Theme.text; font-family: "Space Grotesk"; font-size: 18px; font-weight: 700; vertical-alignment: center; }
+                    }
+                    // A click on the mark makes it ring once; ten in a row, each
+                    // within a second and a half of the one before, are a surprise.
+                    property <int> clicks: 0;
+                    property <duration> last-click;
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            brand-logo.ring();
+                            parent.clicks = animation-tick() - parent.last-click < 1500ms ? parent.clicks + 1 : 1;
+                            parent.last-click = animation-tick();
+                            if parent.clicks >= 10 {
+                                parent.clicks = 0;
+                                Opz.surprise();
+                            }
                         }
                     }
                 }
-            }
-            Rectangle { horizontal-stretch: 1; }
-            Island {
-                width: 3 * 132px + 12px;
-                Rectangle {
-                    x: 6px + root.section * 132px;
-                    y: 6px;
-                    width: 132px;
-                    height: 40px;
-                    border-radius: 20px;
-                    background: Theme.button-on;
-                    animate x { duration: 320ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
-                }
-                HorizontalLayout {
-                    padding: 6px;
-                    Tab {
-                        icon: Icons.chat;
-                        label: "Chat";
-                        on: root.section == 0;
-                        badge: root.unread-total > 0 ? root.unread-total : "";
-                        bell: root.trillo-waiting;
-                        clicked => { root.section = 0; }
-                    }
-                    Tab { icon: Icons.phone; label: "Chiamate"; on: root.section == 1; clicked => { root.section = 1; } }
-                    Tab { icon: Icons.calendar; label: "Calendario"; on: root.section == 2; clicked => { root.section = 2; } }
-                }
-            }
-            Rectangle { horizontal-stretch: 1; }
-            Island {
-                width: tools.preferred-width + 12px;
-                tools := HorizontalLayout {
-                    padding: 6px;
-                    spacing: 4px;
-                    if root.update-version != "": Rectangle {
-                        width: upd-row.preferred-width + 30px;
+                Rectangle { horizontal-stretch: 1; }
+                Island {
+                    width: 3 * 132px + 12px;
+                    Rectangle {
+                        x: 6px + root.section * 132px;
+                        y: 6px;
+                        width: 132px;
+                        height: 40px;
                         border-radius: 20px;
                         background: Theme.button-on;
-                        opacity: upd-touch.has-hover ? 0.85 : 1;
-                        accessible-role: button;
-                        accessible-label: "Riavvia Trillo e installa la versione " + root.update-version;
-                        upd-row := HorizontalLayout {
-                            alignment: center;
-                            spacing: 8px;
-                            Path {
-                                y: (parent.height - self.height) / 2;
-                                width: 16px;
-                                height: 16px;
-                                commands: "M12 4v10m0 0-4-4m4 4 4-4M5 19h14";
-                                viewbox-width: 24;
-                                viewbox-height: 24;
-                                stroke: Theme.button-on-text;
-                                stroke-width: 2.2px;
-                                fill: transparent;
-                            }
-                            Text {
-                                text: "Aggiorna a " + root.update-version;
-                                color: Theme.button-on-text;
-                                font-size: 13px;
-                                font-weight: 600;
-                                vertical-alignment: center;
-                            }
-                        }
-                        upd-touch := TouchArea {
-                            mouse-cursor: MouseCursor.pointer;
-                            clicked => { root.apply-update(); }
-                        }
+                        animate x { duration: 320ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
                     }
-                    IconButton { icon: Icons.widgets; label: "Mostra o nascondi i widget"; on: false; tint: Theme.text; clicked => { root.widgets-open = !root.widgets-open; } }
-                    IconButton { icon: Icons.sidebar; label: "Espandi o comprimi l'elenco chat"; clicked => { root.list-open = !root.list-open; } }
-                    IconButton {
-                        icon: Theme.dark ? Icons.sun : Icons.moon;
-                        label: Theme.dark ? "Tema chiaro" : "Tema scuro";
-                        clicked => { Theme.dark = !Theme.dark; root.dark-changed(Theme.dark); }
-                    }
-                    Rectangle {
-                        width: 40px;
-                        accessible-role: button;
-                        accessible-label: "Il tuo stato: " + root.me-status;
-                        Avatar { initials: root.me-initials; hue: root.me-hue; photo: root.me-photo; presence: root.me-presence; size: 40px; }
-                        TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.presence-open = !root.presence-open; } }
-                    }
-                    if root.own-frame: Rectangle {
-                        width: 13px;
-                        Rectangle {
-                            width: 1px;
-                            height: 22px;
-                            background: Theme.button-hover;
-                        }
-                    }
-                    if root.own-frame: WindowButton {
-                        icon: Icons.minimize;
-                        label: "Riduci a icona";
-                        clicked => { root.minimized = true; }
-                    }
-                    if root.own-frame: WindowButton {
-                        icon: root.maximized ? Icons.restore : Icons.maximize;
-                        label: root.maximized ? "Ripristina" : "Ingrandisci";
-                        clicked => { root.maximized = !root.maximized; }
-                    }
-                    if root.own-frame: WindowButton {
-                        icon: Icons.close;
-                        label: "Chiudi";
-                        close: true;
-                        // The same path as the system close button.
-                        clicked => { root.close(); }
-                    }
-                }
-            }
-        }
-
-        // Bento
-        if root.section == 0: HorizontalLayout {
-            spacing: 12px;
-            vertical-stretch: 1;
-
-            // Chat list
-            Card {
-                width: root.list-open ? 300px : 72px;
-                animate width { duration: 320ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
-                VerticalLayout {
-                    padding-top: 16px;
-                    padding-bottom: 10px;
-                    spacing: 10px;
                     HorizontalLayout {
-                        padding-left: root.list-open ? 20px : 16px;
-                        padding-right: 12px;
-                        spacing: 8px;
-                        if root.list-open: Text { text: "Chat"; color: Theme.text; font-size: 22px; font-weight: 700; vertical-alignment: center; }
-                        if root.list-open: Text {
-                            text: root.panes.length > 1 ? "\{root.panes.length} di 4 aperte" : "";
-                            color: Theme.muted;
-                            font-size: 11px;
-                            vertical-alignment: center;
-                            horizontal-alignment: right;
-                            horizontal-stretch: 1;
+                        padding: 6px;
+                        Tab {
+                            icon: Icons.chat;
+                            label: "Chat";
+                            on: root.section == 0;
+                            badge: root.unread-total > 0 ? root.unread-total : "";
+                            bell: root.trillo-waiting;
+                            clicked => { root.section = 0; }
                         }
-                        if root.list-open: IconButton { icon: Icons.plus; label: "Nuova chat"; size: 34px; clicked => { root.new-chat-open = true; } }
-                        IconButton {
-                            icon: root.list-open ? Icons.chevron-left : Icons.chevron-right;
-                            label: root.list-open ? "Comprimi l'elenco" : "Espandi l'elenco";
-                            size: 34px;
-                            tint: Theme.muted;
-                            clicked => { root.list-open = !root.list-open; }
-                        }
+                        Tab { icon: Icons.phone; label: "Chiamate"; on: root.section == 1; clicked => { root.section = 1; } }
+                        Tab { icon: Icons.calendar; label: "Calendario"; on: root.section == 2; clicked => { root.section = 2; } }
                     }
-                    if root.list-open: HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        Rectangle {
-                            height: 40px;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Island {
+                    width: tools.preferred-width + 12px;
+                    tools := HorizontalLayout {
+                        padding: 6px;
+                        spacing: 4px;
+                        if root.update-version != "": Rectangle {
+                            width: upd-row.preferred-width + 30px;
                             border-radius: 20px;
-                            background: Theme.card2;
-                            HorizontalLayout {
-                                padding-left: 14px;
-                                spacing: 8px;
-                                Icon { y: 11px; name: Icons.search; width: 18px; height: 18px; stroke: Theme.muted; }
-                                Rectangle {
-                                    search := TextInput {
-                                        width: 100%;
-                                        vertical-alignment: center;
-                                        single-line: true;
-                                        color: Theme.text;
-                                        font-size: 13px;
-                                        accessible-label: "Cerca chat e colleghi";
-                                        edited => { root.search(self.text); }
-                                    }
-                                    if search.text == "": Text { x: 0; text: "Cerca persone e gruppi"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
-                                }
-                            }
-                        }
-                    }
-                    if !root.list-open: HorizontalLayout {
-                        alignment: center;
-                        IconButton { icon: Icons.plus; label: "Nuova chat"; size: 40px; clicked => { root.new-chat-open = true; } }
-                    }
-                    chat-scroll := Flickable {
-                        vertical-stretch: 1;
-                        content-height: rows.preferred-height;
-                        // Files dragged over the list: the visible part
-                        // only, and near its edges it scrolls by itself.
-                        property <bool> drag-in: root.dropping
-                            && root.drag-at.x >= self.absolute-position.x && root.drag-at.x < self.absolute-position.x + self.width
-                            && root.drag-at.y >= self.absolute-position.y && root.drag-at.y < self.absolute-position.y + self.height;
-                        property <int> drag-edge: !self.drag-in ? 0
-                            : root.drag-at.y < self.absolute-position.y + 40px ? 1
-                            : root.drag-at.y > self.absolute-position.y + self.height - 40px ? -1 : 0;
-                        Timer {
-                            interval: 16ms;
-                            running: chat-scroll.drag-edge != 0;
-                            triggered => {
-                                chat-scroll.content-y = max(min(0px, chat-scroll.height - chat-scroll.content-height),
-                                    min(0px, chat-scroll.content-y + chat-scroll.drag-edge * 6px));
-                            }
-                        }
-                        rows := VerticalLayout {
-                            padding-left: 8px;
-                            padding-right: 8px;
-                            spacing: 2px;
-                            alignment: start;
-                            if root.list-open && root.archive-view: HorizontalLayout {
-                                padding-left: 4px;
-                                padding-bottom: 4px;
-                                spacing: 8px;
-                                IconButton { icon: Icons.chevron-left; label: "Torna alle chat"; size: 34px; clicked => { root.show-archive(false); } }
-                                Text { text: "Archiviate"; color: Theme.text; font-size: 17px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
-                            }
-                            if !root.archive-view && root.archived-count > 0 && Opz.archived-row: Rectangle {
-                                height: root.list-open ? 52px : 48px;
-                                border-radius: 16px;
-                                background: at.has-hover ? Theme.card2 : transparent;
-                                accessible-role: button;
-                                accessible-label: "Chat archiviate: \{root.archived-count}";
-                                HorizontalLayout {
-                                    padding-left: root.list-open ? 10px : 0;
-                                    padding-right: 12px;
-                                    spacing: 12px;
-                                    alignment: root.list-open ? stretch : center;
-                                    Rectangle {
-                                        width: 40px;
-                                        height: 40px;
-                                        y: (parent.height - self.height) / 2;
-                                        border-radius: 20px;
-                                        background: Theme.card2;
-                                        Icon { name: Icons.archive; width: 18px; height: 18px; stroke: Theme.muted; }
-                                    }
-                                    if root.list-open: Text { text: "Archiviate"; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
-                                    if root.list-open: Text { text: root.archived-count; color: Theme.muted; font-size: 12px; font-weight: 600; vertical-alignment: center; }
-                                }
-                                at := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.show-archive(true); } }
-                            }
-                            for c in root.chats: ChatRow {
-                                property <bool> drag-over: chat-scroll.drag-in
-                                    && root.drag-at.x >= self.absolute-position.x && root.drag-at.x < self.absolute-position.x + self.width
-                                    && root.drag-at.y >= self.absolute-position.y && root.drag-at.y < self.absolute-position.y + self.height;
-                                changed drag-over => {
-                                    if (self.drag-over) {
-                                        root.drag-chat = c.id;
-                                    } else if (root.drag-chat == c.id) {
-                                        root.drag-chat = "";
-                                    }
-                                }
-                                item: c;
-                                selected: c.open || self.drag-over;
-                                collapsed: !root.list-open;
-                                open => { root.open-chat(c.id, false); }
-                                open-side => { root.open-chat(c.id, true); }
-                                context(p) => {
-                                    root.menu-chat = c.id;
-                                    root.menu-item = c;
-                                    root.menu-at = { x: self.absolute-position.x + p.x, y: self.absolute-position.y + p.y };
-                                }
-                            }
-                            if root.list-open && root.archive-view: Text {
-                                text: root.chats.length == 0 ? "Nessuna chat archiviata." : "Una chat archiviata torna tra le altre quando arriva un messaggio nuovo o un trillo. Le chat silenziate restano qui finché non le togli tu.";
-                                color: Theme.muted;
-                                font-size: 11px;
-                                wrap: word-wrap;
-                            }
-                            if root.list-open && !root.archive-view && root.chats.length == 0 && root.state == 1: VerticalLayout {
-                                padding: 16px;
-                                spacing: 10px;
-                                Text { text: "Ancora nessuna chat."; color: Theme.text; font-size: 13px; font-weight: 600; }
-                                Text { text: "Premi + per scrivere a un collega o creare un gruppo."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
-                            }
-                            if root.list-open && !root.archive-view && root.chats.length > 0 && root.chats.length < 8: Text {
-                                text: "Clic su una chat per aprirla qui; sull'icona a destra per affiancarla (fino a 4). Trascina i divisori per dividere lo spazio, doppio clic per tornare a metà.";
-                                color: Theme.muted;
-                                font-size: 11px;
-                                wrap: word-wrap;
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Conversations, up to four
-            area := Rectangle {
-                horizontal-stretch: 1;
-                property <int> n: root.panes.length;
-                property <length> gap: 12px;
-                property <length> col-w: n >= 2 ? (self.width - gap) * root.col-ratio : self.width;
-                property <length> row-h: n >= 3 ? (self.height - gap) * root.row-ratio : self.height;
-
-                if n == 0: Card {
-                    VerticalLayout {
-                        alignment: center;
-                        spacing: 10px;
-                        Image { source: @image-url("assets/cip-clear.png"); height: 150px; image-fit: contain; }
-                        Text {
-                            text: root.state == 0 ? "Collego Trillo…" : root.state == 2 ? "Trillo non riesce a collegarsi" : "Scegli una chat o iniziane una nuova";
-                            color: Theme.text;
-                            font-size: 18px;
-                            font-weight: 600;
-                            horizontal-alignment: center;
-                        }
-                        if root.state == 2: Text {
-                            text: root.failure;
-                            color: Theme.muted;
-                            font-size: 13px;
-                            horizontal-alignment: center;
-                            wrap: word-wrap;
-                        }
-                        if root.state == 2: HorizontalLayout {
-                            alignment: center;
-                            spacing: 10px;
-                            PillButton { text: "Riprova"; primary: true; clicked => { root.retry(); } }
-                            PillButton { text: "Impostazioni"; clicked => { root.open-settings(); } }
-                        }
-                        if root.state == 1: HorizontalLayout {
-                            alignment: center;
-                            PillButton { text: "Nuova chat"; primary: true; clicked => { root.new-chat-open = true; } }
-                        }
-                    }
-                }
-
-                for p[i] in root.panes: Pane {
-                    data: p;
-                    jump-id: root.jump-pane == i ? root.jump-id : "";
-                    jump-seq: root.jump-seq;
-                    can-close: n > 1;
-                    focused: root.focused-pane == i;
-                    reply-text: root.reply-texts[i];
-                    editing: root.editing-panes[i];
-                    trillo-wait: root.trillo-waits[i];
-                    trillo-left: root.trillo-lefts[i];
-                    recording: VoiceState.recording-pane == i;
-                    fill-seq: root.fill-seq;
-                    fill-mine: root.fill-pane == i;
-                    fill-text: root.fill-text;
-                    emoji-seq: root.emoji-seq;
-                    focus-seq: root.focus-seq;
-                    emoji-mine: root.emoji-pane == i;
-                    emoji-text: root.emoji-text;
-                    sticker-mine: Stk.sent-pane == i;
-                    attachments: root.attachments[i];
-                    link-strip: root.link-strips[i];
-                    composer-edited(t) => { root.composer-edited(i, t); }
-                    drop-link => { root.drop-link(i); }
-                    open-link(url) => { root.open-link(url); }
-                    drop-target: root.dropping && root.drop-pane == i;
-                    drag-at: root.drag-at;
-                    changed under => {
-                        if (self.under) {
-                            root.drag-under = i;
-                        } else if (root.drag-under == i) {
-                            root.drag-under = -1;
-                        }
-                    }
-                    attach-seq: root.attach-seq;
-                    attach-mine: root.attach-pane == i;
-                    paste => { return root.paste(i); }
-                    remove-attachment(id) => { root.remove-attachment(i, id); }
-                    emoji(at) => { root.open-picker(i, "", at); }
-                    reactions(id, at) => { root.reacting = { pane: i, id: id, at: at }; }
-                    record => { root.record(i); }
-                    stop-record(s) => { root.stop-record(i, s); }
-                    voice(id) => { root.voice(i, id); }
-                    seek(id, f) => { root.voice-seek(i, id, f); }
-                    message-menu(id, p) => { root.message-menu(i, id, p); }
-                    join-call(id) => { root.join-call(i, id); }
-                    event-action(id, action) => { root.event-action(i, id, action); }
-                    // Two columns; with three panes the third spans the bottom row.
-                    x: n == 1 || (n == 3 && i == 2) ? 0 : mod(i, 2) == 0 ? 0 : area.col-w + area.gap;
-                    y: n <= 2 || i < 2 ? 0 : area.row-h + area.gap;
-                    width: n == 1 || (n == 3 && i == 2) ? area.width : mod(i, 2) == 0 ? area.col-w : area.width - area.col-w - area.gap;
-                    height: n <= 2 ? area.height : i < 2 ? area.row-h : area.height - area.row-h - area.gap;
-                    send(t) => { root.send(i, t); }
-                    attach => { root.attach(i); }
-                    new-poll => { root.poll-pane = i; }
-                    vote(id, o) => { root.vote(i, id, o); }
-                    file(id) => { root.file(i, id); }
-                    react(id, e) => { root.react(i, id, e); }
-                    reply(id) => { root.reply(i, id); }
-                    cancel-reply => { root.cancel-reply(i); }
-                    call(v) => { root.call(i, v); }
-                    trillo => { root.send-trillo(i); }
-                    close => { root.close-pane(i); }
-                    focus-me => { root.focused-pane = i; }
-                    members => { root.edit-members(i); root.members-pane = i; }
-                }
-
-                // Dividers: drag to resize, double click to go back to half.
-                if n >= 2: Rectangle {
-                    x: area.col-w;
-                    y: 0;
-                    width: area.gap;
-                    height: n == 3 ? area.row-h : area.height;
-                    col-drag := TouchArea {
-                        mouse-cursor: MouseCursor.col-resize;
-                        moved => {
-                            if (self.pressed) {
-                                root.col-ratio = max(0.25, min(0.75, (area.col-w + self.mouse-x - self.pressed-x) / (area.width - area.gap)));
-                            }
-                        }
-                        double-clicked => { root.col-ratio = 0.5; }
-                    }
-                    Rectangle {
-                        width: 4px;
-                        height: 40px;
-                        border-radius: 2px;
-                        background: Theme.muted;
-                        opacity: col-drag.has-hover || col-drag.pressed ? 0.8 : 0;
-                        animate opacity { duration: Theme.quick; }
-                    }
-                }
-                if n >= 3: Rectangle {
-                    x: 0;
-                    y: area.row-h;
-                    width: area.width;
-                    height: area.gap;
-                    row-drag := TouchArea {
-                        mouse-cursor: MouseCursor.row-resize;
-                        moved => {
-                            if (self.pressed) {
-                                root.row-ratio = max(0.25, min(0.75, (area.row-h + self.mouse-y - self.pressed-y) / (area.height - area.gap)));
-                            }
-                        }
-                        double-clicked => { root.row-ratio = 0.5; }
-                    }
-                    Rectangle {
-                        width: 40px;
-                        height: 4px;
-                        border-radius: 2px;
-                        background: Theme.muted;
-                        opacity: row-drag.has-hover || row-drag.pressed ? 0.8 : 0;
-                        animate opacity { duration: Theme.quick; }
-                    }
-                }
-            }
-
-            // Widgets: the ones chosen on this computer, in their order.
-            // "Modifica widget" lets them be removed, added and dragged.
-            Rectangle {
-                width: root.widgets-open ? 320px : 0px;
-                animate width { duration: 320ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
-                clip: true;
-                Flickable {
-                    width: 320px;
-                    x: 0;
-                    content-height: wlist.preferred-height;
-                    wlist := VerticalLayout {
-                        width: 320px;
-                        alignment: start;
-                        for w[wi] in root.widget-order: wbox := Rectangle {
-                            // Poll, files and links show only when the chat
-                            // has one; while editing, every chosen one shows.
-                            property <bool> filled: w == 0 || w == 3 || (w == 1 && root.has-widget-poll) || (w == 2 && root.widget-files.length > 0) || (w == 4 && root.widget-links.length > 0);
-                            property <bool> shown: (root.widgets-editing || self.filled) && root.widget-leaving != w;
-                            property <length> drag: 0px;
-                            height: self.shown ? wbody.preferred-height + 12px : 0px;
-                            animate height { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
-                            opacity: root.widget-leaving == w ? 0 : 1;
-                            animate opacity { duration: 200ms; }
-                            clip: self.drag == 0px;
-                            z: self.drag != 0px ? 1 : 0;
-                            changed height => { root.widget-height(wi, self.height); }
-                            wbody := VerticalLayout {
-                                y: wbox.drag;
-                                height: self.preferred-height;
-                                if w == 0: NextMeeting {}
-                                if w == 1 && root.has-widget-poll: Card {
-                                    VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 10px;
-                                        WidgetTitle { text: "SONDAGGIO · " + root.widget-poll.sender; }
-                                        Text { text: root.widget-poll.text; color: Theme.text; font-size: 16px; font-weight: 600; wrap: word-wrap; }
-                                        // Same rule as in the chat: results only once I have voted.
-                                        for opt[i] in root.widget-poll.poll-options: wpill := Rectangle {
-                                            property <bool> shown: root.widget-poll.poll-revealed;
-                                            height: 40px;
-                                            border-radius: 20px;
-                                            border-width: 1.5px;
-                                            border-color: opt.mine ? Theme.text : shown ? transparent : Theme.text.with-alpha(0.2);
-                                            background: shown ? Theme.text.with-alpha(0.04) : wtouch.has-hover ? Theme.text.with-alpha(0.05) : transparent;
-                                            clip: true;
-                                            animate border-color, background { duration: Theme.quick; }
-                                            Rectangle {
-                                                x: 0;
-                                                width: wpill.shown ? parent.width * opt.fraction : 0px;
-                                                border-radius: 20px;
-                                                background: Theme.text.with-alpha(opt.mine ? 0.12 : 0.06);
-                                                animate width { duration: 550ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
-                                            }
-                                            HorizontalLayout {
-                                                padding-left: 14px;
-                                                padding-right: 14px;
-                                                spacing: 8px;
-                                                Text { text: opt.label; color: Theme.text; font-size: 14px; font-weight: opt.mine ? 700 : 500; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                                                if wpill.shown: Text { text: "\{round(opt.fraction * 100)}%"; color: Theme.text; font-size: 12px; font-weight: 700; vertical-alignment: center; }
-                                            }
-                                            wtouch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.vote(root.focused-pane, root.widget-poll.id, i); } }
-                                        }
-                                        Text { text: root.widget-poll.poll-info; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
-                                    }
-                                }
-                                if w == 2 && root.widget-files.length > 0: Card {
-                                    VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 8px;
-                                        WidgetTitle { text: "FILE CONDIVISI"; }
-                                        for f in root.widget-files: Rectangle {
-                                            height: 48px;
-                                            border-radius: 14px;
-                                            background: ft.has-hover ? Theme.card2-hover : Theme.card2;
-                                            HorizontalLayout {
-                                                padding: 8px;
-                                                spacing: 10px;
-                                                Rectangle {
-                                                    width: 32px;
-                                                    border-radius: 8px;
-                                                    background: Theme.dark ? #FFFFFF14 : #FFFFFF;
-                                                    Text { text: f.ext; color: Theme.muted; font-size: 9px; font-weight: 700; }
-                                                }
-                                                VerticalLayout {
-                                                    alignment: center;
-                                                    Text { text: f.name; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
-                                                    Text { text: f.info; color: Theme.muted; font-size: 11px; overflow: elide; }
-                                                }
-                                            }
-                                            ft := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.widget-file(f.message-id); } }
-                                        }
-                                        // Every file of the chat, in a large panel with search.
-                                        Rectangle {
-                                            height: 40px;
-                                            border-radius: 20px;
-                                            background: fs.has-hover ? Theme.card2-hover : Theme.card2;
-                                            animate background { duration: Theme.quick; }
-                                            accessible-role: button;
-                                            accessible-label: "Cerca tra tutti i file della chat";
-                                            accessible-action-default => { Fil.start(); }
-                                            HorizontalLayout {
-                                                alignment: center;
-                                                spacing: 8px;
-                                                Icon { y: 12px; name: Icons.search; width: 16px; height: 16px; stroke: Theme.text; }
-                                                Text { text: "Cerca tra tutti i file"; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
-                                            }
-                                            fs := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Fil.start(); } }
-                                        }
-                                    }
-                                }
-                                if w == 3: Card {
-                                    VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 8px;
-                                        WidgetTitle { text: "IL TEAM ADESSO"; }
-                                        Text { text: root.team-now-title; color: Theme.text; font-size: 17px; font-weight: 700; wrap: word-wrap; }
-                                        if root.team-now-line != "": Text { text: root.team-now-line; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
-                                        if root.team-now-faces.length > 0: HorizontalLayout {
-                                            spacing: 6px;
-                                            alignment: start;
-                                            padding-top: 2px;
-                                            for c in root.team-now-faces: Avatar {
-                                                initials: c.initials;
-                                                hue: c.hue;
-                                                photo: c.photo;
-                                                presence: c.presence;
-                                                size: 32px;
-                                            }
-                                        }
-                                    }
-                                }
-                                if w == 4 && root.widget-links.length > 0: Card {
-                                    VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 8px;
-                                        WidgetTitle { text: "LINK CONDIVISI"; }
-                                        for l in root.widget-links: Rectangle {
-                                            height: 48px;
-                                            border-radius: 14px;
-                                            background: lt.has-hover ? Theme.card2-hover : Theme.card2;
-                                            HorizontalLayout {
-                                                padding: 8px;
-                                                spacing: 10px;
-                                                Rectangle {
-                                                    width: 32px;
-                                                    border-radius: 8px;
-                                                    background: Theme.dark ? #FFFFFF14 : #FFFFFF;
-                                                    Text { text: l.letter; color: Theme.text; font-size: 13px; font-weight: 700; }
-                                                }
-                                                VerticalLayout {
-                                                    alignment: center;
-                                                    Text { text: l.title; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
-                                                    Text { text: l.info; color: Theme.muted; font-size: 11px; overflow: elide; }
-                                                }
-                                            }
-                                            lt := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.open-link(l.url); } }
-                                        }
-                                    }
-                                }
-                                // While editing, a chosen widget with nothing
-                                // to show yet says when it will appear.
-                                if !wbox.filled: Card {
-                                    VerticalLayout {
-                                        padding: 20px;
-                                        spacing: 6px;
-                                        WidgetTitle { text: root.widget-titles[w]; }
-                                        Text {
-                                            text: w == 1 ? "Compare quando nella chat c'è un sondaggio." : w == 2 ? "Compare quando nella chat arriva un file." : "Compare quando nella chat arriva un link.";
-                                            color: Theme.muted;
-                                            font-size: 12px;
-                                            wrap: word-wrap;
-                                        }
-                                    }
-                                }
-                            }
-                            // Editing: the whole card is grabbed to move it.
-                            if root.widgets-editing: TouchArea {
-                                height: wbody.preferred-height;
-                                y: 0;
-                                mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
-                                moved => { wbox.drag = self.mouse-y - self.pressed-y; }
-                                pointer-event(e) => {
-                                    if (e.kind == PointerEventKind.up) {
-                                        if (wbox.drag != 0px) { root.widget-drop(wi, wbox.drag / 1px); }
-                                        wbox.drag = 0px;
-                                    }
-                                }
-                            }
-                            if root.widgets-editing: Rectangle {
-                                y: wbox.drag;
-                                height: wbody.preferred-height;
-                                border-radius: Theme.radius-card;
-                                border-width: 1.5px;
-                                border-color: Theme.text.with-alpha(0.3);
-                                // Remove
-                                Rectangle {
-                                    x: parent.width - 38px;
-                                    y: 14px;
-                                    width: 26px;
-                                    height: 26px;
-                                    border-radius: 13px;
-                                    background: wrm.has-hover ? Theme.button-on.mix(Theme.muted, 0.8) : Theme.button-on;
-                                    accessible-role: button;
-                                    accessible-label: "Togli " + root.widget-names[w];
-                                    accessible-action-default => { root.widget-remove(w); }
-                                    Rectangle { width: 11px; height: 2.4px; border-radius: 1.2px; background: Theme.button-on-text; }
-                                    wrm := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.widget-remove(w); } }
-                                }
-                            }
-                        }
-                        if !root.widgets-editing: Rectangle {
-                            height: 52px;
-                            border-radius: Theme.radius-card;
-                            border-width: 1.5px;
-                            border-color: Theme.text.with-alpha(et.has-hover ? 0.32 : 0.18);
-                            background: et.has-hover ? Theme.card2 : transparent;
-                            animate background, border-color { duration: Theme.quick; }
+                            background: Theme.button-on;
+                            opacity: upd-touch.has-hover ? 0.85 : 1;
                             accessible-role: button;
-                            accessible-label: "Modifica widget";
-                            accessible-action-default => { root.widgets-editing = true; }
-                            HorizontalLayout {
+                            accessible-label: "Riavvia Trillo e installa la versione " + root.update-version;
+                            upd-row := HorizontalLayout {
                                 alignment: center;
                                 spacing: 8px;
-                                VerticalLayout {
-                                    alignment: center;
-                                    Icon { name: Icons.pencil; width: 15px; height: 15px; stroke: Theme.muted; }
+                                Path {
+                                    y: (parent.height - self.height) / 2;
+                                    width: 16px;
+                                    height: 16px;
+                                    commands: "M12 4v10m0 0-4-4m4 4 4-4M5 19h14";
+                                    viewbox-width: 24;
+                                    viewbox-height: 24;
+                                    stroke: Theme.button-on-text;
+                                    stroke-width: 2.2px;
+                                    fill: transparent;
                                 }
-                                Text { text: "Modifica widget"; color: Theme.muted; font-size: 13px; font-weight: 600; vertical-alignment: center; }
-                            }
-                            et := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.widgets-editing = true; } }
-                        }
-                        if root.widgets-editing: Rectangle {
-                            height: epanel.preferred-height;
-                            border-radius: Theme.radius-card;
-                            border-width: 1.5px;
-                            border-color: Theme.text.with-alpha(0.18);
-                            epanel := VerticalLayout {
-                                padding: 14px;
-                                spacing: 8px;
-                                if root.widget-hidden.length > 0: WidgetTitle { text: "AGGIUNGI"; }
-                                for h in root.widget-hidden: Rectangle {
-                                    height: 38px;
-                                    border-radius: 19px;
-                                    background: wad.has-hover ? Theme.card2-hover : Theme.card2;
-                                    animate background { duration: Theme.quick; }
-                                    accessible-role: button;
-                                    accessible-label: "Aggiungi " + root.widget-names[h];
-                                    accessible-action-default => { root.widget-add(h); }
-                                    HorizontalLayout {
-                                        padding-left: 12px;
-                                        spacing: 8px;
-                                        VerticalLayout {
-                                            alignment: center;
-                                            Icon { name: Icons.plus; width: 14px; height: 14px; stroke: Theme.text; stroke-width: 2.4px; }
-                                        }
-                                        Text { text: root.widget-names[h]; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
-                                    }
-                                    wad := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.widget-add(h); } }
-                                }
-                                if root.widget-hidden.length == 0: Text { text: "Li stai mostrando tutti."; color: Theme.muted; font-size: 12px; }
-                                HorizontalLayout {
-                                    spacing: 10px;
-                                    padding-top: 4px;
-                                    Text { text: "Trascina un widget per spostarlo."; color: Theme.muted; font-size: 11px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
-                                    PillButton { text: "Fatto"; primary: true; clicked => { root.widgets-editing = false; } }
+                                Text {
+                                    text: "Aggiorna a " + root.update-version;
+                                    color: Theme.button-on-text;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
                                 }
                             }
+                            upd-touch := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => { root.apply-update(); }
+                            }
                         }
-                    }
-                }
-            }
-        }
-
-        // Calls: the whole team, or one colleague.
-        if root.section == 1: CallsTab {
-            vertical-stretch: 1;
-            team-chat: root.team-chat;
-            colleagues: root.colleagues;
-            call-person(id, video) => { root.call-person(id, video); }
-        }
-
-        if root.section == 2: CalendarTab { vertical-stretch: 1; }
-    }
-
-    if !root.online && root.state == 1: Rectangle {
-        x: (root.width - self.width) / 2;
-        y: 76px;
-        width: off.preferred-width + 28px;
-        height: 30px;
-        border-radius: 15px;
-        background: Theme.menu;
-        drop-shadow-blur: 12px;
-        drop-shadow-color: Theme.glass-shadow;
-        off := Text { text: "Senza connessione: i messaggi partiranno appena torna la rete"; color: Theme.muted; font-size: 12px; }
-    }
-
-    // Chat context menu
-    if root.menu-chat != "": Rectangle {
-        TouchArea { clicked => { root.menu-chat = ""; } }
-        menu := Rectangle {
-            x: min(root.menu-at.x, root.width - self.width - 8px);
-            y: min(root.menu-at.y, root.height - self.height - 8px);
-            width: 250px;
-            height: items.preferred-height;
-            border-radius: 16px;
-            background: Theme.menu;
-            drop-shadow-blur: 24px;
-            drop-shadow-offset-y: 8px;
-            drop-shadow-color: #00000040;
-            items := VerticalLayout {
-                padding: 6px;
-                MenuRow { icon: Icons.open; label: "Apri qui"; clicked => { root.chat-menu(root.menu-chat, "here"); root.menu-chat = ""; } }
-                MenuRow { icon: Icons.split; label: "Apri affiancata"; clicked => { root.chat-menu(root.menu-chat, "side"); root.menu-chat = ""; } }
-                if root.menu-item.active: MenuRow { icon: Icons.bell; label: "Manda un trillo"; tint: Theme.trillo-text; clicked => { root.chat-menu(root.menu-chat, "trillo"); root.menu-chat = ""; } }
-                MenuLine {}
-                if root.menu-item.unread > 0 || root.menu-item.trillo: MenuRow { icon: Icons.eye; label: "Segna come letta"; clicked => { root.chat-menu(root.menu-chat, "read"); root.menu-chat = ""; } }
-                MenuRow { icon: Icons.pin; label: root.menu-item.pinned ? "Non tenere in alto" : "Fissa in alto"; clicked => { root.chat-menu(root.menu-chat, "pin"); root.menu-chat = ""; } }
-                MenuRow { icon: root.menu-item.muted ? Icons.bell : Icons.bell-off; label: root.menu-item.muted ? "Riattiva gli avvisi" : "Silenzia"; clicked => { root.chat-menu(root.menu-chat, "mute"); root.menu-chat = ""; } }
-                MenuLine {}
-                MenuRow { icon: Icons.archive; label: root.menu-item.archived ? "Togli dall'archivio" : "Archivia"; clicked => { root.chat-menu(root.menu-chat, "archive"); root.menu-chat = ""; } }
-                if root.menu-item.kind == 0 || (root.menu-item.kind == 1 && !root.menu-item.active): MenuRow {
-                    icon: Icons.trash;
-                    label: root.menu-item.kind == 0 ? "Elimina per me" : "Togli dall'elenco";
-                    danger: true;
-                    clicked => { root.confirm-item = root.menu-item; root.confirm-what = "me"; root.menu-chat = ""; }
-                }
-                if root.menu-item.kind == 1 && root.menu-item.active: MenuRow {
-                    icon: Icons.leave;
-                    label: "Esci ed elimina per me";
-                    danger: true;
-                    clicked => { root.confirm-item = root.menu-item; root.confirm-what = "leave"; root.menu-chat = ""; }
-                }
-                if root.menu-item.can-delete-all: MenuRow {
-                    icon: Icons.trash;
-                    label: "Elimina il gruppo per tutti";
-                    danger: true;
-                    clicked => { root.confirm-item = root.menu-item; root.confirm-what = "all"; root.menu-chat = ""; }
-                }
-                if root.menu-item.kind == 2: Text {
-                    text: "Il gruppo di tutto il team non si può lasciare né eliminare.";
-                    color: Theme.muted;
-                    font-size: 11px;
-                    wrap: word-wrap;
-                }
-            }
-        }
-    }
-
-    // Message menu, with the quick reactions above it
-    if root.msg-menu.id != "": Rectangle {
-        TouchArea { clicked => { root.msg-menu.id = ""; } }
-        ReactionBar {
-            x: min(mcard.x, root.width - self.width - 8px);
-            y: mcard.y - self.height - 6px >= 8px ? mcard.y - self.height - 6px : mcard.y + mcard.height + 6px;
-            pick(e) => {
-                root.react(root.msg-menu.pane, root.msg-menu.id, e);
-                root.msg-menu.id = "";
-            }
-            more => {
-                root.open-picker(root.msg-menu.pane, root.msg-menu.id, { x: self.x + self.width / 2, y: self.y + self.height });
-                root.msg-menu.id = "";
-            }
-        }
-        mcard := Rectangle {
-            x: min(root.msg-menu.at.x, root.width - self.width - 8px);
-            y: min(root.msg-menu.at.y, root.height - self.height - 8px);
-            width: 210px;
-            height: mitems.preferred-height;
-            border-radius: 16px;
-            background: Theme.menu;
-            drop-shadow-blur: 24px;
-            drop-shadow-offset-y: 8px;
-            drop-shadow-color: #00000040;
-            TouchArea {}
-            mitems := VerticalLayout {
-                padding: 6px;
-                MenuRow { icon: Icons.reply; label: "Rispondi"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "reply"); root.msg-menu.id = ""; } }
-                if root.msg-menu.forwardable: MenuRow { icon: Icons.forward; label: "Inoltra"; clicked => { root.forwarding = root.msg-menu; root.msg-menu.id = ""; } }
-                if root.msg-menu.copyable: MenuRow { icon: Icons.copy; label: "Copia il testo"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "copy"); root.msg-menu.id = ""; } }
-                if root.msg-menu.editable: MenuRow { icon: Icons.pencil; label: "Modifica"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "edit"); root.msg-menu.id = ""; } }
-                if root.msg-menu.saveable: MenuRow { icon: Icons.download; label: "Salva con nome"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "save"); root.msg-menu.id = ""; } }
-                if root.msg-menu.keepable: MenuRow { icon: Icons.plus; label: "Aggiungi ai miei adesivi"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "keep-sticker"); root.msg-menu.id = ""; } }
-                MenuRow { icon: Icons.trash; label: "Elimina"; danger: true; clicked => { root.deleting = root.msg-menu; root.msg-menu.id = ""; } }
-            }
-        }
-    }
-
-    // Quick reactions, from the face next to a message
-    if root.reacting.id != "": Rectangle {
-        TouchArea { clicked => { root.reacting.id = ""; } }
-        ReactionBar {
-            x: max(8px, min(root.reacting.at.x - self.width / 2, root.width - self.width - 8px));
-            y: root.reacting.at.y - self.height - 6px >= 8px ? root.reacting.at.y - self.height - 6px : root.reacting.at.y + 34px;
-            pick(e) => {
-                root.react(root.reacting.pane, root.reacting.id, e);
-                root.reacting.id = "";
-            }
-            more => {
-                root.open-picker(root.reacting.pane, root.reacting.id, { x: self.x + self.width / 2, y: self.y + self.height });
-                root.reacting.id = "";
-            }
-        }
-    }
-
-    // Emoji picker: above the point it was asked from, or below when there
-    // is no room.
-    if root.picker-open: Rectangle {
-        TouchArea { clicked => { root.close-picker(); } }
-        EmojiPicker {
-            with-stickers: root.picker-for.id == "";
-            pane: root.picker-for.pane;
-            x: max(8px, min(root.picker-for.at.x - self.width / 2, root.width - self.width - 8px));
-            y: root.picker-for.at.y - self.height - 8px >= 8px ? root.picker-for.at.y - self.height - 8px : min(root.picker-for.at.y + 8px, root.height - self.height - 8px);
-            leave => { root.picker-open = false; }
-            remove-sticker(id) => { root.removing-sticker = id; }
-            pick(e) => {
-                if (root.picker-for.id != "") {
-                    root.react(root.picker-for.pane, root.picker-for.id, e);
-                    root.close-picker();
-                } else {
-                    // Stays open: more than one emoji in a row.
-                    root.emoji-text = e;
-                    root.emoji-pane = root.picker-for.pane;
-                    root.emoji-seq += 1;
-                }
-            }
-            dismiss => { root.close-picker(); }
-        }
-    }
-
-    // Forward a message to another chat
-    if root.forwarding.id != "": Dialog {
-        title: "Inoltra a…";
-        dismiss => { root.forwarding.id = ""; }
-        Flickable {
-            height: min(380px, flist.preferred-height);
-            content-height: flist.preferred-height;
-            flist := VerticalLayout {
-                spacing: 2px;
-                for c in root.chats: Rectangle {
-                    height: 52px;
-                    border-radius: 14px;
-                    background: fwd.has-hover ? Theme.card2 : transparent;
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 12px;
-                        spacing: 12px;
-                        Avatar { y: 8px; initials: c.initials; hue: c.hue; photo: c.photo; presence: c.presence; group: c.group; size: 36px; }
-                        Text { text: c.title; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                    }
-                    fwd := TouchArea {
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => {
-                            root.forward-to(root.forwarding.pane, root.forwarding.id, c.id);
-                            root.forwarding.id = "";
+                        IconButton { icon: Icons.widgets; label: "Mostra o nascondi i widget"; on: false; tint: Theme.text; clicked => { root.widgets-open = !root.widgets-open; } }
+                        IconButton { icon: Icons.sidebar; label: "Espandi o comprimi l'elenco chat"; clicked => { root.list-open = !root.list-open; } }
+                        IconButton {
+                            icon: Theme.dark ? Icons.sun : Icons.moon;
+                            label: Theme.dark ? "Tema chiaro" : "Tema scuro";
+                            clicked => { Theme.dark = !Theme.dark; root.dark-changed(Theme.dark); }
                         }
-                    }
-                }
-            }
-        }
-        HorizontalLayout {
-            alignment: end;
-            PillButton { text: "Annulla"; clicked => { root.forwarding.id = ""; } }
-        }
-    }
-
-    // Delete a message: for me (any message), or for everybody (mine)
-    if root.deleting.id != "": Dialog {
-        title: "Eliminare il messaggio?";
-        card-width: 440px;
-        dismiss => { root.deleting.id = ""; }
-        Text {
-            text: root.deleting.mine
-                ? "«Elimina per tutti» lo toglie a tutti i partecipanti e al suo posto resta la scritta «Messaggio eliminato». «Elimina per me» lo toglie solo da questo PC e dagli altri tuoi dispositivi."
-                : "Sparisce da questo PC e dagli altri tuoi dispositivi. Gli altri partecipanti continuano a vederlo.";
-            color: Theme.muted;
-            font-size: 13px;
-            wrap: word-wrap;
-        }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 10px;
-            PillButton { text: "Annulla"; clicked => { root.deleting.id = ""; } }
-            PillButton {
-                text: "Elimina per me";
-                primary: !root.deleting.mine;
-                clicked => {
-                    root.message-action(root.deleting.pane, root.deleting.id, "delete-me");
-                    root.deleting.id = "";
-                }
-            }
-            if root.deleting.mine: DangerButton {
-                text: "Elimina per tutti";
-                clicked => {
-                    root.message-action(root.deleting.pane, root.deleting.id, "delete");
-                    root.deleting.id = "";
-                }
-            }
-        }
-    }
-
-    // Delete or leave a chat
-    if root.confirm-what != "": Dialog {
-        title: root.confirm-what == "all" ? "Eliminare «" + root.confirm-item.title + "» per tutti?"
-            : root.confirm-what == "leave" ? "Uscire da «" + root.confirm-item.title + "»?"
-            : root.confirm-item.kind == 0 ? "Eliminare la chat con " + root.confirm-item.title + "?"
-            : "Togliere «" + root.confirm-item.title + "» dall'elenco?";
-        card-width: 420px;
-        dismiss => { root.confirm-what = ""; }
-        Text {
-            text: root.confirm-what == "all" ? "Il gruppo, i messaggi, le foto e i file spariscono per tutti i membri, su ogni dispositivo. Non si può annullare."
-                : root.confirm-what == "leave" ? "Esci dal gruppo e la sua cronologia sparisce dai tuoi dispositivi. Gli altri vedono che sei uscito e continuano a scriversi. Per rientrare deve aggiungerti qualcuno."
-                : root.confirm-item.kind == 0 ? "I messaggi spariscono da questo PC e dagli altri tuoi dispositivi. " + root.confirm-item.title + " continua a vederli. Se ti riscrive, la chat riappare, vuota."
-                : "La sua cronologia sparisce dai tuoi dispositivi.";
-            color: Theme.muted;
-            font-size: 13px;
-            wrap: word-wrap;
-        }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 10px;
-            PillButton { text: "Annulla"; clicked => { root.confirm-what = ""; } }
-            DangerButton {
-                text: root.confirm-what == "all" ? "Elimina per tutti" : root.confirm-what == "leave" ? "Esci ed elimina" : "Elimina per me";
-                clicked => {
-                    root.chat-menu(root.confirm-item.id, root.confirm-what == "all" ? "delete-all" : root.confirm-what == "leave" ? "leave" : "delete-me");
-                    root.confirm-what = "";
-                }
-            }
-        }
-    }
-
-    // Presence menu
-    if root.presence-open: Rectangle {
-        TouchArea { clicked => { root.presence-open = false; } }
-        Rectangle {
-            x: max(10px, root.width - self.width - 10px);
-            y: 76px;
-            width: min(300px, root.width - 20px);
-            height: plist.preferred-height;
-            border-radius: 20px;
-            background: Theme.menu;
-            drop-shadow-blur: 24px;
-            drop-shadow-offset-y: 8px;
-            drop-shadow-color: #00000040;
-            TouchArea {}
-            plist := VerticalLayout {
-                padding: 8px;
-                spacing: 2px;
-                HorizontalLayout {
-                    padding: 8px;
-                    spacing: 10px;
-                    Avatar { initials: root.me-initials; hue: root.me-hue; photo: root.me-photo; presence: root.me-presence; size: 40px; }
-                    VerticalLayout {
-                        alignment: center;
-                        Text { text: root.me-name; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
-                        Text { text: root.me-status == "" ? "Nessun messaggio di stato" : root.me-status; color: Theme.muted; font-size: 12px; overflow: elide; }
-                    }
-                }
-                status-input := LineInput {
-                    placeholder: "Scrivi un messaggio di stato";
-                    text: root.me-status;
-                    accepted => { root.set-presence(root.me-presence, self.text); root.presence-open = false; }
-                }
-                for opt in [
-                    { p: 0, label: "Automatico", hint: "segue la tua attività" },
-                    { p: 1, label: "Disponibile", hint: "" },
-                    { p: 2, label: "Occupato", hint: "" },
-                    { p: 3, label: "Non disturbare", hint: "niente suoni né trilli" },
-                    { p: 4, label: "Assente", hint: "" },
-                    { p: 5, label: "Invisibile", hint: "appari offline" },
-                ]: Rectangle {
-                    height: 38px;
-                    border-radius: 12px;
-                    background: pt.has-hover ? Theme.card2-hover : transparent;
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        spacing: 10px;
                         Rectangle {
-                            y: 14px;
-                            width: 10px;
-                            height: 10px;
-                            border-radius: 5px;
-                            background: opt.p == 0 ? Theme.muted : opt.p == 5 ? transparent : Palette.presence(opt.p);
-                            border-width: opt.p == 5 ? 2px : 0;
-                            border-color: Theme.presence-offline;
+                            width: 40px;
+                            accessible-role: button;
+                            accessible-label: "Il tuo stato: " + root.me-status;
+                            Avatar { initials: root.me-initials; hue: root.me-hue; photo: root.me-photo; presence: root.me-presence; size: 40px; }
+                            TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.presence-open = !root.presence-open; } }
                         }
-                        Text { text: opt.label; color: Theme.text; font-size: 13px; font-weight: 500; vertical-alignment: center; }
-                        Text { text: opt.hint; color: Theme.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
-                    }
-                    pt := TouchArea {
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => { root.set-presence(opt.p, status-input.text); root.presence-open = false; }
-                    }
-                }
-                Rectangle { height: 1px; background: Theme.line; }
-                Rectangle {
-                    height: 38px;
-                    border-radius: 12px;
-                    background: pht.has-hover ? Theme.card2-hover : transparent;
-                    accessible-role: button;
-                    accessible-label: root.me-photo.width > 0 ? "Cambia la foto profilo" : "Aggiungi una foto profilo";
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 4px;
-                        spacing: 10px;
-                        Icon { y: 10px; name: Icons.camera; width: 18px; height: 18px; stroke: Theme.text; }
-                        Text { text: root.me-photo.width > 0 ? "Cambia la foto profilo" : "Aggiungi una foto profilo"; color: Theme.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
-                    }
-                    pht := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.presence-open = false; root.choose-photo(); } }
-                    if root.me-photo.width > 0: IconButton {
-                        x: parent.width - self.width - 3px;
-                        y: 3px;
-                        icon: Icons.trash;
-                        label: "Togli la foto profilo";
-                        size: 32px;
-                        tint: Theme.muted;
-                        clicked => { root.presence-open = false; root.remove-photo(); }
-                    }
-                }
-                Rectangle {
-                    height: 38px;
-                    border-radius: 12px;
-                    background: dt.has-hover ? Theme.card2-hover : transparent;
-                    accessible-role: button;
-                    accessible-label: "Telefono e dispositivi";
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        spacing: 10px;
-                        Icon { y: 10px; name: Icons.smartphone; width: 18px; height: 18px; stroke: Theme.text; }
-                        Text { text: "Telefono e dispositivi"; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                    }
-                    dt := TouchArea {
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => {
-                            root.presence-open = false;
-                            Dev.step = 0;
-                            Dev.open = true;
+                        if root.own-frame: Rectangle {
+                            width: 13px;
+                            Rectangle {
+                                width: 1px;
+                                height: 22px;
+                                background: Theme.button-hover;
+                            }
+                        }
+                        if root.own-frame: WindowButton {
+                            icon: Icons.minimize;
+                            label: "Riduci a icona";
+                            clicked => { root.minimized = true; }
+                        }
+                        if root.own-frame: WindowButton {
+                            icon: root.maximized ? Icons.restore : Icons.maximize;
+                            label: root.maximized ? "Ripristina" : "Ingrandisci";
+                            clicked => { root.maximized = !root.maximized; }
+                        }
+                        if root.own-frame: WindowButton {
+                            icon: Icons.close;
+                            label: "Chiudi";
+                            close: true;
+                            // The same path as the system close button.
+                            clicked => { root.close(); }
                         }
                     }
-                }
-                Rectangle {
-                    height: 38px;
-                    border-radius: 12px;
-                    background: st.has-hover ? Theme.card2-hover : transparent;
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        spacing: 10px;
-                        Icon { y: 10px; name: Icons.settings; width: 18px; height: 18px; stroke: Theme.text; }
-                        Text { text: "Impostazioni"; color: Theme.text; font-size: 13px; vertical-alignment: center; }
-                    }
-                    st := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.presence-open = false; root.open-settings(); } }
                 }
             }
-        }
-    }
 
-    // New chat or group
-    if root.new-chat-open: Dialog {
-        title: "Nuova chat";
-        dismiss => { root.new-chat-open = false; }
-        Text { text: "Scegli un collega per una chat a due, o più colleghi per un gruppo."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
-        Flickable {
-            height: min(360px, people.preferred-height);
-            content-height: people.preferred-height;
-            people := VerticalLayout {
-                spacing: 2px;
-                for c in root.colleagues: Rectangle {
-                    height: 52px;
-                    border-radius: 14px;
-                    background: c.selected ? Theme.card2-hover : ct.has-hover ? Theme.card2 : transparent;
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 12px;
-                        spacing: 12px;
-                        Avatar { y: 8px; initials: c.initials; hue: c.hue; photo: c.photo; presence: c.presence; size: 36px; }
+            // Bento
+            if root.section == 0: HorizontalLayout {
+                spacing: 12px;
+                vertical-stretch: 1;
+
+                // Chat list
+                Card {
+                    width: root.list-open ? 300px : 72px;
+                    animate width { duration: 320ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                    VerticalLayout {
+                        padding-top: 16px;
+                        padding-bottom: 10px;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            padding-left: root.list-open ? 20px : 16px;
+                            padding-right: 12px;
+                            spacing: 8px;
+                            if root.list-open: Text { text: "Chat"; color: Theme.text; font-size: 22px; font-weight: 700; vertical-alignment: center; }
+                            if root.list-open: Text {
+                                text: root.panes.length > 1 ? "\{root.panes.length} di 4 aperte" : "";
+                                color: Theme.muted;
+                                font-size: 11px;
+                                vertical-alignment: center;
+                                horizontal-alignment: right;
+                                horizontal-stretch: 1;
+                            }
+                            if root.list-open: IconButton { icon: Icons.plus; label: "Nuova chat"; size: 34px; clicked => { root.new-chat-open = true; } }
+                            IconButton {
+                                icon: root.list-open ? Icons.chevron-left : Icons.chevron-right;
+                                label: root.list-open ? "Comprimi l'elenco" : "Espandi l'elenco";
+                                size: 34px;
+                                tint: Theme.muted;
+                                clicked => { root.list-open = !root.list-open; }
+                            }
+                        }
+                        if root.list-open: HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            Rectangle {
+                                height: 40px;
+                                border-radius: 20px;
+                                background: Theme.card2;
+                                HorizontalLayout {
+                                    padding-left: 14px;
+                                    spacing: 8px;
+                                    Icon { y: 11px; name: Icons.search; width: 18px; height: 18px; stroke: Theme.muted; }
+                                    Rectangle {
+                                        search := TextInput {
+                                            width: 100%;
+                                            vertical-alignment: center;
+                                            single-line: true;
+                                            color: Theme.text;
+                                            font-size: 13px;
+                                            accessible-label: "Cerca chat e colleghi";
+                                            edited => { root.search(self.text); }
+                                        }
+                                        if search.text == "": Text { x: 0; text: "Cerca persone e gruppi"; color: Theme.muted; font-size: 13px; vertical-alignment: center; }
+                                    }
+                                }
+                            }
+                        }
+                        if !root.list-open: HorizontalLayout {
+                            alignment: center;
+                            IconButton { icon: Icons.plus; label: "Nuova chat"; size: 40px; clicked => { root.new-chat-open = true; } }
+                        }
+                        chat-scroll := Flickable {
+                            vertical-stretch: 1;
+                            content-height: rows.preferred-height;
+                            // Files dragged over the list: the visible part
+                            // only, and near its edges it scrolls by itself.
+                            property <bool> drag-in: root.dropping
+                                && root.drag-at.x >= self.absolute-position.x && root.drag-at.x < self.absolute-position.x + self.width
+                                && root.drag-at.y >= self.absolute-position.y && root.drag-at.y < self.absolute-position.y + self.height;
+                            property <int> drag-edge: !self.drag-in ? 0
+                                : root.drag-at.y < self.absolute-position.y + 40px ? 1
+                                : root.drag-at.y > self.absolute-position.y + self.height - 40px ? -1 : 0;
+                            Timer {
+                                interval: 16ms;
+                                running: chat-scroll.drag-edge != 0;
+                                triggered => {
+                                    chat-scroll.content-y = max(min(0px, chat-scroll.height - chat-scroll.content-height),
+                                        min(0px, chat-scroll.content-y + chat-scroll.drag-edge * 6px));
+                                }
+                            }
+                            rows := VerticalLayout {
+                                padding-left: 8px;
+                                padding-right: 8px;
+                                spacing: 2px;
+                                alignment: start;
+                                if root.list-open && root.archive-view: HorizontalLayout {
+                                    padding-left: 4px;
+                                    padding-bottom: 4px;
+                                    spacing: 8px;
+                                    IconButton { icon: Icons.chevron-left; label: "Torna alle chat"; size: 34px; clicked => { root.show-archive(false); } }
+                                    Text { text: "Archiviate"; color: Theme.text; font-size: 17px; font-weight: 700; vertical-alignment: center; horizontal-stretch: 1; }
+                                }
+                                if !root.archive-view && root.archived-count > 0 && Opz.archived-row: Rectangle {
+                                    height: root.list-open ? 52px : 48px;
+                                    border-radius: 16px;
+                                    background: at.has-hover ? Theme.card2 : transparent;
+                                    accessible-role: button;
+                                    accessible-label: "Chat archiviate: \{root.archived-count}";
+                                    HorizontalLayout {
+                                        padding-left: root.list-open ? 10px : 0;
+                                        padding-right: 12px;
+                                        spacing: 12px;
+                                        alignment: root.list-open ? stretch : center;
+                                        Rectangle {
+                                            width: 40px;
+                                            height: 40px;
+                                            y: (parent.height - self.height) / 2;
+                                            border-radius: 20px;
+                                            background: Theme.card2;
+                                            Icon { name: Icons.archive; width: 18px; height: 18px; stroke: Theme.muted; }
+                                        }
+                                        if root.list-open: Text { text: "Archiviate"; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                                        if root.list-open: Text { text: root.archived-count; color: Theme.muted; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+                                    }
+                                    at := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.show-archive(true); } }
+                                }
+                                for c in root.chats: ChatRow {
+                                    property <bool> drag-over: chat-scroll.drag-in
+                                        && root.drag-at.x >= self.absolute-position.x && root.drag-at.x < self.absolute-position.x + self.width
+                                        && root.drag-at.y >= self.absolute-position.y && root.drag-at.y < self.absolute-position.y + self.height;
+                                    changed drag-over => {
+                                        if (self.drag-over) {
+                                            root.drag-chat = c.id;
+                                        } else if (root.drag-chat == c.id) {
+                                            root.drag-chat = "";
+                                        }
+                                    }
+                                    item: c;
+                                    selected: c.open || self.drag-over;
+                                    collapsed: !root.list-open;
+                                    open => { root.open-chat(c.id, false); }
+                                    open-side => { root.open-chat(c.id, true); }
+                                    context(p) => {
+                                        root.menu-chat = c.id;
+                                        root.menu-item = c;
+                                        root.menu-at = { x: self.absolute-position.x + p.x, y: self.absolute-position.y + p.y };
+                                    }
+                                }
+                                if root.list-open && root.archive-view: Text {
+                                    text: root.chats.length == 0 ? "Nessuna chat archiviata." : "Una chat archiviata torna tra le altre quando arriva un messaggio nuovo o un trillo. Le chat silenziate restano qui finché non le togli tu.";
+                                    color: Theme.muted;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+                                if root.list-open && !root.archive-view && root.chats.length == 0 && root.state == 1: VerticalLayout {
+                                    padding: 16px;
+                                    spacing: 10px;
+                                    Text { text: "Ancora nessuna chat."; color: Theme.text; font-size: 13px; font-weight: 600; }
+                                    Text { text: "Premi + per scrivere a un collega o creare un gruppo."; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                                }
+                                if root.list-open && !root.archive-view && root.chats.length > 0 && root.chats.length < 8: Text {
+                                    text: "Clic su una chat per aprirla qui; sull'icona a destra per affiancarla (fino a 4). Trascina i divisori per dividere lo spazio, doppio clic per tornare a metà.";
+                                    color: Theme.muted;
+                                    font-size: 11px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Conversations, up to four
+                area := Rectangle {
+                    horizontal-stretch: 1;
+                    property <int> n: root.panes.length;
+                    property <length> gap: 12px;
+                    property <length> col-w: n >= 2 ? (self.width - gap) * root.col-ratio : self.width;
+                    property <length> row-h: n >= 3 ? (self.height - gap) * root.row-ratio : self.height;
+
+                    if n == 0: Card {
                         VerticalLayout {
                             alignment: center;
-                            horizontal-stretch: 1;
-                            Text { text: c.name; color: Theme.text; font-size: 14px; font-weight: 600; }
-                            if c.status != "": Text { text: c.status; color: Theme.muted; font-size: 11px; overflow: elide; }
-                        }
-                        Rectangle {
-                            y: 15px;
-                            width: 22px;
-                            height: 22px;
-                            border-radius: 11px;
-                            background: c.selected ? Theme.button-on : transparent;
-                            border-width: c.selected ? 0 : 1.5px;
-                            border-color: Theme.muted;
-                            if c.selected: Icon { name: Icons.check; width: 14px; height: 14px; stroke: Theme.button-on-text; }
-                        }
-                    }
-                    ct := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.toggle-colleague(c.id); } }
-                }
-                if root.colleagues.length == 0: Text {
-                    text: "Nessun collega ancora: quando gli altri aprono Trillo compaiono qui.";
-                    color: Theme.muted;
-                    font-size: 13px;
-                    wrap: word-wrap;
-                }
-            }
-        }
-        group-title := LineInput {
-            placeholder: "Nome del gruppo (facoltativo)";
-        }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 10px;
-            PillButton { text: "Annulla"; clicked => { root.new-chat-open = false; } }
-            PillButton {
-                text: "Inizia";
-                primary: true;
-                clicked => {
-                    root.start-chat(group-title.text);
-                    group-title.text = "";
-                    root.new-chat-open = false;
-                }
-            }
-        }
-    }
-
-    // People in a group
-    if root.members-pane >= 0: Dialog {
-        title: "Persone del gruppo";
-        dismiss => { root.cancel-members(); root.members-pane = -1; }
-        Text { text: "Spunta chi deve far parte del gruppo. Chi entra vede i messaggi da quel momento in poi."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
-        Flickable {
-            height: min(360px, mlist.preferred-height);
-            content-height: mlist.preferred-height;
-            mlist := VerticalLayout {
-                spacing: 2px;
-                for c in root.colleagues: Rectangle {
-                    height: 52px;
-                    border-radius: 14px;
-                    background: c.selected ? Theme.card2-hover : mt.has-hover ? Theme.card2 : transparent;
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 12px;
-                        spacing: 12px;
-                        Avatar { y: 8px; initials: c.initials; hue: c.hue; photo: c.photo; presence: c.presence; size: 36px; }
-                        Text { text: c.name; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
-                        Rectangle {
-                            y: 15px;
-                            width: 22px;
-                            height: 22px;
-                            border-radius: 11px;
-                            background: c.selected ? Theme.button-on : transparent;
-                            border-width: c.selected ? 0 : 1.5px;
-                            border-color: Theme.muted;
-                            if c.selected: Icon { name: Icons.check; width: 14px; height: 14px; stroke: Theme.button-on-text; }
+                            spacing: 10px;
+                            Image { source: @image-url("assets/cip-clear.png"); height: 150px; image-fit: contain; }
+                            Text {
+                                text: root.state == 0 ? "Collego Trillo…" : root.state == 2 ? "Trillo non riesce a collegarsi" : "Scegli una chat o iniziane una nuova";
+                                color: Theme.text;
+                                font-size: 18px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                            }
+                            if root.state == 2: Text {
+                                text: root.failure;
+                                color: Theme.muted;
+                                font-size: 13px;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                            if root.state == 2: HorizontalLayout {
+                                alignment: center;
+                                spacing: 10px;
+                                PillButton { text: "Riprova"; primary: true; clicked => { root.retry(); } }
+                                PillButton { text: "Impostazioni"; clicked => { root.open-settings(); } }
+                            }
+                            if root.state == 1: HorizontalLayout {
+                                alignment: center;
+                                PillButton { text: "Nuova chat"; primary: true; clicked => { root.new-chat-open = true; } }
+                            }
                         }
                     }
-                    mt := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.toggle-colleague(c.id); } }
-                }
-            }
-        }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 10px;
-            PillButton { text: "Annulla"; clicked => { root.cancel-members(); root.members-pane = -1; } }
-            PillButton { text: "Salva"; primary: true; clicked => { root.save-members(root.members-pane); root.members-pane = -1; } }
-        }
-    }
 
-    // New poll
-    if root.poll-pane >= 0: Dialog {
-        title: "Nuovo sondaggio";
-        dismiss => { root.poll-pane = -1; }
-        q := LineInput { placeholder: "Domanda"; }
-        o1 := LineInput { placeholder: "Opzione 1"; }
-        o2 := LineInput { placeholder: "Opzione 2"; }
-        o3 := LineInput { placeholder: "Opzione 3 (facoltativa)"; }
-        o4 := LineInput { placeholder: "Opzione 4 (facoltativa)"; }
-        Rectangle {
-            HorizontalLayout {
-                spacing: 10px;
+                    for p[i] in root.panes: Pane {
+                        data: p;
+                        jump-id: root.jump-pane == i ? root.jump-id : "";
+                        jump-seq: root.jump-seq;
+                        can-close: n > 1;
+                        focused: root.focused-pane == i;
+                        reply-text: root.reply-texts[i];
+                        editing: root.editing-panes[i];
+                        trillo-wait: root.trillo-waits[i];
+                        trillo-left: root.trillo-lefts[i];
+                        recording: VoiceState.recording-pane == i;
+                        fill-seq: root.fill-seq;
+                        fill-mine: root.fill-pane == i;
+                        fill-text: root.fill-text;
+                        emoji-seq: root.emoji-seq;
+                        focus-seq: root.focus-seq;
+                        emoji-mine: root.emoji-pane == i;
+                        emoji-text: root.emoji-text;
+                        sticker-mine: Stk.sent-pane == i;
+                        attachments: root.attachments[i];
+                        link-strip: root.link-strips[i];
+                        composer-edited(t) => { root.composer-edited(i, t); }
+                        drop-link => { root.drop-link(i); }
+                        open-link(url) => { root.open-link(url); }
+                        drop-target: root.dropping && root.drop-pane == i;
+                        drag-at: root.drag-at;
+                        changed under => {
+                            if (self.under) {
+                                root.drag-under = i;
+                            } else if (root.drag-under == i) {
+                                root.drag-under = -1;
+                            }
+                        }
+                        attach-seq: root.attach-seq;
+                        attach-mine: root.attach-pane == i;
+                        paste => { return root.paste(i); }
+                        remove-attachment(id) => { root.remove-attachment(i, id); }
+                        emoji(at) => { root.open-picker(i, "", at); }
+                        reactions(id, at) => { root.reacting = { pane: i, id: id, at: at }; }
+                        record => { root.record(i); }
+                        stop-record(s) => { root.stop-record(i, s); }
+                        voice(id) => { root.voice(i, id); }
+                        seek(id, f) => { root.voice-seek(i, id, f); }
+                        message-menu(id, p) => { root.message-menu(i, id, p); }
+                        join-call(id) => { root.join-call(i, id); }
+                        event-action(id, action) => { root.event-action(i, id, action); }
+                        // Two columns; with three panes the third spans the bottom row.
+                        x: n == 1 || (n == 3 && i == 2) ? 0 : mod(i, 2) == 0 ? 0 : area.col-w + area.gap;
+                        y: n <= 2 || i < 2 ? 0 : area.row-h + area.gap;
+                        width: n == 1 || (n == 3 && i == 2) ? area.width : mod(i, 2) == 0 ? area.col-w : area.width - area.col-w - area.gap;
+                        height: n <= 2 ? area.height : i < 2 ? area.row-h : area.height - area.row-h - area.gap;
+                        send(t) => { root.send(i, t); }
+                        attach => { root.attach(i); }
+                        new-poll => { root.poll-pane = i; }
+                        vote(id, o) => { root.vote(i, id, o); }
+                        file(id) => { root.file(i, id); }
+                        react(id, e) => { root.react(i, id, e); }
+                        reply(id) => { root.reply(i, id); }
+                        cancel-reply => { root.cancel-reply(i); }
+                        call(v) => { root.call(i, v); }
+                        trillo => { root.send-trillo(i); }
+                        close => { root.close-pane(i); }
+                        focus-me => { root.focused-pane = i; }
+                        members => { root.edit-members(i); root.members-pane = i; }
+                    }
+
+                    // Dividers: drag to resize, double click to go back to half.
+                    if n >= 2: Rectangle {
+                        x: area.col-w;
+                        y: 0;
+                        width: area.gap;
+                        height: n == 3 ? area.row-h : area.height;
+                        col-drag := TouchArea {
+                            mouse-cursor: MouseCursor.col-resize;
+                            moved => {
+                                if (self.pressed) {
+                                    root.col-ratio = max(0.25, min(0.75, (area.col-w + self.mouse-x - self.pressed-x) / (area.width - area.gap)));
+                                }
+                            }
+                            double-clicked => { root.col-ratio = 0.5; }
+                        }
+                        Rectangle {
+                            width: 4px;
+                            height: 40px;
+                            border-radius: 2px;
+                            background: Theme.muted;
+                            opacity: col-drag.has-hover || col-drag.pressed ? 0.8 : 0;
+                            animate opacity { duration: Theme.quick; }
+                        }
+                    }
+                    if n >= 3: Rectangle {
+                        x: 0;
+                        y: area.row-h;
+                        width: area.width;
+                        height: area.gap;
+                        row-drag := TouchArea {
+                            mouse-cursor: MouseCursor.row-resize;
+                            moved => {
+                                if (self.pressed) {
+                                    root.row-ratio = max(0.25, min(0.75, (area.row-h + self.mouse-y - self.pressed-y) / (area.height - area.gap)));
+                                }
+                            }
+                            double-clicked => { root.row-ratio = 0.5; }
+                        }
+                        Rectangle {
+                            width: 40px;
+                            height: 4px;
+                            border-radius: 2px;
+                            background: Theme.muted;
+                            opacity: row-drag.has-hover || row-drag.pressed ? 0.8 : 0;
+                            animate opacity { duration: Theme.quick; }
+                        }
+                    }
+                }
+
+                // Widgets: the ones chosen on this computer, in their order.
+                // "Modifica widget" lets them be removed, added and dragged.
                 Rectangle {
-                    width: 22px;
-                    height: 22px;
-                    border-radius: 7px;
-                    background: root.poll-multiple ? Theme.button-on : transparent;
-                    border-width: root.poll-multiple ? 0 : 1.5px;
-                    border-color: Theme.muted;
-                    if root.poll-multiple: Icon { name: Icons.check; width: 14px; height: 14px; stroke: Theme.button-on-text; }
+                    width: root.widgets-open ? 320px : 0px;
+                    animate width { duration: 320ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                    clip: true;
+                    Flickable {
+                        width: 320px;
+                        x: 0;
+                        content-height: wlist.preferred-height;
+                        wlist := VerticalLayout {
+                            width: 320px;
+                            alignment: start;
+                            for w[wi] in root.widget-order: wbox := Rectangle {
+                                // Poll, files and links show only when the chat
+                                // has one; while editing, every chosen one shows.
+                                property <bool> filled: w == 0 || w == 3 || (w == 1 && root.has-widget-poll) || (w == 2 && root.widget-files.length > 0) || (w == 4 && root.widget-links.length > 0);
+                                property <bool> shown: (root.widgets-editing || self.filled) && root.widget-leaving != w;
+                                property <length> drag: 0px;
+                                height: self.shown ? wbody.preferred-height + 12px : 0px;
+                                animate height { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                                opacity: root.widget-leaving == w ? 0 : 1;
+                                animate opacity { duration: 200ms; }
+                                clip: self.drag == 0px;
+                                z: self.drag != 0px ? 1 : 0;
+                                changed height => { root.widget-height(wi, self.height); }
+                                wbody := VerticalLayout {
+                                    y: wbox.drag;
+                                    height: self.preferred-height;
+                                    if w == 0: NextMeeting {}
+                                    if w == 1 && root.has-widget-poll: Card {
+                                        VerticalLayout {
+                                            padding: 20px;
+                                            spacing: 10px;
+                                            WidgetTitle { text: "SONDAGGIO · " + root.widget-poll.sender; }
+                                            Text { text: root.widget-poll.text; color: Theme.text; font-size: 16px; font-weight: 600; wrap: word-wrap; }
+                                            // Same rule as in the chat: results only once I have voted.
+                                            for opt[i] in root.widget-poll.poll-options: wpill := Rectangle {
+                                                property <bool> shown: root.widget-poll.poll-revealed;
+                                                height: 40px;
+                                                border-radius: 20px;
+                                                border-width: 1.5px;
+                                                border-color: opt.mine ? Theme.text : shown ? transparent : Theme.text.with-alpha(0.2);
+                                                background: shown ? Theme.text.with-alpha(0.04) : wtouch.has-hover ? Theme.text.with-alpha(0.05) : transparent;
+                                                clip: true;
+                                                animate border-color, background { duration: Theme.quick; }
+                                                Rectangle {
+                                                    x: 0;
+                                                    width: wpill.shown ? parent.width * opt.fraction : 0px;
+                                                    border-radius: 20px;
+                                                    background: Theme.text.with-alpha(opt.mine ? 0.12 : 0.06);
+                                                    animate width { duration: 550ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                                                }
+                                                HorizontalLayout {
+                                                    padding-left: 14px;
+                                                    padding-right: 14px;
+                                                    spacing: 8px;
+                                                    Text { text: opt.label; color: Theme.text; font-size: 14px; font-weight: opt.mine ? 700 : 500; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                                    if wpill.shown: Text { text: "\{round(opt.fraction * 100)}%"; color: Theme.text; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                                                }
+                                                wtouch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.vote(root.focused-pane, root.widget-poll.id, i); } }
+                                            }
+                                            Text { text: root.widget-poll.poll-info; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
+                                        }
+                                    }
+                                    if w == 2 && root.widget-files.length > 0: Card {
+                                        VerticalLayout {
+                                            padding: 20px;
+                                            spacing: 8px;
+                                            WidgetTitle { text: "FILE CONDIVISI"; }
+                                            for f in root.widget-files: Rectangle {
+                                                height: 48px;
+                                                border-radius: 14px;
+                                                background: ft.has-hover ? Theme.card2-hover : Theme.card2;
+                                                HorizontalLayout {
+                                                    padding: 8px;
+                                                    spacing: 10px;
+                                                    Rectangle {
+                                                        width: 32px;
+                                                        border-radius: 8px;
+                                                        background: Theme.dark ? #FFFFFF14 : #FFFFFF;
+                                                        Text { text: f.ext; color: Theme.muted; font-size: 9px; font-weight: 700; }
+                                                    }
+                                                    VerticalLayout {
+                                                        alignment: center;
+                                                        Text { text: f.name; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
+                                                        Text { text: f.info; color: Theme.muted; font-size: 11px; overflow: elide; }
+                                                    }
+                                                }
+                                                ft := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.widget-file(f.message-id); } }
+                                            }
+                                            // Every file of the chat, in a large panel with search.
+                                            Rectangle {
+                                                height: 40px;
+                                                border-radius: 20px;
+                                                background: fs.has-hover ? Theme.card2-hover : Theme.card2;
+                                                animate background { duration: Theme.quick; }
+                                                accessible-role: button;
+                                                accessible-label: "Cerca tra tutti i file della chat";
+                                                accessible-action-default => { Fil.start(); }
+                                                HorizontalLayout {
+                                                    alignment: center;
+                                                    spacing: 8px;
+                                                    Icon { y: 12px; name: Icons.search; width: 16px; height: 16px; stroke: Theme.text; }
+                                                    Text { text: "Cerca tra tutti i file"; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                                                }
+                                                fs := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Fil.start(); } }
+                                            }
+                                        }
+                                    }
+                                    if w == 3: Card {
+                                        VerticalLayout {
+                                            padding: 20px;
+                                            spacing: 8px;
+                                            WidgetTitle { text: "IL TEAM ADESSO"; }
+                                            Text { text: root.team-now-title; color: Theme.text; font-size: 17px; font-weight: 700; wrap: word-wrap; }
+                                            if root.team-now-line != "": Text { text: root.team-now-line; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                                            if root.team-now-faces.length > 0: HorizontalLayout {
+                                                spacing: 6px;
+                                                alignment: start;
+                                                padding-top: 2px;
+                                                for c in root.team-now-faces: Avatar {
+                                                    initials: c.initials;
+                                                    hue: c.hue;
+                                                    photo: c.photo;
+                                                    presence: c.presence;
+                                                    size: 32px;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if w == 4 && root.widget-links.length > 0: Card {
+                                        VerticalLayout {
+                                            padding: 20px;
+                                            spacing: 8px;
+                                            WidgetTitle { text: "LINK CONDIVISI"; }
+                                            for l in root.widget-links: Rectangle {
+                                                height: 48px;
+                                                border-radius: 14px;
+                                                background: lt.has-hover ? Theme.card2-hover : Theme.card2;
+                                                HorizontalLayout {
+                                                    padding: 8px;
+                                                    spacing: 10px;
+                                                    Rectangle {
+                                                        width: 32px;
+                                                        border-radius: 8px;
+                                                        background: Theme.dark ? #FFFFFF14 : #FFFFFF;
+                                                        Text { text: l.letter; color: Theme.text; font-size: 13px; font-weight: 700; }
+                                                    }
+                                                    VerticalLayout {
+                                                        alignment: center;
+                                                        Text { text: l.title; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
+                                                        Text { text: l.info; color: Theme.muted; font-size: 11px; overflow: elide; }
+                                                    }
+                                                }
+                                                lt := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.open-link(l.url); } }
+                                            }
+                                        }
+                                    }
+                                    // While editing, a chosen widget with nothing
+                                    // to show yet says when it will appear.
+                                    if !wbox.filled: Card {
+                                        VerticalLayout {
+                                            padding: 20px;
+                                            spacing: 6px;
+                                            WidgetTitle { text: root.widget-titles[w]; }
+                                            Text {
+                                                text: w == 1 ? "Compare quando nella chat c'è un sondaggio." : w == 2 ? "Compare quando nella chat arriva un file." : "Compare quando nella chat arriva un link.";
+                                                color: Theme.muted;
+                                                font-size: 12px;
+                                                wrap: word-wrap;
+                                            }
+                                        }
+                                    }
+                                }
+                                // Editing: the whole card is grabbed to move it.
+                                if root.widgets-editing: TouchArea {
+                                    height: wbody.preferred-height;
+                                    y: 0;
+                                    mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+                                    moved => { wbox.drag = self.mouse-y - self.pressed-y; }
+                                    pointer-event(e) => {
+                                        if (e.kind == PointerEventKind.up) {
+                                            if (wbox.drag != 0px) { root.widget-drop(wi, wbox.drag / 1px); }
+                                            wbox.drag = 0px;
+                                        }
+                                    }
+                                }
+                                if root.widgets-editing: Rectangle {
+                                    y: wbox.drag;
+                                    height: wbody.preferred-height;
+                                    border-radius: Theme.radius-card;
+                                    border-width: 1.5px;
+                                    border-color: Theme.text.with-alpha(0.3);
+                                    // Remove
+                                    Rectangle {
+                                        x: parent.width - 38px;
+                                        y: 14px;
+                                        width: 26px;
+                                        height: 26px;
+                                        border-radius: 13px;
+                                        background: wrm.has-hover ? Theme.button-on.mix(Theme.muted, 0.8) : Theme.button-on;
+                                        accessible-role: button;
+                                        accessible-label: "Togli " + root.widget-names[w];
+                                        accessible-action-default => { root.widget-remove(w); }
+                                        Rectangle { width: 11px; height: 2.4px; border-radius: 1.2px; background: Theme.button-on-text; }
+                                        wrm := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.widget-remove(w); } }
+                                    }
+                                }
+                            }
+                            if !root.widgets-editing: Rectangle {
+                                height: 52px;
+                                border-radius: Theme.radius-card;
+                                border-width: 1.5px;
+                                border-color: Theme.text.with-alpha(et.has-hover ? 0.32 : 0.18);
+                                background: et.has-hover ? Theme.card2 : transparent;
+                                animate background, border-color { duration: Theme.quick; }
+                                accessible-role: button;
+                                accessible-label: "Modifica widget";
+                                accessible-action-default => { root.widgets-editing = true; }
+                                HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 8px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Icon { name: Icons.pencil; width: 15px; height: 15px; stroke: Theme.muted; }
+                                    }
+                                    Text { text: "Modifica widget"; color: Theme.muted; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                                }
+                                et := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.widgets-editing = true; } }
+                            }
+                            if root.widgets-editing: Rectangle {
+                                height: epanel.preferred-height;
+                                border-radius: Theme.radius-card;
+                                border-width: 1.5px;
+                                border-color: Theme.text.with-alpha(0.18);
+                                epanel := VerticalLayout {
+                                    padding: 14px;
+                                    spacing: 8px;
+                                    if root.widget-hidden.length > 0: WidgetTitle { text: "AGGIUNGI"; }
+                                    for h in root.widget-hidden: Rectangle {
+                                        height: 38px;
+                                        border-radius: 19px;
+                                        background: wad.has-hover ? Theme.card2-hover : Theme.card2;
+                                        animate background { duration: Theme.quick; }
+                                        accessible-role: button;
+                                        accessible-label: "Aggiungi " + root.widget-names[h];
+                                        accessible-action-default => { root.widget-add(h); }
+                                        HorizontalLayout {
+                                            padding-left: 12px;
+                                            spacing: 8px;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Icon { name: Icons.plus; width: 14px; height: 14px; stroke: Theme.text; stroke-width: 2.4px; }
+                                            }
+                                            Text { text: root.widget-names[h]; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                                        }
+                                        wad := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.widget-add(h); } }
+                                    }
+                                    if root.widget-hidden.length == 0: Text { text: "Li stai mostrando tutti."; color: Theme.muted; font-size: 12px; }
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        padding-top: 4px;
+                                        Text { text: "Trascina un widget per spostarlo."; color: Theme.muted; font-size: 11px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+                                        PillButton { text: "Fatto"; primary: true; clicked => { root.widgets-editing = false; } }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-                Text { text: "Si possono scegliere più risposte"; color: Theme.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
             }
-            // On the box and on the words.
-            TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.poll-multiple = !root.poll-multiple; } }
-        }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 10px;
-            PillButton { text: "Annulla"; clicked => { root.poll-pane = -1; } }
-            PillButton {
-                text: "Pubblica";
-                primary: true;
-                enabled: q.text != "" && o1.text != "" && o2.text != "";
-                clicked => {
-                    root.create-poll(root.poll-pane, q.text, [o1.text, o2.text, o3.text, o4.text], root.poll-multiple);
-                    root.poll-pane = -1;
-                }
+
+            // Calls: the whole team, or one colleague.
+            if root.section == 1: CallsTab {
+                vertical-stretch: 1;
+                team-chat: root.team-chat;
+                colleagues: root.colleagues;
+                call-person(id, video) => { root.call-person(id, video); }
             }
+
+            if root.section == 2: CalendarTab { vertical-stretch: 1; }
         }
-    }
 
-    if Cal.detail-open: EventDialog {}
-    if Cal.plan-open: PlanDialog {}
-
-    // The settings cover the window; the dialogs they open come above.
-    if Opz.open: SettingsPage {
-        me-name: root.me-name;
-        me-initials: root.me-initials;
-        me-hue: root.me-hue;
-        me-presence: root.me-presence;
-        me-photo: root.me-photo;
-        me-status: root.me-status;
-        update-version: root.update-version;
-        choose-photo => { root.choose-photo(); }
-        remove-photo => { root.remove-photo(); }
-        dark-changed(dark) => { root.dark-changed(dark); }
-        apply-update => { root.apply-update(); }
-    }
-
-    // Stickers: the key for Google, a new sticker, and throwing one away.
-    if Dev.open: DevicesDialog {}
-    if Stk.setup-open: StickerSetup {}
-    if Stk.maker-open: StickerMaker {}
-    if root.removing-sticker != "": Dialog {
-        title: "Togliere l'adesivo?";
-        card-width: 400px;
-        dismiss => { root.removing-sticker = ""; }
-        Text { text: "Sparisce dai tuoi adesivi. Nei messaggi in cui l'hai già mandato resta."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
-        HorizontalLayout {
-            alignment: end;
-            spacing: 10px;
-            PillButton { text: "Annulla"; clicked => { root.removing-sticker = ""; } }
-            PillButton {
-                text: "Togli";
-                primary: true;
-                clicked => {
-                    Stk.remove(root.removing-sticker);
-                    root.removing-sticker = "";
-                }
-            }
+        if !root.online && root.state == 1: Rectangle {
+            x: (root.width - self.width) / 2;
+            y: 76px;
+            width: off.preferred-width + 28px;
+            height: 30px;
+            border-radius: 15px;
+            background: Theme.menu;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: Theme.glass-shadow;
+            off := Text { text: "Senza connessione: i messaggi partiranno appena torna la rete"; color: Theme.muted; font-size: 12px; }
         }
-    }
 
-    // A photo, large over the window
-    // Over the chat; a photo or a document opened from it shows above it.
-    if Fil.open: FilesPanel {}
-
-    if root.viewer-open: Rectangle {
-        background: #000000EB;
-        init => { vkeys.focus(); }
-        TouchArea { clicked => { root.viewer-close(); } }
-        vkeys := FocusScope {
-            key-pressed(e) => {
-                if (e.text == Key.Escape) {
-                    root.viewer-close();
-                    return accept;
-                }
-                reject
-            }
-        }
-        Image {
-            x: 40px;
-            y: 72px;
-            width: parent.width - 80px;
-            height: parent.height - 112px;
-            source: root.viewer-picture;
-            image-fit: contain;
-            accessible-role: image;
-            accessible-label: root.viewer-title;
-        }
-        HorizontalLayout {
-            y: 16px;
-            height: 40px;
-            padding-left: 24px;
-            padding-right: 24px;
-            spacing: 8px;
-            Text { text: root.viewer-title; color: #FFFFFF; font-size: 14px; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-            for b in [
-                { id: "save", icon: Icons.download, label: "Salva" },
-                { id: "close", icon: Icons.close, label: "Chiudi" },
-            ]: Rectangle {
-                width: 40px;
-                height: 40px;
-                border-radius: 20px;
-                background: vb.has-hover ? #FFFFFF33 : #FFFFFF1A;
-                animate background { duration: Theme.quick; }
-                accessible-role: button;
-                accessible-label: b.label;
-                Icon { name: b.icon; width: 18px; height: 18px; stroke: #FFFFFF; }
-                vb := TouchArea {
-                    mouse-cursor: MouseCursor.pointer;
-                    clicked => {
-                        if (b.id == "save") { root.viewer-save(); } else { root.viewer-close(); }
+        // Chat context menu
+        if root.menu-chat != "": Rectangle {
+            TouchArea { clicked => { root.menu-chat = ""; } }
+            menu := Rectangle {
+                x: min(root.menu-at.x, root.width - self.width - 8px);
+                y: min(root.menu-at.y, root.height - self.height - 8px);
+                width: 250px;
+                height: items.preferred-height;
+                border-radius: 16px;
+                background: Theme.menu;
+                drop-shadow-blur: 24px;
+                drop-shadow-offset-y: 8px;
+                drop-shadow-color: #00000040;
+                items := VerticalLayout {
+                    padding: 6px;
+                    MenuRow { icon: Icons.open; label: "Apri qui"; clicked => { root.chat-menu(root.menu-chat, "here"); root.menu-chat = ""; } }
+                    MenuRow { icon: Icons.split; label: "Apri affiancata"; clicked => { root.chat-menu(root.menu-chat, "side"); root.menu-chat = ""; } }
+                    if root.menu-item.active: MenuRow { icon: Icons.bell; label: "Manda un trillo"; tint: Theme.trillo-text; clicked => { root.chat-menu(root.menu-chat, "trillo"); root.menu-chat = ""; } }
+                    MenuLine {}
+                    if root.menu-item.unread > 0 || root.menu-item.trillo: MenuRow { icon: Icons.eye; label: "Segna come letta"; clicked => { root.chat-menu(root.menu-chat, "read"); root.menu-chat = ""; } }
+                    MenuRow { icon: Icons.pin; label: root.menu-item.pinned ? "Non tenere in alto" : "Fissa in alto"; clicked => { root.chat-menu(root.menu-chat, "pin"); root.menu-chat = ""; } }
+                    MenuRow { icon: root.menu-item.muted ? Icons.bell : Icons.bell-off; label: root.menu-item.muted ? "Riattiva gli avvisi" : "Silenzia"; clicked => { root.chat-menu(root.menu-chat, "mute"); root.menu-chat = ""; } }
+                    MenuLine {}
+                    MenuRow { icon: Icons.archive; label: root.menu-item.archived ? "Togli dall'archivio" : "Archivia"; clicked => { root.chat-menu(root.menu-chat, "archive"); root.menu-chat = ""; } }
+                    if root.menu-item.kind == 0 || (root.menu-item.kind == 1 && !root.menu-item.active): MenuRow {
+                        icon: Icons.trash;
+                        label: root.menu-item.kind == 0 ? "Elimina per me" : "Togli dall'elenco";
+                        danger: true;
+                        clicked => { root.confirm-item = root.menu-item; root.confirm-what = "me"; root.menu-chat = ""; }
+                    }
+                    if root.menu-item.kind == 1 && root.menu-item.active: MenuRow {
+                        icon: Icons.leave;
+                        label: "Esci ed elimina per me";
+                        danger: true;
+                        clicked => { root.confirm-item = root.menu-item; root.confirm-what = "leave"; root.menu-chat = ""; }
+                    }
+                    if root.menu-item.can-delete-all: MenuRow {
+                        icon: Icons.trash;
+                        label: "Elimina il gruppo per tutti";
+                        danger: true;
+                        clicked => { root.confirm-item = root.menu-item; root.confirm-what = "all"; root.menu-chat = ""; }
+                    }
+                    if root.menu-item.kind == 2: Text {
+                        text: "Il gruppo di tutto il team non si può lasciare né eliminare.";
+                        color: Theme.muted;
+                        font-size: 11px;
+                        wrap: word-wrap;
                     }
                 }
             }
         }
-        if root.viewer-note != "": Rectangle {
-            x: (parent.width - self.width) / 2;
-            y: parent.height - 64px;
-            width: vn.preferred-width + 32px;
-            height: 36px;
-            border-radius: 18px;
-            background: #FFFFFF26;
-            vn := Text { text: root.viewer-note; color: #FFFFFF; font-size: 13px; }
-        }
-    }
 
-    // A document, read over the window
-    if Doc.open: DocumentViewer {}
-
-    // The window's size, for a moment after Ctrl + wheel or Ctrl +/−/0
-    if Opz.zoom-pill: Rectangle {
-        x: (root.width - self.width) / 2;
-        // Just under the top islands, over the top of the chat.
-        y: 88px;
-        width: zl.preferred-width + 154px;
-        height: 40px;
-        border-radius: 20px;
-        background: Theme.dark ? #1D1E25 : #FFFFFF;
-        border-width: 1px;
-        border-color: Theme.line;
-        drop-shadow-blur: 24px;
-        drop-shadow-offset-y: 8px;
-        drop-shadow-color: Theme.dark ? #000000B0 : #282E5A38;
-        HorizontalLayout {
-            padding-left: 16px;
-            padding-right: 5px;
-            padding-top: 5px;
-            padding-bottom: 5px;
-            spacing: 4px;
-            alignment: start;
-            zl := Text { text: Opz.zoom-full ? "Dimensione " + Opz.zoom + "% · di più non ci sta" : "Dimensione " + Opz.zoom + "%"; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
-            Rectangle { width: 6px; }
-            RoundButton { width: 30px; height: 30px; icon: Icons.minus; tooltip: "Più piccola"; clicked => { Opz.zoom-step(-1); } }
-            RoundButton { width: 30px; height: 30px; icon: Icons.plus; tooltip: "Più grande"; clicked => { Opz.zoom-step(1); } }
-            Rectangle {
-                width: 50px;
-                height: 30px;
-                border-radius: 15px;
-                background: Theme.button-on;
-                Text { text: "100%"; color: Theme.button-on-text; font-size: 12px; font-weight: 600; }
-                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Opz.zoom-step(0); } }
+        // Message menu, with the quick reactions above it
+        if root.msg-menu.id != "": Rectangle {
+            TouchArea { clicked => { root.msg-menu.id = ""; } }
+            ReactionBar {
+                x: min(mcard.x, root.width - self.width - 8px);
+                y: mcard.y - self.height - 6px >= 8px ? mcard.y - self.height - 6px : mcard.y + mcard.height + 6px;
+                pick(e) => {
+                    root.react(root.msg-menu.pane, root.msg-menu.id, e);
+                    root.msg-menu.id = "";
+                }
+                more => {
+                    root.open-picker(root.msg-menu.pane, root.msg-menu.id, { x: self.x + self.width / 2, y: self.y + self.height });
+                    root.msg-menu.id = "";
+                }
+            }
+            mcard := Rectangle {
+                x: min(root.msg-menu.at.x, root.width - self.width - 8px);
+                y: min(root.msg-menu.at.y, root.height - self.height - 8px);
+                width: 210px;
+                height: mitems.preferred-height;
+                border-radius: 16px;
+                background: Theme.menu;
+                drop-shadow-blur: 24px;
+                drop-shadow-offset-y: 8px;
+                drop-shadow-color: #00000040;
+                TouchArea {}
+                mitems := VerticalLayout {
+                    padding: 6px;
+                    MenuRow { icon: Icons.reply; label: "Rispondi"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "reply"); root.msg-menu.id = ""; } }
+                    if root.msg-menu.forwardable: MenuRow { icon: Icons.forward; label: "Inoltra"; clicked => { root.forwarding = root.msg-menu; root.msg-menu.id = ""; } }
+                    if root.msg-menu.copyable: MenuRow { icon: Icons.copy; label: "Copia il testo"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "copy"); root.msg-menu.id = ""; } }
+                    if root.msg-menu.editable: MenuRow { icon: Icons.pencil; label: "Modifica"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "edit"); root.msg-menu.id = ""; } }
+                    if root.msg-menu.saveable: MenuRow { icon: Icons.download; label: "Salva con nome"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "save"); root.msg-menu.id = ""; } }
+                    if root.msg-menu.keepable: MenuRow { icon: Icons.plus; label: "Aggiungi ai miei adesivi"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "keep-sticker"); root.msg-menu.id = ""; } }
+                    MenuRow { icon: Icons.trash; label: "Elimina"; danger: true; clicked => { root.deleting = root.msg-menu; root.msg-menu.id = ""; } }
+                }
             }
         }
-    }
 
-    // Short messages at the bottom
-    if root.toast != "": Rectangle {
-        x: (root.width - self.width) / 2;
-        y: root.height - 76px;
-        width: min(root.width - 40px, tt.preferred-width + 36px);
-        height: 40px;
-        border-radius: 20px;
-        background: Theme.dark ? #F4F4F5 : #18181B;
-        tt := Text { text: root.toast; color: Theme.dark ? #18181B : #FFFFFF; font-size: 13px; font-weight: 500; overflow: elide; }
+        // Quick reactions, from the face next to a message
+        if root.reacting.id != "": Rectangle {
+            TouchArea { clicked => { root.reacting.id = ""; } }
+            ReactionBar {
+                x: max(8px, min(root.reacting.at.x - self.width / 2, root.width - self.width - 8px));
+                y: root.reacting.at.y - self.height - 6px >= 8px ? root.reacting.at.y - self.height - 6px : root.reacting.at.y + 34px;
+                pick(e) => {
+                    root.react(root.reacting.pane, root.reacting.id, e);
+                    root.reacting.id = "";
+                }
+                more => {
+                    root.open-picker(root.reacting.pane, root.reacting.id, { x: self.x + self.width / 2, y: self.y + self.height });
+                    root.reacting.id = "";
+                }
+            }
+        }
+
+        // Emoji picker: above the point it was asked from, or below when there
+        // is no room.
+        if root.picker-open: Rectangle {
+            TouchArea { clicked => { root.close-picker(); } }
+            EmojiPicker {
+                with-stickers: root.picker-for.id == "";
+                pane: root.picker-for.pane;
+                x: max(8px, min(root.picker-for.at.x - self.width / 2, root.width - self.width - 8px));
+                y: root.picker-for.at.y - self.height - 8px >= 8px ? root.picker-for.at.y - self.height - 8px : min(root.picker-for.at.y + 8px, root.height - self.height - 8px);
+                leave => { root.picker-open = false; }
+                remove-sticker(id) => { root.removing-sticker = id; }
+                pick(e) => {
+                    if (root.picker-for.id != "") {
+                        root.react(root.picker-for.pane, root.picker-for.id, e);
+                        root.close-picker();
+                    } else {
+                        // Stays open: more than one emoji in a row.
+                        root.emoji-text = e;
+                        root.emoji-pane = root.picker-for.pane;
+                        root.emoji-seq += 1;
+                    }
+                }
+                dismiss => { root.close-picker(); }
+            }
+        }
+
+        // Forward a message to another chat
+        if root.forwarding.id != "": Dialog {
+            title: "Inoltra a…";
+            dismiss => { root.forwarding.id = ""; }
+            Flickable {
+                height: min(380px, flist.preferred-height);
+                content-height: flist.preferred-height;
+                flist := VerticalLayout {
+                    spacing: 2px;
+                    for c in root.chats: Rectangle {
+                        height: 52px;
+                        border-radius: 14px;
+                        background: fwd.has-hover ? Theme.card2 : transparent;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 12px;
+                            spacing: 12px;
+                            Avatar { y: 8px; initials: c.initials; hue: c.hue; photo: c.photo; presence: c.presence; group: c.group; size: 36px; }
+                            Text { text: c.title; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        }
+                        fwd := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => {
+                                root.forward-to(root.forwarding.pane, root.forwarding.id, c.id);
+                                root.forwarding.id = "";
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                PillButton { text: "Annulla"; clicked => { root.forwarding.id = ""; } }
+            }
+        }
+
+        // Delete a message: for me (any message), or for everybody (mine)
+        if root.deleting.id != "": Dialog {
+            title: "Eliminare il messaggio?";
+            card-width: 440px;
+            dismiss => { root.deleting.id = ""; }
+            Text {
+                text: root.deleting.mine
+                    ? "«Elimina per tutti» lo toglie a tutti i partecipanti e al suo posto resta la scritta «Messaggio eliminato». «Elimina per me» lo toglie solo da questo PC e dagli altri tuoi dispositivi."
+                    : "Sparisce da questo PC e dagli altri tuoi dispositivi. Gli altri partecipanti continuano a vederlo.";
+                color: Theme.muted;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                PillButton { text: "Annulla"; clicked => { root.deleting.id = ""; } }
+                PillButton {
+                    text: "Elimina per me";
+                    primary: !root.deleting.mine;
+                    clicked => {
+                        root.message-action(root.deleting.pane, root.deleting.id, "delete-me");
+                        root.deleting.id = "";
+                    }
+                }
+                if root.deleting.mine: DangerButton {
+                    text: "Elimina per tutti";
+                    clicked => {
+                        root.message-action(root.deleting.pane, root.deleting.id, "delete");
+                        root.deleting.id = "";
+                    }
+                }
+            }
+        }
+
+        // Delete or leave a chat
+        if root.confirm-what != "": Dialog {
+            title: root.confirm-what == "all" ? "Eliminare «" + root.confirm-item.title + "» per tutti?"
+                : root.confirm-what == "leave" ? "Uscire da «" + root.confirm-item.title + "»?"
+                : root.confirm-item.kind == 0 ? "Eliminare la chat con " + root.confirm-item.title + "?"
+                : "Togliere «" + root.confirm-item.title + "» dall'elenco?";
+            card-width: 420px;
+            dismiss => { root.confirm-what = ""; }
+            Text {
+                text: root.confirm-what == "all" ? "Il gruppo, i messaggi, le foto e i file spariscono per tutti i membri, su ogni dispositivo. Non si può annullare."
+                    : root.confirm-what == "leave" ? "Esci dal gruppo e la sua cronologia sparisce dai tuoi dispositivi. Gli altri vedono che sei uscito e continuano a scriversi. Per rientrare deve aggiungerti qualcuno."
+                    : root.confirm-item.kind == 0 ? "I messaggi spariscono da questo PC e dagli altri tuoi dispositivi. " + root.confirm-item.title + " continua a vederli. Se ti riscrive, la chat riappare, vuota."
+                    : "La sua cronologia sparisce dai tuoi dispositivi.";
+                color: Theme.muted;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                PillButton { text: "Annulla"; clicked => { root.confirm-what = ""; } }
+                DangerButton {
+                    text: root.confirm-what == "all" ? "Elimina per tutti" : root.confirm-what == "leave" ? "Esci ed elimina" : "Elimina per me";
+                    clicked => {
+                        root.chat-menu(root.confirm-item.id, root.confirm-what == "all" ? "delete-all" : root.confirm-what == "leave" ? "leave" : "delete-me");
+                        root.confirm-what = "";
+                    }
+                }
+            }
+        }
+
+        // Presence menu
+        if root.presence-open: Rectangle {
+            TouchArea { clicked => { root.presence-open = false; } }
+            Rectangle {
+                x: max(10px, root.width - self.width - 10px);
+                y: 76px;
+                width: min(300px, root.width - 20px);
+                height: plist.preferred-height;
+                border-radius: 20px;
+                background: Theme.menu;
+                drop-shadow-blur: 24px;
+                drop-shadow-offset-y: 8px;
+                drop-shadow-color: #00000040;
+                TouchArea {}
+                plist := VerticalLayout {
+                    padding: 8px;
+                    spacing: 2px;
+                    HorizontalLayout {
+                        padding: 8px;
+                        spacing: 10px;
+                        Avatar { initials: root.me-initials; hue: root.me-hue; photo: root.me-photo; presence: root.me-presence; size: 40px; }
+                        VerticalLayout {
+                            alignment: center;
+                            Text { text: root.me-name; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
+                            Text { text: root.me-status == "" ? "Nessun messaggio di stato" : root.me-status; color: Theme.muted; font-size: 12px; overflow: elide; }
+                        }
+                    }
+                    status-input := LineInput {
+                        placeholder: "Scrivi un messaggio di stato";
+                        text: root.me-status;
+                        accepted => { root.set-presence(root.me-presence, self.text); root.presence-open = false; }
+                    }
+                    for opt in [
+                        { p: 0, label: "Automatico", hint: "segue la tua attività" },
+                        { p: 1, label: "Disponibile", hint: "" },
+                        { p: 2, label: "Occupato", hint: "" },
+                        { p: 3, label: "Non disturbare", hint: "niente suoni né trilli" },
+                        { p: 4, label: "Assente", hint: "" },
+                        { p: 5, label: "Invisibile", hint: "appari offline" },
+                    ]: Rectangle {
+                        height: 38px;
+                        border-radius: 12px;
+                        background: pt.has-hover ? Theme.card2-hover : transparent;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 10px;
+                            Rectangle {
+                                y: 14px;
+                                width: 10px;
+                                height: 10px;
+                                border-radius: 5px;
+                                background: opt.p == 0 ? Theme.muted : opt.p == 5 ? transparent : Palette.presence(opt.p);
+                                border-width: opt.p == 5 ? 2px : 0;
+                                border-color: Theme.presence-offline;
+                            }
+                            Text { text: opt.label; color: Theme.text; font-size: 13px; font-weight: 500; vertical-alignment: center; }
+                            Text { text: opt.hint; color: Theme.muted; font-size: 11px; vertical-alignment: center; horizontal-stretch: 1; }
+                        }
+                        pt := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.set-presence(opt.p, status-input.text); root.presence-open = false; }
+                        }
+                    }
+                    Rectangle { height: 1px; background: Theme.line; }
+                    Rectangle {
+                        height: 38px;
+                        border-radius: 12px;
+                        background: pht.has-hover ? Theme.card2-hover : transparent;
+                        accessible-role: button;
+                        accessible-label: root.me-photo.width > 0 ? "Cambia la foto profilo" : "Aggiungi una foto profilo";
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 4px;
+                            spacing: 10px;
+                            Icon { y: 10px; name: Icons.camera; width: 18px; height: 18px; stroke: Theme.text; }
+                            Text { text: root.me-photo.width > 0 ? "Cambia la foto profilo" : "Aggiungi una foto profilo"; color: Theme.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+                        }
+                        pht := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.presence-open = false; root.choose-photo(); } }
+                        if root.me-photo.width > 0: IconButton {
+                            x: parent.width - self.width - 3px;
+                            y: 3px;
+                            icon: Icons.trash;
+                            label: "Togli la foto profilo";
+                            size: 32px;
+                            tint: Theme.muted;
+                            clicked => { root.presence-open = false; root.remove-photo(); }
+                        }
+                    }
+                    Rectangle {
+                        height: 38px;
+                        border-radius: 12px;
+                        background: dt.has-hover ? Theme.card2-hover : transparent;
+                        accessible-role: button;
+                        accessible-label: "Telefono e dispositivi";
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            spacing: 10px;
+                            Icon { y: 10px; name: Icons.smartphone; width: 18px; height: 18px; stroke: Theme.text; }
+                            Text { text: "Telefono e dispositivi"; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                        }
+                        dt := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => {
+                                root.presence-open = false;
+                                Dev.step = 0;
+                                Dev.open = true;
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 38px;
+                        border-radius: 12px;
+                        background: st.has-hover ? Theme.card2-hover : transparent;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            spacing: 10px;
+                            Icon { y: 10px; name: Icons.settings; width: 18px; height: 18px; stroke: Theme.text; }
+                            Text { text: "Impostazioni"; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                        }
+                        st := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.presence-open = false; root.open-settings(); } }
+                    }
+                }
+            }
+        }
+
+        // New chat or group
+        if root.new-chat-open: Dialog {
+            title: "Nuova chat";
+            dismiss => { root.new-chat-open = false; }
+            Text { text: "Scegli un collega per una chat a due, o più colleghi per un gruppo."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+            Flickable {
+                height: min(360px, people.preferred-height);
+                content-height: people.preferred-height;
+                people := VerticalLayout {
+                    spacing: 2px;
+                    for c in root.colleagues: Rectangle {
+                        height: 52px;
+                        border-radius: 14px;
+                        background: c.selected ? Theme.card2-hover : ct.has-hover ? Theme.card2 : transparent;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 12px;
+                            spacing: 12px;
+                            Avatar { y: 8px; initials: c.initials; hue: c.hue; photo: c.photo; presence: c.presence; size: 36px; }
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                Text { text: c.name; color: Theme.text; font-size: 14px; font-weight: 600; }
+                                if c.status != "": Text { text: c.status; color: Theme.muted; font-size: 11px; overflow: elide; }
+                            }
+                            Rectangle {
+                                y: 15px;
+                                width: 22px;
+                                height: 22px;
+                                border-radius: 11px;
+                                background: c.selected ? Theme.button-on : transparent;
+                                border-width: c.selected ? 0 : 1.5px;
+                                border-color: Theme.muted;
+                                if c.selected: Icon { name: Icons.check; width: 14px; height: 14px; stroke: Theme.button-on-text; }
+                            }
+                        }
+                        ct := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.toggle-colleague(c.id); } }
+                    }
+                    if root.colleagues.length == 0: Text {
+                        text: "Nessun collega ancora: quando gli altri aprono Trillo compaiono qui.";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+            group-title := LineInput {
+                placeholder: "Nome del gruppo (facoltativo)";
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                PillButton { text: "Annulla"; clicked => { root.new-chat-open = false; } }
+                PillButton {
+                    text: "Inizia";
+                    primary: true;
+                    clicked => {
+                        root.start-chat(group-title.text);
+                        group-title.text = "";
+                        root.new-chat-open = false;
+                    }
+                }
+            }
+        }
+
+        // People in a group
+        if root.members-pane >= 0: Dialog {
+            title: "Persone del gruppo";
+            dismiss => { root.cancel-members(); root.members-pane = -1; }
+            Text { text: "Spunta chi deve far parte del gruppo. Chi entra vede i messaggi da quel momento in poi."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+            Flickable {
+                height: min(360px, mlist.preferred-height);
+                content-height: mlist.preferred-height;
+                mlist := VerticalLayout {
+                    spacing: 2px;
+                    for c in root.colleagues: Rectangle {
+                        height: 52px;
+                        border-radius: 14px;
+                        background: c.selected ? Theme.card2-hover : mt.has-hover ? Theme.card2 : transparent;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 12px;
+                            spacing: 12px;
+                            Avatar { y: 8px; initials: c.initials; hue: c.hue; photo: c.photo; presence: c.presence; size: 36px; }
+                            Text { text: c.name; color: Theme.text; font-size: 14px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                            Rectangle {
+                                y: 15px;
+                                width: 22px;
+                                height: 22px;
+                                border-radius: 11px;
+                                background: c.selected ? Theme.button-on : transparent;
+                                border-width: c.selected ? 0 : 1.5px;
+                                border-color: Theme.muted;
+                                if c.selected: Icon { name: Icons.check; width: 14px; height: 14px; stroke: Theme.button-on-text; }
+                            }
+                        }
+                        mt := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.toggle-colleague(c.id); } }
+                    }
+                }
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                PillButton { text: "Annulla"; clicked => { root.cancel-members(); root.members-pane = -1; } }
+                PillButton { text: "Salva"; primary: true; clicked => { root.save-members(root.members-pane); root.members-pane = -1; } }
+            }
+        }
+
+        // New poll
+        if root.poll-pane >= 0: Dialog {
+            title: "Nuovo sondaggio";
+            dismiss => { root.poll-pane = -1; }
+            q := LineInput { placeholder: "Domanda"; }
+            o1 := LineInput { placeholder: "Opzione 1"; }
+            o2 := LineInput { placeholder: "Opzione 2"; }
+            o3 := LineInput { placeholder: "Opzione 3 (facoltativa)"; }
+            o4 := LineInput { placeholder: "Opzione 4 (facoltativa)"; }
+            Rectangle {
+                HorizontalLayout {
+                    spacing: 10px;
+                    Rectangle {
+                        width: 22px;
+                        height: 22px;
+                        border-radius: 7px;
+                        background: root.poll-multiple ? Theme.button-on : transparent;
+                        border-width: root.poll-multiple ? 0 : 1.5px;
+                        border-color: Theme.muted;
+                        if root.poll-multiple: Icon { name: Icons.check; width: 14px; height: 14px; stroke: Theme.button-on-text; }
+                    }
+                    Text { text: "Si possono scegliere più risposte"; color: Theme.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+                }
+                // On the box and on the words.
+                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.poll-multiple = !root.poll-multiple; } }
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                PillButton { text: "Annulla"; clicked => { root.poll-pane = -1; } }
+                PillButton {
+                    text: "Pubblica";
+                    primary: true;
+                    enabled: q.text != "" && o1.text != "" && o2.text != "";
+                    clicked => {
+                        root.create-poll(root.poll-pane, q.text, [o1.text, o2.text, o3.text, o4.text], root.poll-multiple);
+                        root.poll-pane = -1;
+                    }
+                }
+            }
+        }
+
+        if Cal.detail-open: EventDialog {}
+        if Cal.plan-open: PlanDialog {}
+
+        // The settings cover the window; the dialogs they open come above.
+        if Opz.open: SettingsPage {
+            me-name: root.me-name;
+            me-initials: root.me-initials;
+            me-hue: root.me-hue;
+            me-presence: root.me-presence;
+            me-photo: root.me-photo;
+            me-status: root.me-status;
+            update-version: root.update-version;
+            choose-photo => { root.choose-photo(); }
+            remove-photo => { root.remove-photo(); }
+            dark-changed(dark) => { root.dark-changed(dark); }
+            apply-update => { root.apply-update(); }
+        }
+
+        // Stickers: the key for Google, a new sticker, and throwing one away.
+        if Dev.open: DevicesDialog {}
+        if Stk.setup-open: StickerSetup {}
+        if Stk.maker-open: StickerMaker {}
+        if root.removing-sticker != "": Dialog {
+            title: "Togliere l'adesivo?";
+            card-width: 400px;
+            dismiss => { root.removing-sticker = ""; }
+            Text { text: "Sparisce dai tuoi adesivi. Nei messaggi in cui l'hai già mandato resta."; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                PillButton { text: "Annulla"; clicked => { root.removing-sticker = ""; } }
+                PillButton {
+                    text: "Togli";
+                    primary: true;
+                    clicked => {
+                        Stk.remove(root.removing-sticker);
+                        root.removing-sticker = "";
+                    }
+                }
+            }
+        }
+
+        // A photo, large over the window
+        // Over the chat; a photo or a document opened from it shows above it.
+        if Fil.open: FilesPanel {}
+
+        if root.viewer-open: Rectangle {
+            background: #000000EB;
+            init => { vkeys.focus(); }
+            TouchArea { clicked => { root.viewer-close(); } }
+            vkeys := FocusScope {
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) {
+                        root.viewer-close();
+                        return accept;
+                    }
+                    reject
+                }
+            }
+            Image {
+                x: 40px;
+                y: 72px;
+                width: parent.width - 80px;
+                height: parent.height - 112px;
+                source: root.viewer-picture;
+                image-fit: contain;
+                accessible-role: image;
+                accessible-label: root.viewer-title;
+            }
+            HorizontalLayout {
+                y: 16px;
+                height: 40px;
+                padding-left: 24px;
+                padding-right: 24px;
+                spacing: 8px;
+                Text { text: root.viewer-title; color: #FFFFFF; font-size: 14px; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                for b in [
+                    { id: "save", icon: Icons.download, label: "Salva" },
+                    { id: "close", icon: Icons.close, label: "Chiudi" },
+                ]: Rectangle {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: vb.has-hover ? #FFFFFF33 : #FFFFFF1A;
+                    animate background { duration: Theme.quick; }
+                    accessible-role: button;
+                    accessible-label: b.label;
+                    Icon { name: b.icon; width: 18px; height: 18px; stroke: #FFFFFF; }
+                    vb := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            if (b.id == "save") { root.viewer-save(); } else { root.viewer-close(); }
+                        }
+                    }
+                }
+            }
+            if root.viewer-note != "": Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: parent.height - 64px;
+                width: vn.preferred-width + 32px;
+                height: 36px;
+                border-radius: 18px;
+                background: #FFFFFF26;
+                vn := Text { text: root.viewer-note; color: #FFFFFF; font-size: 13px; }
+            }
+        }
+
+        // A document, read over the window
+        if Doc.open: DocumentViewer {}
+
+        // The window's size, for a moment after Ctrl + wheel or Ctrl +/−/0
+        if Opz.zoom-pill: Rectangle {
+            x: (root.width - self.width) / 2;
+            // Just under the top islands, over the top of the chat.
+            y: 82px;
+            width: zl.preferred-width + 154px;
+            height: 40px;
+            border-radius: 20px;
+            background: Theme.dark ? #1D1E25 : #FFFFFF;
+            border-width: 1px;
+            border-color: Theme.line;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: Theme.dark ? #000000B0 : #282E5A38;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 5px;
+                padding-top: 5px;
+                padding-bottom: 5px;
+                spacing: 4px;
+                alignment: start;
+                zl := Text { text: Opz.zoom-full ? "Dimensione " + Opz.zoom + "% · di più non ci sta" : "Dimensione " + Opz.zoom + "%"; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                Rectangle { width: 6px; }
+                RoundButton { width: 30px; height: 30px; icon: Icons.minus; tooltip: "Più piccola"; clicked => { Opz.zoom-step(-1); } }
+                RoundButton { width: 30px; height: 30px; icon: Icons.plus; tooltip: "Più grande"; clicked => { Opz.zoom-step(1); } }
+                Rectangle {
+                    width: 50px;
+                    height: 30px;
+                    border-radius: 15px;
+                    background: Theme.button-on;
+                    Text { text: "100%"; color: Theme.button-on-text; font-size: 12px; font-weight: 600; }
+                    TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Opz.zoom-step(0); } }
+                }
+            }
+        }
+
+        // Short messages at the bottom
+        if root.toast != "": Rectangle {
+            x: (root.width - self.width) / 2;
+            y: root.height - 76px;
+            width: min(root.width - 40px, tt.preferred-width + 36px);
+            height: 40px;
+            border-radius: 20px;
+            background: Theme.dark ? #F4F4F5 : #18181B;
+            tt := Text { text: root.toast; color: Theme.dark ? #18181B : #FFFFFF; font-size: 13px; font-weight: 500; overflow: elide; }
+        }
+
+        // A hairline along the rounded edge, over everything, so the window
+        // stands out on a desktop of the same colour.
+        if root.rounded: Rectangle {
+            border-radius: root.corner;
+            border-width: 1px;
+            border-color: Theme.dark ? #FFFFFF24 : #14161F24;
+        }
     }
 }
