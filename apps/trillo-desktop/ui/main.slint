@@ -1126,6 +1126,8 @@ export component MainWindow inherits Window {
     // A newer Trillo downloaded and ready ("" when none).
     in property <string> update-version;
     callback apply-update();
+    // Minimize button (Rust: see chat.rs `minimize_now`).
+    callback minimize-window();
     // A photo opened large over the window (blob empty: none).
     in-out property <bool> viewer-open;
     in-out property <string> viewer-blob;
@@ -1419,7 +1421,7 @@ export component MainWindow inherits Window {
                         if root.own-frame: WindowButton {
                             icon: Icons.minimize;
                             label: "Riduci a icona";
-                            clicked => { root.minimized = true; }
+                            clicked => { root.minimize-window(); }
                         }
                         if root.own-frame: WindowButton {
                             icon: root.maximized ? Icons.restore : Icons.maximize;
