@@ -31,7 +31,8 @@ use crate::stickers::{self, Stickers};
 use crate::voice::{self, Voice};
 use crate::{
     Attachment, Cal, ChatItem, Colleague, Dev, Doc, LinkStrip, MainWindow, MessageItem,
-    MessageMenu, Opz, PaneData, PollOption, PollVoter, Reaction, SoundChoice, Stk, WidgetFile,
+    MessageMenu, Opz, PaneData, PollOption, PollVoter, Reaction, SoundChoice, Stk, TrilloEntry,
+    WidgetFile,
 };
 
 /// Most chats on screen at once.
@@ -45,6 +46,10 @@ struct Pane {
     chat: String,
     raw: Vec<Message>,
     model: Rc<VecModel<MessageItem>>,
+    /// The trilli of the chat: not in `raw`, they are counted on the bell.
+    trilli_raw: Vec<Message>,
+    /// The trilli of today, for the list under the bell.
+    trilli: Rc<VecModel<TrilloEntry>>,
     /// The message answered (or edited) and the banner text.
     reply: Option<(String, String)>,
     /// The banner is an edit of my own message, not a reply.
@@ -83,6 +88,9 @@ struct Ui {
     trillo_left_model: Rc<VecModel<i32>>,
     /// Redraws the trillo buttons while one is recharging.
     trillo_timer: slint::Timer,
+    /// The day the trilli under the bells were counted for: at midnight
+    /// they start again from zero.
+    trilli_day: chrono::NaiveDate,
     toast_timer: slint::Timer,
     /// Chat whose call is being prepared (token and key).
     pending_call: Option<String>,
@@ -208,6 +216,7 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             trillo_wait_model,
             trillo_left_model,
             trillo_timer: slint::Timer::default(),
+            trilli_day: Local::now().date_naive(),
             calendar: Calendar::new()
                 .remember_reminders(settings::data_dir().join("promemoria.txt")),
             toast_timer: slint::Timer::default(),
@@ -1070,6 +1079,12 @@ impl Ui {
 
     /// Every 20 seconds: reminders with a notification and the trillo sound.
     fn calendar_tick(&mut self) {
+        if self.trilli_day != Local::now().date_naive() {
+            self.trilli_day = Local::now().date_naive();
+            for i in 0..self.panes.len() {
+                self.fill_trilli(i);
+            }
+        }
         let due = self.with_cal(|c, w, ctx| c.tick(w, ctx));
         let quiet = self
             .users
@@ -1534,12 +1549,18 @@ impl Ui {
         }
     }
 
-    fn pane_header(&self, chat: &str, messages: ModelRc<MessageItem>) -> PaneData {
+    fn pane_header(
+        &self,
+        chat: &str,
+        messages: ModelRc<MessageItem>,
+        trilli: ModelRc<TrilloEntry>,
+    ) -> PaneData {
         let Some(c) = self.chats.iter().find(|c| c.id == chat) else {
             return PaneData {
                 chat_id: chat.into(),
                 title: "Chat".into(),
                 messages,
+                trilli,
                 active: true,
                 ..Default::default()
             };
@@ -1593,12 +1614,22 @@ impl Ui {
             team: c.kind == ChatKind::Team,
             active: c.active,
             messages,
+            trilli,
+            trillo_to: other
+                .filter(|_| !group)
+                .map(|u| first_name(&u.name))
+                .unwrap_or_default()
+                .into(),
         }
     }
 
     fn refresh_pane_headers(&self) {
         for (i, p) in self.panes.iter().enumerate() {
-            let data = self.pane_header(&p.chat, ModelRc::from(p.model.clone()));
+            let data = self.pane_header(
+                &p.chat,
+                ModelRc::from(p.model.clone()),
+                ModelRc::from(p.trilli.clone()),
+            );
             if self.pane_model.row_data(i).as_ref() != Some(&data) {
                 self.pane_model.set_row_data(i, data);
             }
@@ -2068,11 +2099,18 @@ impl Ui {
             return;
         }
         let model = Rc::new(VecModel::<MessageItem>::default());
-        let data = self.pane_header(chat, ModelRc::from(model.clone()));
+        let trilli = Rc::new(VecModel::<TrilloEntry>::default());
+        let data = self.pane_header(
+            chat,
+            ModelRc::from(model.clone()),
+            ModelRc::from(trilli.clone()),
+        );
         let pane = Pane {
             chat: chat.to_string(),
             raw: vec![],
             model,
+            trilli_raw: vec![],
+            trilli,
             reply: None,
             editing: false,
             link: None,
@@ -2585,6 +2623,10 @@ impl Ui {
     }
 
     fn set_messages(&mut self, chat: &str, messages: Vec<Message>, read_by_last: u32) {
+        // Trilli do not fill the chat: the bell counts those of today.
+        let (trilli, messages): (Vec<Message>, Vec<Message>) = messages
+            .into_iter()
+            .partition(|m| matches!(m.content.body, Body::Trillo));
         let rows = self.message_items(chat, &messages, read_by_last);
         // The stickers whose picture is not here yet are fetched: from the
         // disk, or from the server the first time. Photos too.
@@ -2614,9 +2656,62 @@ impl Ui {
         }
         for p in self.panes.iter_mut().filter(|p| p.chat == chat) {
             p.raw = messages.clone();
+            p.trilli_raw = trilli.clone();
             sync_model_by(&p.model, rows.clone(), same_message);
         }
+        for i in 0..self.panes.len() {
+            if self.panes[i].chat == chat {
+                self.fill_trilli(i);
+            }
+        }
         self.refresh_widgets();
+    }
+
+    /// The list under the bell of a pane: the trilli of today, the latest first.
+    fn fill_trilli(&self, pane: usize) {
+        let Some(p) = self.panes.get(pane) else {
+            return;
+        };
+        let group = self
+            .chats
+            .iter()
+            .find(|c| c.id == p.chat)
+            .is_some_and(|c| c.kind != ChatKind::Direct);
+        let today = Local::now().date_naive();
+        let entries: Vec<TrilloEntry> = p
+            .trilli_raw
+            .iter()
+            .rev()
+            .filter(|m| {
+                Local
+                    .timestamp_millis_opt(m.at)
+                    .single()
+                    .is_some_and(|d| d.date_naive() == today)
+            })
+            .map(|m| {
+                let mine = m.sender == self.me;
+                let text = if mine {
+                    "Hai mandato un trillo".to_string()
+                } else {
+                    let who = first_name(&self.name_of(&m.sender));
+                    if group {
+                        format!("{who} ha mandato un trillo")
+                    } else {
+                        format!("{who} ti ha mandato un trillo")
+                    }
+                };
+                TrilloEntry {
+                    mine,
+                    text: text.into(),
+                    time: clock(m.at).into(),
+                }
+            })
+            .collect();
+        let same = entries.len() == p.trilli.row_count()
+            && entries.iter().zip(p.trilli.iter()).all(|(a, b)| *a == b);
+        if !same {
+            p.trilli.set_vec(entries);
+        }
     }
 
     /// A profile photo arrived: the bubbles of its owner show it.
@@ -3390,6 +3485,11 @@ pub fn short_time(ms: i64) -> String {
             .into(),
         _ => t.format("%d/%m/%y").to_string(),
     }
+}
+
+/// "Mattia" for "Mattia Patruno".
+fn first_name(name: &str) -> String {
+    name.split_whitespace().next().unwrap_or(name).to_string()
 }
 
 fn clock(ms: i64) -> String {
