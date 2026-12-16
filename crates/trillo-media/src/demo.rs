@@ -29,7 +29,8 @@ struct DemoState {
 }
 
 /// Starts the demo call. Events go to `sink`; commands come through the handle.
-pub fn start(sink: EventSink) -> CallHandle {
+/// The webcam is opened only when `camera` is on.
+pub fn start(sink: EventSink, camera: bool) -> CallHandle {
     let state = Arc::new(Mutex::new(DemoState::default()));
     sink(CallEvent::Connected);
 
@@ -62,7 +63,9 @@ pub fn start(sink: EventSink) -> CallHandle {
             participant: "dario".into(),
             muted: true,
         });
-        st.local_video = local_camera(&sink);
+        if camera {
+            st.local_video = local_camera(&sink);
+        }
         st.speaker_thread_stop = Some(start_speaker_rotation(sink.clone()));
     }
 

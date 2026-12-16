@@ -48,6 +48,9 @@ pub struct ConnectOptions {
     pub token: String,
     /// Frame encryption key shared by everybody in the call (32 bytes).
     pub e2ee_key: Option<Vec<u8>>,
+    /// Whether the webcam starts on. When off it is not opened at all until
+    /// [`CallCommand::SetCamera`]`(true)`.
+    pub camera: bool,
 }
 
 /// Remote videos are converted at most this often, to spare the CPU.
@@ -178,7 +181,11 @@ async fn run(
         None => None,
     };
 
-    let mut camera = publish_camera(&room, &sink).await;
+    let mut camera = if options.camera {
+        publish_camera(&room, &sink).await
+    } else {
+        None
+    };
     let mut screen: Option<ScreenPublication> = None;
     let mut remote_videos: HashMap<TrackSid, tokio::task::JoinHandle<()>> = HashMap::new();
 
@@ -209,8 +216,11 @@ async fn run(
                         }
                     }
                     Some(CallCommand::SetCamera(false)) => {
-                        if let Some(cam) = camera.take() {
-                            let _ = room.local_participant().unpublish_track(&cam.sid).await;
+                        if let Some(CameraPublication { sid, _capture: capture }) = camera.take() {
+                            // Stop the webcam first, so no frame arrives
+                            // after VideoEnded and freezes on the tile.
+                            drop(capture);
+                            let _ = room.local_participant().unpublish_track(&sid).await;
                             sink(CallEvent::VideoEnded { participant: LOCAL_ID.into(), kind: VideoKind::Camera });
                         }
                     }
