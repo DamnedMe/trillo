@@ -63,6 +63,13 @@ pub struct Settings {
     /// `zoom.rs`).
     #[serde(default = "hundred")]
     pub zoom: i32,
+    /// Closing the window leaves Trillo running in the icon next to the
+    /// clock, where messages, trilli and calls still arrive (see `tray.rs`).
+    #[serde(default = "yes")]
+    pub keep_running: bool,
+    /// The note saying that Trillo is still there was shown once already.
+    #[serde(default)]
+    pub tray_told: bool,
     /// What AI agents may do through the local MCP server (Impostazioni >
     /// Agenti), with the secret they connect with.
     #[serde(default)]
@@ -101,6 +108,8 @@ impl Settings {
             open_other: String::new(),
             widgets: crate::widgets::default_names(),
             zoom: 100,
+            keep_running: true,
+            tray_told: false,
             agenti: trillo_mcp::Policy::default(),
         }
     }
@@ -239,6 +248,8 @@ mod tests {
             open_other: "/usr/bin/libreoffice".into(),
             widgets: vec!["team".into()],
             zoom: 125,
+            keep_running: false,
+            tray_told: true,
             agenti: trillo_mcp::Policy {
                 enabled: true,
                 token: "abc".into(),

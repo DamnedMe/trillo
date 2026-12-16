@@ -1,0 +1,27 @@
+// The icon next to the clock while Trillo runs: it stays when the window is
+// closed, so messages, trilli and calls still arrive (see tray.rs). A dot
+// on it says something is waiting to be read.
+
+export component TrayIcon inherits SystemTrayIcon {
+    in property <bool> unread;
+    in property <string> hint: "Trillo";
+    callback open();
+    callback quit();
+
+    icon: root.unread ? @image-url("../assets/tray-unread.png") : @image-url("../assets/tray.png");
+    tooltip: root.hint;
+    title: "Trillo";
+    clicked => { root.open(); }
+
+    Menu {
+        MenuItem {
+            title: "Apri Trillo";
+            activated => { root.open(); }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: "Esci da Trillo";
+            activated => { root.quit(); }
+        }
+    }
+}

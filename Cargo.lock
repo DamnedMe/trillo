@@ -9052,6 +9052,7 @@ dependencies = [
  "dirs",
  "ed25519-dalek",
  "image",
+ "libc",
  "notify-rust",
  "pdf-extract",
  "qrcode",

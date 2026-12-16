@@ -74,6 +74,9 @@ Dall'ultima esecuzione della [CI](../../actions) (o dalla pagina dei rilasci, pe
 Non servono permessi di amministratore: Trillo si installa nella cartella dell'utente, con la voce nel menu,
 l'icona sul desktop e l'avvio automatico (si possono togliere). Poi Trillo si aggiorna da solo: quando esce una
 versione la scarica e mostra "Aggiorna a…" in alto; un clic, o il prossimo avvio, e riparte aggiornato.
+Chiudendo la finestra Trillo resta attivo nell'icona vicino all'orologio e continua a ricevere messaggi, trilli
+e chiamate; per chiuderlo del tutto: tasto destro sull'icona, "Esci da Trillo" (si cambia in Impostazioni >
+Avvio e chiusura, dettagli in [ADR 021](docs/adr/021-resta-attivo.md)).
 Per disinstallare: "App installate" su Windows, oppure il clic destro sulla voce di Trillo nel menu di KDE.
 Dettagli in [ADR 009](docs/adr/009-installer.md).
 

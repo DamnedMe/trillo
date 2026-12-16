@@ -14,6 +14,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod attach;
+mod autostart;
 mod calendar;
 mod call;
 mod chat;
@@ -25,6 +26,7 @@ mod emoji_font;
 mod engine;
 mod files;
 mod identity;
+mod instance;
 mod links;
 mod media;
 mod notify;
@@ -34,6 +36,7 @@ mod picker;
 mod settings;
 mod setup;
 mod stickers;
+mod tray;
 mod update;
 mod voice;
 mod widgets;
@@ -68,18 +71,24 @@ fn select_backend() {
 /// rounder than the 8 px Windows 11 gives. So Windows must neither round it
 /// nor draw its shadow there, which follows the square window and would show
 /// past our corners. Only this window: the others keep their system frame
-/// and what `select_backend` gives them. Called on its resizes; done once.
+/// and what `select_backend` gives them. Called on its resizes; done once
+/// for each system window.
 pub fn own_corners(window: &slint::Window) {
     #[cfg(windows)]
     {
         use slint::winit_030::WinitWindowAccessor;
         use slint::winit_030::winit::platform::windows::{CornerPreference, WindowExtWindows};
-        static DONE: std::sync::Once = std::sync::Once::new();
-        DONE.call_once(|| {
-            window.with_winit_window(|w| {
+        use slint::winit_030::winit::window::WindowId;
+        // Once per system window: closing into the icon next to the clock
+        // destroys it, and opening again makes a new one.
+        static DONE: std::sync::Mutex<Option<WindowId>> = std::sync::Mutex::new(None);
+        window.with_winit_window(|w| {
+            let mut done = DONE.lock().unwrap_or_else(|e| e.into_inner());
+            if *done != Some(w.id()) {
+                *done = Some(w.id());
                 w.set_undecorated_shadow(false);
                 w.set_corner_preference(CornerPreference::DoNotRound);
-            });
+            }
         });
     }
     #[cfg(not(windows))]
@@ -94,6 +103,11 @@ fn main() -> anyhow::Result<()> {
     // Two rustls providers are compiled in (ureq brings aws-lc-rs, LiveKit's
     // TLS brings ring): without a choice the first TLS connection that asks
     // for the default (the live socket, a call) panics.
+    // A hidden window is destroyed, not only hidden (Wayland always does
+    // this): closed into the icon next to the clock, Trillo keeps no drawing
+    // surface and draws nothing (see `tray.rs`). Before any other thread.
+    // SAFETY: no other thread runs yet.
+    unsafe { std::env::set_var("SLINT_DESTROY_WINDOW_ON_HIDE", "1") };
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     emoji_font::install();
     tracing_subscriber::fmt()
@@ -103,14 +117,36 @@ fn main() -> anyhow::Result<()> {
         .init();
     select_backend();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    // Started with the computer (the installer's autostart): open in the
-    // background, ready for messages and trilli.
+    // Started with the computer (autostart): open in the background, in the
+    // icon next to the clock, ready for messages and trilli.
     let minimized = args.iter().any(|a| a == "--minimized");
     args.retain(|a| a != "--minimized");
     identity::set_process();
     let dark = args.iter().any(|a| a == "--dark");
     let saved = settings::load();
 
+    // The usual start (no options): one Trillo at a time. Another one
+    // running is asked for its window, and this one ends.
+    let _instance = if args.is_empty() {
+        let woken = || {
+            let _ = slint::invoke_from_event_loop(chat::bring_back);
+        };
+        match instance::claim(&settings::data_dir(), woken) {
+            instance::Claim::First(held) => Some(held),
+            instance::Claim::Woken => return Ok(()),
+            instance::Claim::Busy => {
+                tracing::warn!("un altro Trillo è aperto ma non risponde");
+                return Ok(());
+            }
+        }
+    } else {
+        None
+    };
+
+    // Calls started from options end with their window; everything else
+    // ends when asked (the main window can close into the icon next to the
+    // clock and keep Trillo running: see `chat::quit_if_idle`).
+    let mut until_quit = true;
     if args.iter().any(|a| a == "--setup") {
         let editing = saved.is_some();
         setup::open(
@@ -126,21 +162,29 @@ fn main() -> anyhow::Result<()> {
             }
         };
         call::open(config)?;
+        until_quit = false;
     } else if let Some(saved) = saved {
         // A release downloaded last time: the installer takes over and
         // starts the new version.
         if update::apply_at_start(minimized) {
             return Ok(());
         }
-        chat::open(saved)?;
-        if minimized {
+        // With the computer: straight into the icon next to the clock, or,
+        // when Trillo should not stay running, minimized as before.
+        let in_tray = minimized && saved.keep_running;
+        chat::open(saved, !in_tray)?;
+        if minimized && !in_tray {
             chat::minimize();
         }
     } else {
         setup::open(settings::Settings::first_start(dark), false)?;
     }
 
-    slint::run_event_loop()?;
+    if until_quit {
+        slint::run_event_loop_until_quit()?;
+    } else {
+        slint::run_event_loop()?;
+    }
     call::shutdown();
     chat::shutdown();
     Ok(())
