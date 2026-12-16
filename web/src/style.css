@@ -1791,6 +1791,186 @@ a.button {
   }
 }
 
+/* The trilli of today: a magenta dot with the count, on the bell's corner. */
+.nudge-count {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  min-width: 20px;
+  height: 20px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 2px solid var(--solid);
+  background: var(--nudge);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  animation: nudge-count 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+@keyframes nudge-count {
+  0% {
+    transform: scale(0.6);
+  }
+  60% {
+    transform: scale(1.2);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+.trilli {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 6px 6px;
+}
+
+.trilli-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.trilli-head h2 {
+  flex: 1;
+  margin: 0;
+  font-family: var(--display);
+  font-size: 20px;
+}
+
+.trilli-head span,
+.trilli-none {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.trilli-none {
+  margin: 2px;
+  font-size: 14px;
+}
+
+.trilli-counts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.trilli-counts div {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 14px;
+  border-radius: 18px;
+  background: rgba(127, 127, 127, 0.12);
+}
+
+.trilli-counts div.in {
+  background: var(--nudge-soft);
+  color: var(--nudge-text);
+}
+
+.trilli-counts b {
+  font-family: var(--display);
+  font-size: 24px;
+}
+
+.trilli-counts span {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.trilli-counts div:not(.in) span {
+  color: var(--muted);
+}
+
+.trilli-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 40vh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: none;
+}
+
+.trilli-list::-webkit-scrollbar {
+  display: none;
+}
+
+.trilli-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 2px;
+  font-size: 14px;
+}
+
+.trilli-arrow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: rgba(127, 127, 127, 0.12);
+  color: var(--muted);
+}
+
+.trilli-list li.in .trilli-arrow {
+  background: var(--nudge-soft);
+  color: var(--nudge-text);
+}
+
+.trilli-arrow svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.trilli-who {
+  flex: 1;
+  min-width: 0;
+}
+
+.trilli-list time {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.trilli-send {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 50px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--nudge);
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.trilli-send:disabled {
+  background: rgba(127, 127, 127, 0.16);
+  color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nudge-count {
+    animation: none;
+  }
+}
+
 .conversation .bar {
   position: absolute;
   left: 10px;

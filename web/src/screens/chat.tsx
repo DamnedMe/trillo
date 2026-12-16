@@ -32,7 +32,6 @@ const MOST_OPTIONS = 8;
 type Item =
   | { kind: 'day'; key: string; label: string }
   | { kind: 'line'; key: string; text: string }
-  | { kind: 'trillo'; key: string; text: string }
   | ({ kind: 'bubble'; key: string } & BubbleItem);
 
 /** What lies over the conversation, if anything does. */
@@ -44,16 +43,16 @@ type Over =
   | { kind: 'call' }
   | { kind: 'profile' }
   | { kind: 'poll' }
-  | { kind: 'event' };
+  | { kind: 'event' }
+  | { kind: 'trilli' };
 
 function firstName(name: string): string {
   return name.split(/\s+/u)[0] ?? name;
 }
 
 /** The messages as the rows to draw: days, turns, lines of the system. */
-function rows(messages: Message[], state: State, group: boolean): Item[] {
+function rows(messages: Message[], state: State): Item[] {
   const me = state.account?.user_id;
-  const name = (id: string) => state.users.find((user) => user.id === id)?.name ?? 'Qualcuno';
   const items: Item[] = [];
   // The message before, while it belongs to the turn that may go on.
   let previous: Message | undefined;
@@ -71,14 +70,8 @@ function rows(messages: Message[], state: State, group: boolean): Item[] {
       previous = undefined;
       continue;
     }
-    if (message.content.type === 'trillo') {
-      const text = mine
-        ? 'Hai mandato un trillo'
-        : `${firstName(name(message.sender))} ${group ? 'ha' : 'ti ha'} mandato un trillo`;
-      items.push({ kind: 'trillo', key, text: `${text} · ${clock(message.at)}` });
-      previous = undefined;
-      continue;
-    }
+    // Trilli do not fill the chat: they are counted by the bell, a day at a time.
+    if (message.content.type === 'trillo') continue;
     const sameTurn =
       previous !== undefined && previous.sender === message.sender && message.at - previous.at < SAME_TURN_MS;
     const before = items[items.length - 1];
@@ -158,7 +151,9 @@ export function Conversation({
   const player = usePlayer(session, setFailure);
 
   const messages = open?.messages ?? [];
-  const items = useMemo(() => rows(messages, state, group), [open?.messages, state, group]);
+  const items = useMemo(() => rows(messages, state), [open?.messages, state]);
+  const today = useToday();
+  const trilli = useMemo(() => todaysTrilli(messages, today), [open?.messages, today]);
 
   // The list is laid out from the bottom: zero is the latest message.
   const toLatest = () => scroller.current?.scrollTo({ top: 0 });
@@ -329,13 +324,6 @@ export function Conversation({
                     {item.text}
                   </p>
                 );
-              case 'trillo':
-                return (
-                  <div key={item.key} class="nudge msg">
-                    <Icon name="bell" size={14} stroke={2.2} />
-                    <span>{item.text}</span>
-                  </div>
-                );
               case 'bubble':
                 return (
                   <Bubble
@@ -406,7 +394,12 @@ export function Conversation({
           </button>
         )}
         {chat && canWrite && (
-          <NudgeButton last={chat.my_trillo_at} busy={sending} onPress={() => void trillo()} />
+          <NudgeButton
+            last={chat.my_trillo_at}
+            busy={sending}
+            count={trilli.length}
+            onPress={() => setOver({ kind: 'trilli' })}
+          />
         )}
       </header>
 
@@ -692,6 +685,20 @@ export function Conversation({
               )}
             </div>
           )}
+          {over.kind === 'trilli' && chat && (
+            <TrilliToday
+              trilli={trilli}
+              me={me}
+              name={(id) => firstName(state.users.find((user) => user.id === id)?.name ?? 'Qualcuno')}
+              other={group ? undefined : firstName(chat.title)}
+              last={chat.my_trillo_at}
+              busy={sending}
+              send={() => {
+                close();
+                void trillo();
+              }}
+            />
+          )}
           {over.kind === 'poll' && (
             <PollForm
               create={async (question, options, multiple) => {
@@ -726,6 +733,7 @@ const SHEET_TITLES: Record<Over['kind'], string> = {
   profile: 'Profilo',
   poll: 'Nuovo sondaggio',
   event: 'Programma riunione',
+  trilli: 'Trilli di oggi',
 };
 
 // ---- what can be done with a message --------------------------------------------
@@ -1017,7 +1025,18 @@ function secondsLabel(ms: number): string {
  * fills around a quieter bell (a CSS animation, so nothing ticks while it
  * runs) and the bell comes back with a little bounce when it is full.
  */
-function NudgeButton({ last, busy, onPress }: { last: number | null; busy: boolean; onPress: () => void }) {
+function NudgeButton({
+  last,
+  busy,
+  count,
+  onPress,
+}: {
+  last: number | null;
+  busy: boolean;
+  /** The trilli of today in this chat, sent and received: a dot on the bell. */
+  count: number;
+  onPress: () => void;
+}) {
   const [now, setNow] = useState(() => Date.now());
   // The ring is set once per trillo: re-rendering it with a new duration
   // would make the running animation jump.
@@ -1033,7 +1052,9 @@ function NudgeButton({ last, busy, onPress }: { last: number | null; busy: boole
     return () => clearTimeout(timer);
   }, [now, last, left]);
   const resting = left > 0;
-  const label = resting ? `Trillo in ricarica, pronto tra ${secondsLabel(left)}` : 'Manda un trillo';
+  const label =
+    (count === 0 ? 'Trilli di oggi: nessuno' : count === 1 ? 'Trilli di oggi: 1' : `Trilli di oggi: ${count}`) +
+    (resting ? `. Il prossimo tra ${secondsLabel(left)}` : '');
   return (
     <button
       type="button"
@@ -1058,7 +1079,109 @@ function NudgeButton({ last, busy, onPress }: { last: number | null; busy: boole
         </svg>
       )}
       <Icon name="bell" size={resting ? 15 : 19} stroke={2.2} />
+      {count > 0 && (
+        <span key={count} class="nudge-count" aria-hidden="true">
+          {count > 99 ? '99+' : count}
+        </span>
+      )}
     </button>
+  );
+}
+
+/** Today, as the start of the day: it changes at midnight, and the counter starts again. */
+function useToday(): number {
+  const startOfToday = () => new Date(new Date().setHours(0, 0, 0, 0)).getTime();
+  const [today, setToday] = useState(startOfToday);
+  useEffect(() => {
+    const midnight = new Date(today).setDate(new Date(today).getDate() + 1);
+    // A phone asleep at midnight is caught when it wakes.
+    const timer = setTimeout(() => setToday(startOfToday()), Math.max(1000, midnight - Date.now()));
+    const wake = () => setToday((was) => (startOfToday() !== was ? startOfToday() : was));
+    document.addEventListener('visibilitychange', wake);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', wake);
+    };
+  }, [today]);
+  return today;
+}
+
+/** The trilli of today in a chat, the latest first. */
+function todaysTrilli(messages: Message[], today: number): Message[] {
+  return messages.filter((m) => m.content.type === 'trillo' && m.at >= today).reverse();
+}
+
+/** The sheet of the bell: who sent a trillo today, and the button to send one. */
+function TrilliToday({
+  trilli,
+  me,
+  name,
+  other,
+  last,
+  busy,
+  send,
+}: {
+  trilli: Message[];
+  me: string | undefined;
+  name: (id: string) => string;
+  /** The other person of a chat for two; none in a group. */
+  other: string | undefined;
+  last: number | null;
+  busy: boolean;
+  send: () => void;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  const left = trilloLeft(last, now);
+  useEffect(() => {
+    if (left <= 0) return;
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(left, 1000));
+    return () => clearTimeout(timer);
+  }, [now, left]);
+  const mine = trilli.filter((m) => m.sender === me).length;
+  const theirs = trilli.length - mine;
+  return (
+    <div class="trilli">
+      <div class="trilli-head">
+        <h2>Trilli di oggi</h2>
+        <span>si azzera a mezzanotte</span>
+      </div>
+      <div class="trilli-counts">
+        <div class="in">
+          <b>{theirs}</b>
+          <span>{other ? `da ${other}` : 'ricevuti'}</span>
+        </div>
+        <div>
+          <b>{mine}</b>
+          <span>mandati da te</span>
+        </div>
+      </div>
+      {trilli.length === 0 ? (
+        <p class="trilli-none">Nessun trillo oggi.</p>
+      ) : (
+        <ul class="trilli-list">
+          {trilli.map((m) => {
+            const out = m.sender === me;
+            return (
+              <li key={m.content.id} class={out ? 'out' : 'in'}>
+                <span class="trilli-arrow" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="14" height="14">
+                    <path d={out ? 'M7 17L17 7M9 7h8v8' : 'M17 7L7 17M7 9v8h8'} />
+                  </svg>
+                </span>
+                <span class="trilli-who">
+                  {out ? 'Hai mandato un trillo' : `${name(m.sender)} ${other ? 'ti ha' : 'ha'} mandato un trillo`}
+                </span>
+                <time>{clock(m.at)}</time>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <button type="button" class="trilli-send press" disabled={busy || left > 0} onClick={send}>
+        <Icon name="bell" size={18} stroke={2.2} />
+        {left > 0 ? `Il prossimo tra ${secondsLabel(left)}` : other ? `Manda un trillo a ${other}` : 'Manda un trillo'}
+      </button>
+    </div>
   );
 }
 

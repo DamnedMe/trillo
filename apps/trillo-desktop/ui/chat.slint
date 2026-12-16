@@ -148,6 +148,13 @@ export global VoiceState {
     in-out property <[float]> meter;
 }
 
+// One trillo of today, in the list under the bell.
+export struct TrilloEntry {
+    mine: bool,
+    text: string,
+    time: string,
+}
+
 export struct PaneData {
     chat-id: string,
     title: string,
@@ -165,6 +172,12 @@ export struct PaneData {
     team: bool,
     active: bool,
     messages: [MessageItem],
+    // The trilli of today, sent and received, the latest first: they are
+    // counted on the bell instead of filling the chat.
+    trilli: [TrilloEntry],
+    // The first name of the other person of a chat for two, for the
+    // button under the bell; empty in a group.
+    trillo-to: string,
 }
 
 export struct Colleague {
