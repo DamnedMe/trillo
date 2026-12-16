@@ -415,7 +415,10 @@ fn wire_drop(w: &MainWindow) {
             with_ui(f);
         });
     }
-    w.window().on_winit_window_event(|_, event| {
+    w.window().on_winit_window_event(|window, event| {
+        if matches!(event, WindowEvent::Resized(_)) {
+            crate::own_corners(window);
+        }
         match crate::zoom::look(event) {
             crate::zoom::Asked::Step(dir) => {
                 later(move |ui| ui.zoom_step(dir, true));
