@@ -1072,8 +1072,6 @@ export component MainWindow inherits Window {
     in property <MessageItem> widget-poll;
     in property <bool> has-widget-poll;
     in property <[WidgetFile]> widget-files;
-    // How many files the chat has in all (the widget shows the latest).
-    in property <int> widget-files-total;
 
     in-out property <int> section: 0;
     in-out property <bool> list-open: true;
@@ -1801,7 +1799,7 @@ export component MainWindow inherits Window {
                                     alignment: center;
                                     spacing: 8px;
                                     Icon { y: 12px; name: Icons.search; width: 16px; height: 16px; stroke: Theme.text; }
-                                    Text { text: root.widget-files-total > 0 ? "Cerca tra tutti i \{root.widget-files-total} file" : "Cerca tra i file"; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                                    Text { text: "Cerca tra tutti i file"; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
                                 }
                                 fs := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Fil.start(); } }
                             }

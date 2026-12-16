@@ -289,21 +289,23 @@ export component FilesPanel inherits Rectangle {
             Rectangle {
                 vertical-stretch: 1;
                 // Scrolls with no bar; the edge fades under the last row.
-                Flickable {
-                    content-height: rows.preferred-height;
+                list := Flickable {
+                    viewport-height: rows.preferred-height;
+                    // New results start from the top.
+                    property <[FoundFile]> shown: Fil.results;
+                    changed shown => { self.viewport-y = 0; }
                     rows := VerticalLayout {
-                        width: parent.width;
-                        height: max(self.preferred-height, parent.height);
+                        y: 0;
+                        width: list.width;
                         alignment: start;
                         spacing: 2px;
                         padding-bottom: 28px;
-                        for f in Fil.results: row := Rectangle {
-                            height: line.preferred-height;
+                        for f in Fil.results: Rectangle {
                             border-radius: 16px;
                             background: rt.has-hover ? Theme.card2-hover : transparent;
                             animate background { duration: Theme.quick; }
                             rt := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Fil.open-file(f.id); } }
-                            line := HorizontalLayout {
+                            HorizontalLayout {
                                 padding: 8px;
                                 spacing: 12px;
                                 VerticalLayout {
@@ -326,12 +328,13 @@ export component FilesPanel inherits Rectangle {
                                         Text { text: f.meta; color: Theme.muted; font-size: 11px; overflow: elide; horizontal-stretch: 1; }
                                     }
                                     if f.inside: Rectangle {
-                                        height: snip.preferred-height + 10px;
                                         border-radius: 10px;
                                         background: Theme.card2;
-                                        snip := HorizontalLayout {
-                                            x: 8px;
-                                            width: parent.width - 16px;
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            padding-top: 5px;
+                                            padding-bottom: 5px;
                                             spacing: 4px;
                                             Text { text: "Dentro, " + f.in-place + ":"; color: Theme.muted; font-size: 11.5px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 0; }
                                             Marked { pre: f.in-pre; hit: f.in-hit; post: f.in-post; size: 11.5px; ink: Theme.muted; }
@@ -384,7 +387,7 @@ export component FilesPanel inherits Rectangle {
             clip: true;
             TouchArea {}
             Flickable {
-                content-height: people.preferred-height;
+                viewport-height: people.preferred-height;
                 people := VerticalLayout {
                     padding: 6px;
                     PersonRow { id: ""; name: "Chiunque"; picked => { root.people-open = false; } }
