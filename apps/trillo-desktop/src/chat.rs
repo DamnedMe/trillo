@@ -37,6 +37,8 @@ use crate::{
     Reaction, SoundChoice, Stk, TrilloEntry, WidgetFile, WidgetLink,
 };
 
+#[path = "agents.rs"]
+mod agents;
 #[path = "calls.rs"]
 mod calls;
 
@@ -150,6 +152,8 @@ struct Ui {
     widget_timer: slint::Timer,
     /// The search over the files of a chat.
     file_search: FileSearch,
+    /// The agents' server (MCP) and what agents propose.
+    agents: agents::Agents,
 }
 
 /// The panel that searches the files of a chat (files.rs, global `Fil`).
@@ -241,6 +245,7 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
     let media = Media::new(&window, |loaded| post(move |ui| ui.photo_loaded(loaded)));
     let docs = Documents::new(&window, |ready| post(move |ui| ui.docs.ready(ready)));
     let voice = Voice::new(&window);
+    let agents = agents::Agents::new(&window, settings.agenti.clone());
     window.show()?;
     if zoom != 100 {
         let w = window.as_weak();
@@ -303,9 +308,16 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             widget_heights: vec![],
             widget_timer: slint::Timer::default(),
             file_search: FileSearch::default(),
+            agents,
         })
     });
     with_ui(|ui| {
+        let policy = ui.agents.apply(ui.settings.agenti.clone());
+        if policy != ui.settings.agenti {
+            ui.settings.agenti = policy;
+            ui.save_settings();
+        }
+        ui.refresh_agent_settings();
         ui.calendar.start(|| {
             with_ui(Ui::calendar_tick);
         });
@@ -359,6 +371,7 @@ fn minimize_now(window: &slint::Window) {
 
 pub fn shutdown() {
     with_ui(|ui| {
+        ui.agents.set_engine(None);
         if let Some(engine) = ui.engine.take() {
             let _ = engine.send(Command::Quit);
         }
@@ -374,6 +387,7 @@ fn connect() {
             team_secret: ui.settings.team_secret.clone(),
             name: ui.settings.name.clone(),
             device_name: settings::device_name(),
+            agent: Some(ui.agents.hub.clone()),
         }
     }) else {
         return;
@@ -383,7 +397,10 @@ fn connect() {
             with_ui(|ui| ui.on_event(event));
         });
     });
-    with_ui(|ui| ui.engine = Some(tx));
+    with_ui(|ui| {
+        ui.agents.set_engine(Some(tx.clone()));
+        ui.engine = Some(tx);
+    });
 }
 
 fn command(cmd: Command) {
@@ -491,6 +508,7 @@ fn wire(w: &MainWindow) {
         });
     });
     wire_settings(w);
+    agents::wire(w);
     w.on_search(|text| {
         with_ui(|ui| {
             ui.search = text.to_string();
@@ -1475,6 +1493,9 @@ impl Ui {
             Event::Calls(records) => self.set_calls(records),
             Event::Chats(chats) => {
                 self.chats = chats;
+                if self.window.global::<Opz>().get_open() {
+                    self.refresh_agent_settings();
+                }
                 self.refresh_calls();
                 self.drop_missing_panes();
                 self.refresh_trillo();
@@ -1978,6 +1999,7 @@ impl Ui {
         self.refresh_trillo();
         self.refresh_attachments();
         self.refresh_links();
+        self.refresh_agent_cards();
     }
 
     // ---- link previews --------------------------------------------------------

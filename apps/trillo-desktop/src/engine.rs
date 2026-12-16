@@ -47,6 +47,18 @@ impl std::fmt::Debug for TextSink {
     }
 }
 
+/// Work of the agents' server; `writes` when it may change chats.
+pub struct AgentJob {
+    pub job: trillo_mcp::Job,
+    pub writes: bool,
+}
+
+impl std::fmt::Debug for AgentJob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "AgentJob {{ writes: {} }}", self.writes)
+    }
+}
+
 /// What the window asks for.
 #[derive(Debug)]
 pub enum Command {
@@ -232,6 +244,8 @@ pub enum Command {
     /// The dialog was closed: a request still open is given up.
     LinkStop,
     Sync,
+    /// Work of the agents' server (trillo-mcp) with the client.
+    Agent(AgentJob),
     /// Where automatic updates stand (from the updater's own thread).
     UpdateStatus(crate::update::Status),
     Quit,
@@ -389,6 +403,8 @@ pub struct Start {
     pub team_secret: String,
     pub name: String,
     pub device_name: String,
+    /// The agents' server, told of news after every change.
+    pub agent: Option<std::sync::Arc<trillo_mcp::Hub>>,
 }
 
 /// Starts the engine. `emit` is called on the engine thread.
@@ -462,6 +478,7 @@ fn run(start: Start, rx: Receiver<Command>, tx: Sender<Command>, emit: &dyn Fn(E
             (now - 7 * DAY_MS, now + 42 * DAY_MS)
         },
         calls: true,
+        agent: start.agent.clone(),
     };
     // Start from the local archive, then catch up.
     if let Err(e) = engine.client.refresh_users() {
@@ -506,6 +523,7 @@ struct Engine<'a> {
     calendar: (i64, i64),
     /// The call history changed since it was last sent.
     calls: bool,
+    agent: Option<std::sync::Arc<trillo_mcp::Hub>>,
 }
 
 const DAY_MS: i64 = 24 * 3600 * 1000;
@@ -595,6 +613,7 @@ impl Engine<'_> {
                 | Command::LinkStart
                 | Command::LinkTick
                 | Command::LinkStop
+                | Command::Agent(AgentJob { writes: false, .. })
         );
         let result: Result<(), String> = match cmd {
             Command::Show(chats) => {
@@ -990,6 +1009,10 @@ impl Engine<'_> {
                 self.link_stop();
                 Ok(())
             }
+            Command::Agent(AgentJob { job, .. }) => {
+                job(self.client);
+                Ok(())
+            }
             Command::Sync | Command::Quit => Ok(()),
         };
         if let Err(e) = result {
@@ -997,6 +1020,8 @@ impl Engine<'_> {
         }
         if changes {
             self.publish(false);
+        } else if let Some(agent) = &self.agent {
+            agent.scan(self.client);
         }
     }
 
@@ -1259,6 +1284,9 @@ impl Engine<'_> {
                     read_by_last,
                 });
             }
+        }
+        if let Some(agent) = &self.agent {
+            agent.scan(self.client);
         }
     }
 }

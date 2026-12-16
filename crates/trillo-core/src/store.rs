@@ -236,6 +236,26 @@ pub struct PollTally {
     pub who: Vec<String>,
 }
 
+/// A row of `SELECT chat_id, id, seq, sender, at, body, edited, deleted`.
+fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
+    let body: String = r.get(5)?;
+    Ok(Message {
+        chat_id: r.get(0)?,
+        content: serde_json::from_str(&body).unwrap_or(Content {
+            id: r.get(1)?,
+            body: Body::Unsupported,
+        }),
+        seq: r.get::<_, i64>(2)? as u64,
+        sender: r.get(3)?,
+        at: r.get(4)?,
+        edited: r.get::<_, i64>(6)? != 0,
+        deleted: r.get::<_, i64>(7)? != 0,
+        reactions: vec![],
+        tally: None,
+        event: None,
+    })
+}
+
 pub struct Store {
     db: Connection,
 }
@@ -1087,6 +1107,118 @@ impl Store {
             }
         }
         Ok(out)
+    }
+
+    /// One message of a chat by its id, with its reactions, votes and
+    /// event (for the agent server).
+    pub fn message(&self, chat: &str, id: &str, me: &str) -> StoreResult<Option<Message>> {
+        let found = self
+            .db
+            .query_row(
+                "SELECT chat_id, id, seq, sender, at, body, edited, deleted FROM messages \
+                 WHERE chat_id = ?1 AND id = ?2",
+                params![chat, id],
+                message_row,
+            )
+            .optional()?;
+        found.map(|m| self.complete_message(m, me)).transpose()
+    }
+
+    /// The newest messages across `chats`, newest first, sent at or after
+    /// `since_ms` and before the message `(at, seq)` when given (to page).
+    /// Messages deleted by their sender are left out.
+    pub fn recent(
+        &self,
+        chats: &[String],
+        since_ms: i64,
+        before: Option<(i64, u64)>,
+        limit: u32,
+        me: &str,
+    ) -> StoreResult<Vec<Message>> {
+        if chats.is_empty() {
+            return Ok(vec![]);
+        }
+        let (before_at, before_seq) = before
+            .map(|(at, seq)| (at, seq as i64))
+            .unwrap_or((i64::MAX, i64::MAX));
+        let list = serde_json::to_string(chats).unwrap_or_default();
+        let mut stmt = self.db.prepare(
+            "SELECT chat_id, id, seq, sender, at, body, edited, deleted FROM messages \
+             WHERE chat_id IN (SELECT value FROM json_each(?1)) AND deleted = 0 AND at >= ?2 \
+             AND (at < ?3 OR (at = ?3 AND seq < ?4)) \
+             ORDER BY at DESC, seq DESC LIMIT ?5",
+        )?;
+        let rows: Vec<Message> = stmt
+            .query_map(
+                params![list, since_ms, before_at, before_seq, limit as i64],
+                message_row,
+            )?
+            .collect::<StoreResult<_>>()?;
+        rows.into_iter()
+            .map(|m| self.complete_message(m, me))
+            .collect()
+    }
+
+    /// Messages of `chats` whose stored text holds every one of `words`
+    /// (case does not matter for plain letters), newest first. The caller
+    /// checks the words again on the readable text: this is the coarse
+    /// pass that SQLite does.
+    pub fn search(
+        &self,
+        chats: &[String],
+        words: &[String],
+        limit: u32,
+        me: &str,
+    ) -> StoreResult<Vec<Message>> {
+        if chats.is_empty() {
+            return Ok(vec![]);
+        }
+        let list = serde_json::to_string(chats).unwrap_or_default();
+        let mut sql = String::from(
+            "SELECT chat_id, id, seq, sender, at, body, edited, deleted FROM messages \
+             WHERE chat_id IN (SELECT value FROM json_each(?1)) AND deleted = 0",
+        );
+        let patterns: Vec<String> = words
+            .iter()
+            .map(|w| {
+                let escaped = w
+                    .replace('\\', "\\\\")
+                    .replace('%', "\\%")
+                    .replace('_', "\\_");
+                format!("%{escaped}%")
+            })
+            .collect();
+        for i in 0..patterns.len() {
+            sql.push_str(&format!(" AND body LIKE ?{} ESCAPE '\\'", i + 3));
+        }
+        sql.push_str(" ORDER BY at DESC, seq DESC LIMIT ?2");
+        let mut stmt = self.db.prepare(&sql)?;
+        let mut values: Vec<&dyn rusqlite::ToSql> = vec![&list];
+        let limit = limit as i64;
+        values.push(&limit);
+        for p in &patterns {
+            values.push(p);
+        }
+        let rows: Vec<Message> = stmt
+            .query_map(values.as_slice(), message_row)?
+            .collect::<StoreResult<_>>()?;
+        rows.into_iter()
+            .map(|m| self.complete_message(m, me))
+            .collect()
+    }
+
+    /// Adds reactions, votes and event details to a message read alone.
+    fn complete_message(&self, mut m: Message, me: &str) -> StoreResult<Message> {
+        let chat = m.chat_id.clone();
+        m.reactions = self.reactions(&chat, &m.content.id)?;
+        match &m.content.body {
+            Body::Poll { options, .. } => {
+                m.tally = Some(self.tally(&chat, &m.content.id, options.len(), me)?);
+            }
+            Body::Event(_) => m.event = self.event(&chat, &m.content.id)?,
+            _ => {}
+        }
+        Ok(m)
     }
 
     /// Every file shared in a chat and still there, newest first: the

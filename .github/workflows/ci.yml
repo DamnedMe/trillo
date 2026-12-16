@@ -195,6 +195,9 @@ jobs:
           curl -sf http://127.0.0.1:8787/api/v1/app | grep -q '"android":null'
           TRILLO_TEST_SERVER=http://127.0.0.1:8787 TRILLO_TEST_SECRET=prova-ci \
             cargo test -p trillo-core --test server -- --nocapture || { cat wrangler.log; exit 1; }
+          # An AI agent through the MCP server: reads, searches, writes with review.
+          TRILLO_TEST_SERVER=http://127.0.0.1:8787 TRILLO_TEST_SECRET=prova-ci \
+            cargo test -p trillo-mcp --test server -- --nocapture || { cat wrangler.log; exit 1; }
           # Releases: CI's key publishes, any other key is refused.
           head -c 300000 /dev/urandom > finto-setup
           release publish --server http://127.0.0.1:8787 --version 9.9.9 --file linux-x86_64=finto-setup || { cat wrangler.log; exit 1; }

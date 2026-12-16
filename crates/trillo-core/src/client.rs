@@ -373,6 +373,36 @@ impl Client {
         Ok(self.store.messages(chat, before_seq, limit, self.me())?)
     }
 
+    /// One message by its id.
+    pub fn message(&self, chat: &str, id: &str) -> ClientResult<Option<Message>> {
+        Ok(self.store.message(chat, id, self.me())?)
+    }
+
+    /// The newest messages across `chats`, newest first (see
+    /// [`Store::recent`]).
+    pub fn recent(
+        &self,
+        chats: &[String],
+        since_ms: i64,
+        before: Option<(i64, u64)>,
+        limit: u32,
+    ) -> ClientResult<Vec<Message>> {
+        Ok(self
+            .store
+            .recent(chats, since_ms, before, limit, self.me())?)
+    }
+
+    /// Messages of `chats` that may hold all of `words` (see
+    /// [`Store::search`]).
+    pub fn search(
+        &self,
+        chats: &[String],
+        words: &[String],
+        limit: u32,
+    ) -> ClientResult<Vec<Message>> {
+        Ok(self.store.search(chats, words, limit, self.me())?)
+    }
+
     /// Every file shared in a chat, newest first.
     pub fn files(&self, chat: &str) -> ClientResult<Vec<Message>> {
         Ok(self.store.files(chat)?)
