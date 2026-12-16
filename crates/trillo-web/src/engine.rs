@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use trillo_core::client::{Client, ClientError, ClientResult, LinkEnd, LinkRequest};
 use trillo_core::content::{Body, EventInfo, FileRef, LinkPreview, Rsvp};
+use trillo_core::store::CallOutcome;
 use trillo_media::voice;
 use trillo_protocol::Presence;
 use trillo_protocol::api::ChatKind;
@@ -533,6 +534,7 @@ impl Engine {
                         | Body::Reaction { .. }
                         | Body::Edit { .. }
                         | Body::Delete { .. }
+                        | Body::CallLeft { .. }
                 ) {
                     return Err(ClientError::Other(
                         "questo tipo di messaggio non si manda da qui".into(),
@@ -621,17 +623,28 @@ impl Engine {
                 Ok(Value::Null)
             }
             Command::Calls { limit } => {
-                let calls: Vec<Value> = self
-                    .client()?
-                    .calls(limit.unwrap_or(30).min(200))?
+                let client = self.client()?;
+                let me = client.me().to_string();
+                let calls: Vec<Value> = client
+                    .calls(limit.unwrap_or(30).min(500))?
                     .into_iter()
                     .map(|c| {
+                        let outcome = match c.outcome(&me) {
+                            CallOutcome::Unknown => "unknown",
+                            CallOutcome::Answered => "answered",
+                            CallOutcome::Missed => "missed",
+                            CallOutcome::NoAnswer => "no_answer",
+                        };
                         json!({
                             "chat_id": c.chat_id,
                             "id": c.id,
                             "sender": c.sender,
                             "at": c.at,
                             "video": c.video,
+                            "people": c.people,
+                            "until": c.until,
+                            "duration_ms": c.duration_ms(),
+                            "outcome": outcome,
                         })
                     })
                     .collect();

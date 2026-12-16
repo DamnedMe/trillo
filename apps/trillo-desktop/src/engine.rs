@@ -156,6 +156,14 @@ pub enum Command {
         video: bool,
         announce: bool,
     },
+    /// I left the call of a chat: told to the chat, for the call history.
+    CallLeft {
+        chat: String,
+        joined_ms: i64,
+        left_ms: i64,
+        /// The message that announced the call, when known.
+        call: Option<String>,
+    },
     /// The days the calendar needs (answered with [`Event::Calendar`],
     /// again after every change).
     Calendar {
@@ -239,7 +247,11 @@ pub enum Event {
         chat: String,
         video: bool,
         ticket: trillo_core::client::CallTicket,
+        /// The message that announced it, when this computer did.
+        call: Option<String>,
     },
+    /// The call history, newest first (again after every change).
+    Calls(Vec<trillo_core::store::CallRecord>),
     /// A voice message, downloaded and decrypted (still encoded).
     Voice {
         blob: String,
@@ -408,6 +420,7 @@ fn run(start: Start, rx: Receiver<Command>, tx: Sender<Command>, emit: &dyn Fn(E
             let now = now_ms();
             (now - 7 * DAY_MS, now + 42 * DAY_MS)
         },
+        calls: true,
     };
     // Start from the local archive, then catch up.
     if let Err(e) = engine.client.refresh_users() {
@@ -448,6 +461,8 @@ struct Engine<'a> {
     link: Option<Linking>,
     /// The days the calendar shows.
     calendar: (i64, i64),
+    /// The call history changed since it was last sent.
+    calls: bool,
 }
 
 const DAY_MS: i64 = 24 * 3600 * 1000;
@@ -468,6 +483,7 @@ impl Engine<'_> {
                     (self.emit)(Event::Online(true));
                 }
                 let users = updates.iter().any(|u| matches!(u, Update::Users));
+                self.calls |= updates.iter().any(|u| matches!(u, Update::Calls));
                 for u in &updates {
                     match u {
                         Update::Trillo { chat_id, from } => (self.emit)(Event::Trillo {
@@ -763,18 +779,45 @@ impl Engine<'_> {
                 announce,
             } => match self.client.join_call(&chat) {
                 Ok(ticket) => {
-                    if announce && let Err(e) = self.client.send(&chat, Body::Call { video }) {
-                        tracing::warn!("chiamata non annunciata: {e}");
-                    }
+                    let call = if announce {
+                        match self.client.send(&chat, Body::Call { video }) {
+                            Ok(sent) => Some(sent.id),
+                            Err(e) => {
+                                tracing::warn!("chiamata non annunciata: {e}");
+                                None
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    self.calls = true;
                     (self.emit)(Event::CallReady {
                         chat,
                         video,
                         ticket,
+                        call,
                     });
                     Ok(())
                 }
                 Err(e) => Err(format!("chiamata non avviata: {e}")),
             },
+            Command::CallLeft {
+                chat,
+                joined_ms,
+                left_ms,
+                call,
+            } => {
+                self.calls = true;
+                let left = Body::CallLeft {
+                    joined_ms,
+                    left_ms,
+                    call,
+                };
+                if let Err(e) = self.client.send(&chat, left) {
+                    tracing::warn!("uscita dalla chiamata non registrata: {e}");
+                }
+                Ok(())
+            }
             Command::Calendar { from_ms, to_ms } => {
                 self.calendar = (from_ms, to_ms);
                 Ok(())
@@ -1090,6 +1133,12 @@ impl Engine<'_> {
                 .filter(|e| e.occupies(&me) && e.info.end_ms > now)
                 .collect();
             (self.emit)(Event::Calendar { events, upcoming });
+        }
+        if std::mem::take(&mut self.calls) {
+            match self.client.calls(400) {
+                Ok(calls) => (self.emit)(Event::Calls(calls)),
+                Err(e) => tracing::warn!("cronologia chiamate non letta: {e}"),
+            }
         }
         let mut seen = HashSet::new();
         for chat in self.shown.clone() {

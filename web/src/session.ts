@@ -80,6 +80,8 @@ export interface CallState {
 /** A call somebody just started, to answer or let go. */
 export interface Incoming {
   chat: string;
+  /** The message that announced the call. */
+  id: string;
   from: string;
   video: boolean;
   n: number;
@@ -150,6 +152,8 @@ export class Session {
   private live: LiveCall | null = null;
   /** Grows with each call entered or left: what an older one says is dropped. */
   private callRun = 0;
+  /** The chat whose call this phone is in, and since when: told when it leaves. */
+  private joined: { chat: string; at: number; call?: string } | null = null;
   private ringTimer = 0;
 
   constructor(private readonly engine: EngineClient) {
@@ -164,6 +168,8 @@ export class Session {
       this.rest();
     });
     engine.listen(this.onNotice);
+    // Closing the page in a call: the chat is told all the same, if it can be.
+    addEventListener('pagehide', () => this.tellLeft());
     document.addEventListener('visibilitychange', () => {
       this.rest();
       // Back in front of the person: what is on screen has now been read.
@@ -394,6 +400,9 @@ export class Session {
           break;
         case 'calendar':
           parts.add('event');
+          break;
+        case 'calls':
+          if (this.state.calls) void this.loadCalls().catch(() => {});
           break;
       }
     }
@@ -708,7 +717,7 @@ export class Session {
    * Enters the call of a chat. With `announce` it is a new call: once this
    * phone is in, the chat is told and the others' devices ring.
    */
-  async enterCall(chat: string, video: boolean, announce: boolean): Promise<void> {
+  async enterCall(chat: string, video: boolean, announce: boolean, callId?: string): Promise<void> {
     const now = this.state.call;
     if (now && this.inCall) {
       // One call at a time: the one that is on comes back in front.
@@ -730,6 +739,7 @@ export class Session {
         return;
       }
       this.live = live;
+      this.joined = { chat, at: Date.now(), call: callId };
       const call = this.state.call;
       if (call?.phase === 'opening') this.set({ call: { ...call, phase: 'live' } });
       if (announce) void this.announce(chat, video);
@@ -742,7 +752,8 @@ export class Session {
 
   private async announce(chat: string, video: boolean): Promise<void> {
     try {
-      await this.engine.call('announce_call', { chat, video });
+      const id = await this.engine.call('announce_call', { chat, video });
+      if (this.joined?.chat === chat) this.joined.call = id;
       await this.reloadOpen(chat);
       await this.reload('chats');
       if (this.state.calls) await this.loadCalls();
@@ -761,6 +772,7 @@ export class Session {
     }
     // Over: by my own hand it just closes, otherwise it says why first.
     this.live = null;
+    this.tellLeft();
     this.callRun++;
     this.set({ call: picture.problem ? { ...call, phase: 'over', picture: null, message: picture.problem } : null });
     this.rest();
@@ -770,6 +782,7 @@ export class Session {
   async leaveCall(): Promise<void> {
     const live = this.live;
     this.live = null;
+    this.tellLeft();
     this.callRun++;
     this.set({ call: null });
     await live?.leave().catch(() => {});
@@ -804,9 +817,27 @@ export class Session {
     return this.live?.show(person, source, element) ?? (() => {});
   }
 
-  /** Reads the calls of my chats, for their list. */
+  /** Tells the chat this phone was in its call, for the call history. */
+  private tellLeft(): void {
+    const joined = this.joined;
+    this.joined = null;
+    if (!joined) return;
+    const body = { type: 'call_left' as const, joined_ms: joined.at, left_ms: Date.now(), call: joined.call };
+    void this.engine
+      .call('send', { chat: joined.chat, body })
+      .then(() => (this.state.calls ? this.loadCalls() : undefined))
+      .catch(() => {});
+  }
+
+  /** Reads the calls of my chats, for their list and the calendar. */
   async loadCalls(): Promise<void> {
-    this.set({ calls: await this.engine.call('calls', { limit: 40 }) });
+    this.set({ calls: await this.engine.call('calls', { limit: 300 }) });
+  }
+
+  /** Sends a trillo to a chat that is not open. */
+  async trilloTo(chat: string): Promise<void> {
+    await this.engine.call('send_trillo', { chat });
+    await this.reload('chats');
   }
 
   /** A call that just started rings, unless I asked for quiet or am in one. */
@@ -817,6 +848,7 @@ export class Session {
     this.set({
       incoming: {
         chat: message.chat_id,
+        id: message.content.id,
         from: message.sender,
         video: message.content.video === true,
         n: ++this.rings,

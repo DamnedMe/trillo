@@ -71,6 +71,9 @@ pub enum Update {
     Trillo { chat_id: ChatId, from: UserId },
     /// Events were planned, moved, called off or answered.
     Calendar,
+    /// A call started, or somebody told they left one: the call history
+    /// changed.
+    Calls,
 }
 
 /// Where a device keeps its files.
@@ -582,6 +585,9 @@ impl Client {
                         }
                         if content.is_calendar() {
                             updates.push(Update::Calendar);
+                        }
+                        if matches!(content.body, Body::Call { .. } | Body::CallLeft { .. }) {
+                            updates.push(Update::Calls);
                         }
                         if matches!(content.body, Body::Trillo)
                             && !mine

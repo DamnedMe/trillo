@@ -208,6 +208,7 @@ pub enum UpdateView {
     Changed { chat_id: String },
     Trillo { chat_id: String, from: String },
     Calendar,
+    Calls,
 }
 
 impl From<Update> for UpdateView {
@@ -221,6 +222,7 @@ impl From<Update> for UpdateView {
             Update::Changed(chat_id) => Self::Changed { chat_id },
             Update::Trillo { chat_id, from } => Self::Trillo { chat_id, from },
             Update::Calendar => Self::Calendar,
+            Update::Calls => Self::Calls,
         }
     }
 }

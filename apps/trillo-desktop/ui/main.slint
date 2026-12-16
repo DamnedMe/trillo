@@ -10,6 +10,7 @@ import { Emo, EmojiTarget, EmojiPicker, ReactionBar } from "emoji.slint";
 import { Stk, StickerSetup, StickerMaker } from "stickers.slint";
 import { Dev, DevicesDialog } from "devices.slint";
 import { Opz, SettingsPage } from "settings.slint";
+import { CallsTab } from "calls.slint";
 import { Doc, DocumentViewer } from "document.slint";
 
 export { VoiceState }
@@ -1980,74 +1981,11 @@ export component MainWindow inherits Window {
         }
 
         // Calls: the whole team, or one colleague.
-        if root.section == 1: HorizontalLayout {
-            spacing: 12px;
+        if root.section == 1: CallsTab {
             vertical-stretch: 1;
-            Card {
-                width: 380px;
-                VerticalLayout {
-                    padding: 26px;
-                    spacing: 14px;
-                    alignment: start;
-                    Image { source: @image-url("assets/cip-clear-piccola.png"); height: 100px; image-fit: contain; }
-                    Text { text: "Chiamata di team"; color: Theme.text; font-size: 22px; font-weight: 700; font-family: "Space Grotesk"; }
-                    Text {
-                        text: "Tutti i colleghi nella stessa stanza. Audio e video sono cifrati end-to-end con la chiave del gruppo Team: nessuna frase segreta da ricordare.";
-                        color: Theme.muted;
-                        font-size: 13px;
-                        wrap: word-wrap;
-                    }
-                    if root.team-chat != "": HorizontalLayout {
-                        spacing: 10px;
-                        alignment: start;
-                        PillButton { text: "Solo audio"; clicked => { root.call-chat(root.team-chat, false); } }
-                        PillButton { text: "Videochiamata"; primary: true; clicked => { root.call-chat(root.team-chat, true); } }
-                    }
-                    if root.team-chat == "": Text {
-                        text: "Il gruppo del team si sta preparando: appena un collega già dentro è online, entri anche tu.";
-                        color: Theme.muted;
-                        font-size: 12px;
-                        wrap: word-wrap;
-                    }
-                }
-            }
-            Card {
-                horizontal-stretch: 1;
-                VerticalLayout {
-                    padding: 20px;
-                    spacing: 10px;
-                    Text { text: "Colleghi"; color: Theme.text; font-size: 20px; font-weight: 700; font-family: "Space Grotesk"; }
-                    Text { text: "Chiama una persona: la chiamata parte nella vostra chat diretta."; color: Theme.muted; font-size: 12px; }
-                    Flickable {
-                        vertical-stretch: 1;
-                        content-height: call-people.preferred-height;
-                        call-people := VerticalLayout {
-                            spacing: 4px;
-                            alignment: start;
-                            for c in root.colleagues: Rectangle {
-                                height: 62px;
-                                border-radius: 16px;
-                                background: person-hover.has-hover ? Theme.card2 : transparent;
-                                person-hover := TouchArea {}
-                                HorizontalLayout {
-                                    padding-left: 10px;
-                                    padding-right: 10px;
-                                    spacing: 12px;
-                                    Avatar { y: 11px; initials: c.initials; hue: c.hue; photo: c.photo; presence: c.presence; size: 40px; }
-                                    VerticalLayout {
-                                        alignment: center;
-                                        horizontal-stretch: 1;
-                                        Text { text: c.name; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
-                                        if c.status != "": Text { text: c.status; color: Theme.muted; font-size: 12px; overflow: elide; }
-                                    }
-                                    IconButton { y: 11px; icon: Icons.phone; label: "Chiama " + c.name; size: 40px; clicked => { root.call-person(c.id, false); } }
-                                    IconButton { y: 11px; icon: Icons.video; label: "Videochiama " + c.name; size: 40px; clicked => { root.call-person(c.id, true); } }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            team-chat: root.team-chat;
+            colleagues: root.colleagues;
+            call-person(id, video) => { root.call-person(id, video); }
         }
 
         if root.section == 2: CalendarTab { vertical-stretch: 1; }

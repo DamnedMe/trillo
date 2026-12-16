@@ -346,7 +346,7 @@ function Ringing({ session, state, incoming }: { session: Session; state: State;
         type="button"
         class="icon answer press"
         aria-label={incoming.video ? 'Rispondi con il video' : 'Rispondi'}
-        onClick={() => session.enterCall(incoming.chat, incoming.video, false).catch((e: Error) => setFailure(e.message))}
+        onClick={() => session.enterCall(incoming.chat, incoming.video, false, incoming.id).catch((e: Error) => setFailure(e.message))}
       >
         <Icon name={incoming.video ? 'video' : 'call'} size={20} />
       </button>

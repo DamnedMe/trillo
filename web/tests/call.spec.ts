@@ -191,6 +191,13 @@ test('two phones call each other, encrypted, with video', async ({ browser, base
   await expect(bruno.locator('.bubble').filter({ hasText: 'Videochiamata avviata' }).getByRole('button', { name: 'Entra nella videochiamata' })).toBeVisible();
   await bruno.getByRole('button', { name: 'Torna alle chat' }).click();
   await bruno.getByRole('tab', { name: 'Chiamate' }).click();
-  await expect(bruno.locator('.call-row')).toContainText('Videochiamata ricevuta');
+  // Both told their devices when they left: the history knows how long it went.
+  const row = bruno.locator('.call-row').first();
+  await expect(row).toContainText(annaName.split(' ')[0]!);
+  await expect(row).toContainText(/\d+ (s|min)/u, { timeout: 30_000 });
+  await row.click();
+  const sheet = bruno.getByRole('dialog');
+  await expect(sheet.getByText(`Tutte le chiamate con ${annaName.split(' ')[0]}`)).toBeVisible();
+  await expect(sheet.locator('.call-past-row').first()).toContainText('In arrivo · Video');
   expect(errors).toEqual([]);
 });

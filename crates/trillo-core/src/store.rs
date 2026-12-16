@@ -3,6 +3,7 @@
 //! Messages are kept decrypted here, so the file lives in the user's private
 //! folder (MLS cannot decrypt a message twice, so this is the only copy).
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -63,6 +64,11 @@ CREATE TABLE IF NOT EXISTS chat_flags (
   chat_id TEXT PRIMARY KEY, archived INTEGER NOT NULL DEFAULT 0,
   hidden INTEGER NOT NULL DEFAULT 0, cleared_seq INTEGER NOT NULL DEFAULT 0,
   owner TEXT, gone INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS call_legs (
+  chat_id TEXT NOT NULL, call_id TEXT NOT NULL DEFAULT '', user_id TEXT NOT NULL,
+  joined INTEGER NOT NULL, left_at INTEGER NOT NULL,
+  PRIMARY KEY (chat_id, call_id, user_id, joined)
 );
 ";
 
@@ -158,6 +164,48 @@ pub struct CallRecord {
     pub sender: UserId,
     pub at: i64,
     pub video: bool,
+    /// Who was in it, from what their devices told when they left
+    /// ([`Body::CallLeft`]), the first to join first. Empty for a call
+    /// still going on, or from before devices told.
+    pub people: Vec<UserId>,
+    /// When the last one left (0: nobody has told yet).
+    pub until: i64,
+}
+
+/// How a call went, as seen by one person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallOutcome {
+    /// Nobody has told yet: going on, or from before devices told.
+    Unknown,
+    /// I was in it with somebody else.
+    Answered,
+    /// Somebody called and I was not there.
+    Missed,
+    /// I called and nobody came.
+    NoAnswer,
+}
+
+impl CallRecord {
+    pub fn outcome(&self, me: &str) -> CallOutcome {
+        if self.people.is_empty() {
+            CallOutcome::Unknown
+        } else if !self.people.iter().any(|p| p == me) {
+            CallOutcome::Missed
+        } else if self.people.iter().all(|p| p == me) {
+            CallOutcome::NoAnswer
+        } else {
+            CallOutcome::Answered
+        }
+    }
+
+    /// How long it went on, in milliseconds (0: unknown or nobody answered).
+    pub fn duration_ms(&self) -> i64 {
+        if self.people.len() < 2 {
+            0
+        } else {
+            (self.until - self.at).max(0)
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -838,6 +886,22 @@ impl Store {
                 self.save_rsvp(chat, event, sender, *answer)?;
                 Ok(false)
             }
+            Body::CallLeft {
+                joined_ms,
+                left_ms,
+                call,
+            } => {
+                // Tied to its call when the calls are listed: the call may
+                // not be here yet.
+                if left_ms >= joined_ms {
+                    self.db.execute(
+                        "INSERT OR IGNORE INTO call_legs (chat_id, call_id, user_id, joined, left_at) \
+                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![chat, call.as_deref().unwrap_or(""), sender, joined_ms, left_ms],
+                    )?;
+                }
+                Ok(false)
+            }
             Body::Read { up_to } => {
                 if let Some(seq) = self.seq_of(chat, up_to)? {
                     self.db.execute(
@@ -1012,9 +1076,35 @@ impl Store {
                 sender: r.get(2)?,
                 at: r.get(3)?,
                 video: r.get::<_, Option<bool>>(4)?.unwrap_or(false),
+                people: vec![],
+                until: 0,
             })
         })?
-        .collect()
+        .collect::<StoreResult<Vec<CallRecord>>>()
+        .and_then(|mut calls| {
+            // A leg names its call, or goes to the latest call announced
+            // before it joined (a minute of slack, for clocks): before the
+            // next call of that chat, which comes earlier in this list.
+            let mut legs = self.db.prepare(
+                "SELECT user_id, MIN(joined), MAX(left_at) FROM call_legs \
+                 WHERE chat_id = ?1 AND (call_id = ?2 OR (call_id = '' \
+                 AND joined + 60000 >= ?3 AND joined + 60000 < ?4)) \
+                 GROUP BY user_id ORDER BY MIN(joined)",
+            )?;
+            let mut next: HashMap<String, i64> = HashMap::new();
+            for call in &mut calls {
+                let before = next.get(&call.chat_id).copied().unwrap_or(i64::MAX);
+                let rows = legs
+                    .query_map(params![call.chat_id, call.id, call.at, before], |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(2)?))
+                    })?
+                    .collect::<StoreResult<Vec<_>>>()?;
+                call.until = rows.iter().map(|(_, left)| *left).max().unwrap_or(0);
+                call.people = rows.into_iter().map(|(user, _)| user).collect();
+                next.insert(call.chat_id.clone(), call.at);
+            }
+            Ok(calls)
+        })
     }
 
     /// How many other members have read up to `seq`.
@@ -1190,6 +1280,98 @@ mod tests {
             .collect();
         assert_eq!(seen, [("g1", "me", 200, true), ("c1", "anna", 100, false)]);
         assert_eq!(s.calls(1).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn call_legs_tell_who_was_there_and_for_how_long() {
+        let s = Store::in_memory().unwrap();
+        s.save_chat("c1", ChatKind::Direct, 10).unwrap();
+        let call = || Content::new(Body::Call { video: false });
+        let left = |joined_ms, left_ms| {
+            Content::new(Body::CallLeft {
+                joined_ms,
+                left_ms,
+                call: None,
+            })
+        };
+        // Anna calls, I answer, we talk ten minutes.
+        s.apply("c1", &call(), 1, "anna", 1_000, false).unwrap();
+        assert!(
+            !s.apply("c1", &left(1_000, 601_000), 2, "anna", 601_000, false)
+                .unwrap()
+        );
+        s.apply("c1", &left(5_000, 600_000), 3, "me", 600_000, true)
+            .unwrap();
+        // Anna calls again, I am not there.
+        s.apply("c1", &call(), 4, "anna", 900_000, false).unwrap();
+        s.apply("c1", &left(900_500, 930_000), 5, "anna", 930_000, false)
+            .unwrap();
+        // I call, nobody comes.
+        s.apply("c1", &call(), 6, "me", 990_000, true).unwrap();
+        s.apply("c1", &left(990_000, 1_020_000), 7, "me", 1_020_000, true)
+            .unwrap();
+        // A call going on.
+        s.apply("c1", &call(), 8, "anna", 2_000_000, false).unwrap();
+
+        let calls = s.calls(10).unwrap();
+        let outcomes: Vec<_> = calls
+            .iter()
+            .map(|c| (c.outcome("me"), c.duration_ms()))
+            .collect();
+        assert_eq!(
+            outcomes,
+            [
+                (CallOutcome::Unknown, 0),
+                (CallOutcome::NoAnswer, 0),
+                (CallOutcome::Missed, 0),
+                (CallOutcome::Answered, 600_000),
+            ]
+        );
+        assert_eq!(calls[3].people, ["anna", "me"]);
+        assert_eq!(
+            s.messages("c1", None, 50, "me").unwrap().len(),
+            4,
+            "legs show nothing in the chat"
+        );
+    }
+
+    #[test]
+    fn a_leg_may_come_before_its_call_or_name_it() {
+        let s = Store::in_memory().unwrap();
+        s.save_chat("g", ChatKind::Group, 10).unwrap();
+        // My device told before the announcement reached it.
+        let mine = Content::new(Body::CallLeft {
+            joined_ms: 10_000,
+            left_ms: 70_000,
+            call: None,
+        });
+        s.apply("g", &mine, 1, "me", 70_000, true).unwrap();
+        s.apply(
+            "g",
+            &Content::new(Body::Call { video: true }),
+            2,
+            "anna",
+            9_000,
+            false,
+        )
+        .unwrap();
+        // A second call 30 seconds later: Luca's device names the first.
+        let second = Content::new(Body::Call { video: false });
+        s.apply("g", &second, 3, "luca", 39_000, false).unwrap();
+        let first_id = s.calls(10).unwrap()[1].id.clone();
+        let luca = Content::new(Body::CallLeft {
+            joined_ms: 40_000,
+            left_ms: 50_000,
+            call: Some(first_id),
+        });
+        s.apply("g", &luca, 4, "luca", 50_000, false).unwrap();
+        let calls = s.calls(10).unwrap();
+        assert_eq!(
+            calls[0].people,
+            ["me"],
+            "the time rule picks the latest call"
+        );
+        assert_eq!(calls[1].people, ["luca"], "named, it goes where it says");
     }
 
     #[test]

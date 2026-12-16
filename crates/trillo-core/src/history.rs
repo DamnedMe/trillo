@@ -87,6 +87,11 @@ const TABLES: &[(&str, &[&str], bool)] = &[
         false,
     ),
     ("rsvps", &["chat_id", "event", "user_id", "answer"], false),
+    (
+        "call_legs",
+        &["chat_id", "call_id", "user_id", "joined", "left_at"],
+        false,
+    ),
 ];
 
 /// A copy of an archive, as it travels (JSON, then sealed).

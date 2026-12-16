@@ -91,6 +91,19 @@ pub enum Body {
     /// I started (or joined an empty) call in this chat; the room is the
     /// chat id. Shown as "Anna ha avviato una chiamata · Partecipa".
     Call { video: bool },
+    /// I was in this chat's call from `joined_ms` to `left_ms` (my clock,
+    /// milliseconds since 1970). Sent when I leave, by the device that was
+    /// in the call, for the call history: its length, who was there, who
+    /// missed it. `call` is the message that announced the call, when the
+    /// device knows it; otherwise the call is the latest one announced
+    /// before I joined (a minute of slack for clocks). Shows nothing in
+    /// the chat.
+    CallLeft {
+        joined_ms: i64,
+        left_ms: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        call: Option<MessageId>,
+    },
     /// New text for one of my own messages.
     Edit { target: MessageId, text: String },
     /// Withdraws one of my own messages.
@@ -201,6 +214,7 @@ impl Content {
             | Body::Reaction { .. }
             | Body::Edit { .. }
             | Body::Delete { .. }
+            | Body::CallLeft { .. }
             | Body::Read { .. } => String::new(),
         }
     }
@@ -228,6 +242,7 @@ impl Content {
             | Body::Delete { .. }
             | Body::ChatMeta { .. }
             | Body::Read { .. }
+            | Body::CallLeft { .. }
             | Body::Unsupported => None,
         }
     }

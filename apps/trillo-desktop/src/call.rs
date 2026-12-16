@@ -49,6 +49,10 @@ struct UiCall {
     people: Rc<VecModel<Person>>,
     keys: Vec<VideoKey>,
     started: Option<Instant>,
+    /// The chat whose call this is (calls started from a chat), and when I
+    /// got in: told to the chat when I leave, for the call history.
+    chat: Option<String>,
+    joined_ms: Option<i64>,
     clock: slint::Timer,
     toast_timer: slint::Timer,
     handle: Option<CallHandle>,
@@ -88,7 +92,8 @@ pub fn open(config: Config) -> anyhow::Result<()> {
 
     window.show()?;
     let previous = CALL.with(|c| c.borrow_mut().take());
-    if let Some(previous) = previous {
+    if let Some(mut previous) = previous {
+        previous.tell_left();
         if let Some(handle) = &previous.handle {
             handle.send(CallCommand::Leave);
         }
@@ -103,6 +108,8 @@ pub fn open(config: Config) -> anyhow::Result<()> {
             people,
             keys: vec![],
             started: None,
+            chat: matches!(config.mode, Mode::Direct { .. }).then(|| config.room.clone()),
+            joined_ms: None,
             clock: slint::Timer::default(),
             toast_timer: slint::Timer::default(),
             handle: None,
@@ -173,13 +180,17 @@ pub fn open(config: Config) -> anyhow::Result<()> {
             call.refresh();
         });
     });
-    window.on_leave(|| send(CallCommand::Leave));
+    window.on_leave(|| {
+        with_call(UiCall::tell_left);
+        send(CallCommand::Leave);
+    });
     let from_chat = crate::chat::is_open();
     window.set_from_chat(from_chat);
     window.on_close_window(move || {
         if from_chat {
             // Back to the chat: only this window goes. It is dropped after
             // this callback returns, not from inside it.
+            with_call(UiCall::tell_left);
             send(CallCommand::Leave);
             with_call(|call| {
                 let _ = call.strong.hide();
@@ -210,6 +221,7 @@ pub fn open(config: Config) -> anyhow::Result<()> {
 
 /// Leaves the call, if any. Called once the event loop has ended.
 pub fn shutdown() {
+    with_call(UiCall::tell_left);
     send(CallCommand::Leave);
 }
 
@@ -451,6 +463,13 @@ fn make_sink(generation: u64) -> EventSink {
 }
 
 impl UiCall {
+    /// Tells the chat I was in its call, once per time I got in.
+    fn tell_left(&mut self) {
+        if let (Some(chat), Some(joined_ms)) = (&self.chat, self.joined_ms.take()) {
+            crate::chat::call_left(chat, joined_ms, crate::engine::now_ms());
+        }
+    }
+
     fn apply(&mut self, event: CallEvent) {
         let Some(window) = self.window.upgrade() else {
             return;
@@ -465,6 +484,9 @@ impl UiCall {
                     handle.send(CallCommand::SetCamera(false));
                 }
                 self.started = Some(Instant::now());
+                if self.joined_ms.is_none() {
+                    self.joined_ms = Some(crate::engine::now_ms());
+                }
                 let weak = self.window.clone();
                 self.clock.start(
                     slint::TimerMode::Repeated,
@@ -568,6 +590,7 @@ impl UiCall {
                 );
             }
             CallEvent::Disconnected { reason } => {
+                self.tell_left();
                 self.clock.stop();
                 self.handle = None;
                 window.set_status("".into());

@@ -189,9 +189,9 @@ export function Conversation({
   };
 
   /** Starts a call in this chat, or enters the one a message tells of. */
-  const call = (video: boolean, announce: boolean) => {
+  const call = (video: boolean, announce: boolean, id?: string) => {
     close();
-    void attempt('La chiamata non è partita', () => session.enterCall(chatId, video, announce));
+    void attempt('La chiamata non è partita', () => session.enterCall(chatId, video, announce, id));
   };
 
   const trillo = async () => {
@@ -341,7 +341,7 @@ export function Conversation({
                     act={(message) => canWrite && setOver({ kind: 'actions', message })}
                     reply={canWrite ? startReply : undefined}
                     view={setViewing}
-                    call={canWrite ? (video) => call(video, false) : undefined}
+                    call={canWrite ? (video, id) => call(video, false, id) : undefined}
                     fail={setFailure}
                   />
                 );

@@ -80,8 +80,8 @@ export function Home({ session, state, tab, onTab, go }: Props) {
     <main class="app home">
       {tab === 'chat' && <Widgets session={session} state={state} onTab={onTab} />}
       {tab === 'chat' && <ChatList session={session} state={state} go={go} unread={unread} trilli={trilli} />}
-      {tab === 'calls' && <CallList session={session} state={state} />}
-      {tab === 'calendar' && <Calendar session={session} state={state} />}
+      {tab === 'calls' && <CallList session={session} state={state} go={go} />}
+      {tab === 'calendar' && <Calendar session={session} state={state} onCall={() => onTab('calls')} />}
 
       <div class="dock">
         <LogoButton />
