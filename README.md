@@ -4,7 +4,7 @@ App leggera per la messaggistica del team, con chiamate audio e video cifrate en
 Scritta in Rust, interfaccia in [Slint](https://slint.dev). Gira su Windows 11 e Linux (Wayland e PipeWire),
 e sul telefono come web app (iPhone e Android).
 
-> Stato: **versione 0.9.** Chat, chiamate, calendario, installer, aggiornamenti automatici e
+> Stato: **versione 0.10.** Chat, chiamate, calendario, installer, aggiornamenti automatici e
 > telefono sono pronti; le novità di ogni versione sono in [`NOVITA.txt`](NOVITA.txt).
 
 ![Trillo sul PC: la chat di un gruppo con file, messaggio vocale e sondaggio, e i widget a destra](docs/immagini/schermate/chat-chiaro.png)
