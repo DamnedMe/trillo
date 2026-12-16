@@ -101,6 +101,7 @@ export async function enter(
   ticket: Ticket,
   video: boolean,
   change: (picture: Picture) => void,
+  traffic: (bytes: number, seconds: number) => void = () => {},
 ): Promise<LiveCall> {
   if (!canCall()) {
     // Without frame encryption the others would hear noise, and what
@@ -181,8 +182,22 @@ export async function enter(
   };
   const onVisible = () => void keepAwake();
 
+  // What the call server sent this phone, which LiveKit Cloud bills as
+  // data transfer: told every half minute and on leaving (see `meter`).
+  const meter = new Meter(room);
+  // One count at a time, or two could tell the same bytes.
+  let counting: Promise<void> = Promise.resolve();
+  const report = () =>
+    (counting = counting.then(async () => {
+      const counted = await meter.take().catch(() => null);
+      if (counted) traffic(counted.bytes, counted.seconds);
+    }));
+  let reporting: ReturnType<typeof setInterval> | null = null;
+
   const tidy = () => {
     ended = true;
+    if (reporting !== null) clearInterval(reporting);
+    reporting = null;
     for (const element of voices.values()) element.remove();
     voices.clear();
     document.removeEventListener('visibilitychange', onVisible);
@@ -268,6 +283,8 @@ export async function enter(
   }
   entered = true;
   since = Date.now();
+  meter.start();
+  reporting = setInterval(() => void report(), TRAFFIC_EVERY);
   document.addEventListener('visibilitychange', onVisible);
   void keepAwake();
   // The tap that started the call is the one browsers want before sound.
@@ -320,6 +337,7 @@ export async function enter(
       };
     },
     async leave() {
+      await report().catch(() => {});
       await room.disconnect();
     },
   };
@@ -333,4 +351,58 @@ export async function enter(
     if (video && !ended) await call.setCamera(true);
   })();
   return call;
+}
+
+/** How often what was received is told, in milliseconds. */
+const TRAFFIC_EVERY = 30_000;
+
+/**
+ * Counts the bytes this phone received on its connections to the call
+ * server. A connection replaced by a reconnection starts again from zero:
+ * a smaller number is then taken as all new.
+ */
+class Meter {
+  private last = new Map<string, number>();
+  private since = 0;
+
+  constructor(private readonly room: Room) {}
+
+  start(): void {
+    this.since = Date.now();
+  }
+
+  /** What came since the last call, or null when there is nothing to tell. */
+  async take(): Promise<{ bytes: number; seconds: number } | null> {
+    const pcs = this.room.engine?.pcManager;
+    const sides = { publisher: pcs?.publisher, subscriber: pcs?.subscriber };
+    let bytes = 0;
+    for (const [side, pc] of Object.entries(sides)) {
+      const report = await pc?.getStats()?.catch(() => undefined);
+      if (!report) continue;
+      const now = received(report);
+      const before = this.last.get(side) ?? 0;
+      bytes += now >= before ? now - before : now;
+      this.last.set(side, now);
+    }
+    const seconds = Math.floor((Date.now() - this.since) / 1000);
+    // Whole seconds only: the rest counts next time.
+    this.since += seconds * 1000;
+    return bytes > 0 || seconds > 0 ? { bytes, seconds } : null;
+  }
+}
+
+/** Bytes received on one connection: its transport, or (Firefox, which has no transport stats) its chosen candidate pair. */
+function received(report: RTCStatsReport): number {
+  let transport = 0;
+  let pairs = 0;
+  let hasTransport = false;
+  report.forEach((stat: { type: string; bytesReceived?: number; nominated?: boolean; selected?: boolean }) => {
+    if (stat.type === 'transport') {
+      hasTransport = true;
+      transport += stat.bytesReceived ?? 0;
+    } else if (stat.type === 'candidate-pair' && (stat.nominated || stat.selected)) {
+      pairs += stat.bytesReceived ?? 0;
+    }
+  });
+  return hasTransport ? transport : pairs;
 }

@@ -69,10 +69,40 @@ pub const PUSH_PATH: &str = "/api/v1/push";
 /// The most conversations one device may keep silenced on the server.
 pub const MAX_PUSH_MUTED: usize = 500;
 
+/// `POST` (signed in): what this device received from the call server
+/// since its last report, see [`CallUsageReport`]. The server adds it to the
+/// month's total, so the team learns in time when LiveKit Cloud's free
+/// monthly allowance is running out (its own usage figures are not readable
+/// on the free plan).
+pub const CALL_USAGE_PATH: &str = "/api/v1/calls/usage";
+/// `GET` with the team code in the header [`crate::TEAM_SECRET_HEADER`]:
+/// this month's totals, see [`UsageTotals`]. Read once a day by CI.
+pub const USAGE_PATH: &str = "/api/v1/usage";
+/// Most bytes one report may add: a minute of a big call is ~20 MB, this
+/// leaves room for a device that reports late and stops a broken one.
+pub const MAX_USAGE_BYTES: u64 = 2_000_000_000;
+/// Most seconds one report may add.
+pub const MAX_USAGE_SECONDS: u64 = 3600;
+
 /// Largest encrypted file the server accepts, in bytes.
 pub const MAX_BLOB_SIZE: usize = 50 * 1024 * 1024;
 /// Largest profile photo: the apps send a small square picture.
 pub const MAX_PHOTO_SIZE: usize = 512 * 1024;
+
+/// The month a usage report counts for: `YYYY-MM` of a Unix time in
+/// milliseconds, UTC.
+pub fn usage_month(ms: i64) -> String {
+    // Days to civil date, after Howard Hinnant's `civil_from_days`.
+    let z = ms.div_euclid(86_400_000) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}")
+}
 
 pub fn chat_messages_path(chat: &str) -> String {
     format!("{CHATS_PATH}/{chat}/messages")
@@ -210,6 +240,29 @@ pub struct UploadKeyPackages {
     /// Handed out when the others run out; never deleted.
     #[serde(default, with = "b64_opt")]
     pub last_resort: Option<Vec<u8>>,
+}
+
+/// Body of `POST` [`CALL_USAGE_PATH`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallUsageReport {
+    /// Bytes received from the call server (all that LiveKit counts as
+    /// data transfer: it bills what leaves its servers, toward the devices).
+    pub bytes: u64,
+    /// Seconds this device was in a call (LiveKit counts participant minutes).
+    pub seconds: u64,
+}
+
+/// Answer to `GET` [`USAGE_PATH`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageTotals {
+    /// The calendar month, UTC, e.g. `2026-12`.
+    pub month: String,
+    /// Bytes devices received from calls this month.
+    pub call_bytes: u64,
+    /// Seconds spent in calls this month, summed over devices.
+    pub call_seconds: u64,
+    /// Size of the team's database (chats, files, installers), in bytes.
+    pub storage_bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -618,6 +671,15 @@ mod b64_vec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usage_months_follow_the_utc_calendar() {
+        assert_eq!(usage_month(0), "1970-01");
+        assert_eq!(usage_month(1_798_675_200_000), "2026-12"); // 31 Dec 2026, 00:00
+        assert_eq!(usage_month(1_798_761_599_999), "2026-12"); // 23:59:59.999
+        assert_eq!(usage_month(1_798_761_600_000), "2027-01");
+        assert_eq!(usage_month(1_709_164_800_000), "2024-02"); // 29 Feb 2024
+    }
 
     #[test]
     fn events_carry_binary_as_base64_and_a_type_tag() {

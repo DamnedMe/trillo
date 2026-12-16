@@ -96,6 +96,30 @@ La CI compila la web app e la pubblica insieme al server.
 - Superato il limite, le nuove chiamate falliscono fino al mese successivo:
   nessun addebito. La dashboard di LiveKit mostra il consumo.
 
+### L'avviso prima del limite
+
+Il piano gratuito di LiveKit non permette di leggere il consumo dalla sua API
+(risponde "scale plan or higher is required"). Per questo le app di Trillo
+contano da sole i dati che ricevono in chiamata (è quello che LiveKit fattura
+come traffico) e ogni mezzo minuto lo dicono al server, che tiene il totale
+del mese (`GET /api/v1/usage` con il codice del team).
+
+Ogni mattina l'azione **Consumo dei piani gratuiti**
+(`.github/workflows/consumo.yml`) legge il totale e, oltre una soglia, apre
+una issue assegnata al proprietario del repository (una al mese):
+
+| Cosa | Limite gratuito | Avviso a |
+|---|---|---|
+| Traffico chiamate (LiveKit) | 50 GB | 45 GB |
+| Minuti in chiamata (LiveKit) | 5.000 | 4.500 |
+| Archivio del server (Cloudflare) | 1 GB per oggetto | 0,8 GB |
+
+Il conteggio parte con le app che hanno questa funzione: le chiamate fatte
+prima, o da app non aggiornate, non vengono contate. È una stima fatta dai
+dispositivi, quindi può scostarsi di poco dal numero di LiveKit: la dashboard
+di LiveKit resta il dato ufficiale. Si può lanciare il controllo a mano da
+Actions → Consumo dei piani gratuiti → Run workflow.
+
 Se non basta, il passo successivo è Cloudflare Realtime (1.000 GB al mese
 gratis), che però richiede di riscrivere la parte WebRTC del client.
 

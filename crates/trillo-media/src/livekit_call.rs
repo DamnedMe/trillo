@@ -188,9 +188,13 @@ async fn run(
     };
     let mut screen: Option<ScreenPublication> = None;
     let mut remote_videos: HashMap<TrackSid, tokio::task::JoinHandle<()>> = HashMap::new();
+    let mut traffic = Traffic::new();
+    let mut traffic_tick = tokio::time::interval(TRAFFIC_EVERY);
+    traffic_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     loop {
         tokio::select! {
+            _ = traffic_tick.tick() => traffic.report(&room, &sink).await,
             event = events.recv() => {
                 let Some(event) = event else { break };
                 if handle_room_event(event, &local_identity, &sink, &mut remote_videos) {
@@ -200,6 +204,7 @@ async fn run(
             command = commands.recv() => {
                 match command {
                     None | Some(CallCommand::Leave) => {
+                        traffic.report(&room, &sink).await;
                         let _ = room.close().await;
                         sink(CallEvent::Disconnected { reason: "Hai lasciato la chiamata".into() });
                         break;
@@ -254,6 +259,58 @@ async fn run(
     drop(camera);
     drop(screen);
     drop(audio);
+}
+
+/// How often what was received is reported (see [`CallEvent::Traffic`]).
+const TRAFFIC_EVERY: Duration = Duration::from_secs(30);
+
+/// Counts what the call server sent to this device: the bytes received by
+/// both of its connections, which is what LiveKit Cloud bills as data
+/// transfer. The counters of a connection start again from zero when the
+/// SDK replaces it (a full reconnection); a smaller number is then taken as
+/// all new.
+struct Traffic {
+    last_publisher: u64,
+    last_subscriber: u64,
+    since: Instant,
+}
+
+impl Traffic {
+    fn new() -> Self {
+        Self {
+            last_publisher: 0,
+            last_subscriber: 0,
+            since: Instant::now(),
+        }
+    }
+
+    async fn report(&mut self, room: &Room, sink: &EventSink) {
+        let Ok(stats) = room.get_stats().await else {
+            return;
+        };
+        let publisher = received(&stats.publisher_stats);
+        let subscriber = received(&stats.subscriber_stats);
+        let grown = |now: u64, last: u64| if now >= last { now - last } else { now };
+        let bytes = grown(publisher, self.last_publisher) + grown(subscriber, self.last_subscriber);
+        self.last_publisher = publisher;
+        self.last_subscriber = subscriber;
+        let seconds = self.since.elapsed().as_secs();
+        // Whole seconds only: the rest counts in the next report.
+        self.since += Duration::from_secs(seconds);
+        if bytes > 0 || seconds > 0 {
+            sink(CallEvent::Traffic { bytes, seconds });
+        }
+    }
+}
+
+fn received(stats: &[livekit::webrtc::stats::RtcStats]) -> u64 {
+    stats
+        .iter()
+        .map(|s| match s {
+            livekit::webrtc::stats::RtcStats::Transport(t) => t.transport.bytes_received,
+            _ => 0,
+        })
+        .sum()
 }
 
 /// Returns `true` when the call is over.

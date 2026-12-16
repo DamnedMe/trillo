@@ -733,7 +733,12 @@ export class Session {
       // The calls library is large: it comes only now, with the ticket.
       const [ticket, room] = await Promise.all([this.engine.call('join_call', { chat }), import('./call/room')]);
       if (run !== this.callRun) return;
-      const live = await room.enter(ticket, video, (picture) => this.onPicture(run, picture));
+      const live = await room.enter(
+        ticket,
+        video,
+        (picture) => this.onPicture(run, picture),
+        (bytes, seconds) => void this.engine.call('call_traffic', { bytes, seconds }).catch(() => {}),
+      );
       if (run !== this.callRun) {
         // The person gave up while this phone was entering.
         void live.leave();

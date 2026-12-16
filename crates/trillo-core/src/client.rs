@@ -1751,6 +1751,15 @@ impl Client {
             key: self.call_key(chat)?,
         })
     }
+
+    /// Tells the server what this device received in calls since its last
+    /// report: it keeps the month's total, to warn before the call
+    /// server's free allowance runs out.
+    pub fn report_call_usage(&self, bytes: u64, seconds: u64) -> ClientResult<()> {
+        Ok(self
+            .api
+            .report_call_usage(&trillo_protocol::api::CallUsageReport { bytes, seconds })?)
+    }
 }
 
 /// See [`Client::join_call`].

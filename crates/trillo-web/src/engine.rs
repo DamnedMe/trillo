@@ -170,6 +170,13 @@ pub enum Command {
     JoinCall {
         chat: String,
     },
+    /// What this phone received from the call server since its last report
+    /// and for how many seconds it was in the call: added to the team's
+    /// monthly total, which warns before the free plan runs out.
+    CallTraffic {
+        bytes: u64,
+        seconds: u64,
+    },
     /// Tells the chat that a call has started (the others' devices ring).
     /// The page asks for it once it is in the call: nobody is called into
     /// a room its starter could not enter. Answer: the message's id.
@@ -605,6 +612,10 @@ impl Engine {
                 let ticket = self.client()?.join_call(&chat)?;
                 let key: String = ticket.key.iter().map(|b| format!("{b:02x}")).collect();
                 Ok(json!({ "url": ticket.url, "token": ticket.token, "key": key }))
+            }
+            Command::CallTraffic { bytes, seconds } => {
+                self.client()?.report_call_usage(bytes, seconds)?;
+                Ok(Value::Null)
             }
             Command::AnnounceCall { chat, video } => {
                 Ok(json!(self.client()?.send(&chat, Body::Call { video })?.id))

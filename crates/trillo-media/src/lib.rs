@@ -89,6 +89,14 @@ pub enum CallEvent {
     },
     /// Something went wrong but the call goes on.
     Warning(String),
+    /// What this device received from the call server since the last
+    /// report, and for how many seconds it was in the call. Comes about
+    /// every half minute, and once more on leaving. The app adds it to the
+    /// team's monthly total, which the call server's free plan caps.
+    Traffic {
+        bytes: u64,
+        seconds: u64,
+    },
     /// The call ended, by choice or because the connection dropped.
     Disconnected {
         reason: String,

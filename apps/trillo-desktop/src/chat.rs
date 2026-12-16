@@ -456,6 +456,21 @@ pub fn call_left(chat: &str, joined_ms: i64, left_ms: i64) {
     tell_call(chat, joined_ms, left_ms);
 }
 
+/// What this device received in a call: added to the team's monthly
+/// total on the server, which warns before the call server's free plan
+/// runs out.
+pub fn call_traffic(bytes: u64, seconds: u64) {
+    let tell = move |ui: &mut Ui| ui.command(Command::CallTraffic { bytes, seconds });
+    let busy = UI.with(|u| u.try_borrow_mut().is_err());
+    if busy {
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            with_ui(tell);
+        });
+    } else {
+        with_ui(tell);
+    }
+}
+
 /// Left 0: I am in it.
 fn tell_call(chat: &str, joined_ms: i64, left_ms: i64) {
     let tell = {
