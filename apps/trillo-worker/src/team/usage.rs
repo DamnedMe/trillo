@@ -31,7 +31,7 @@ impl Team {
                 vec![month_of(now_ms()).into(), bytes.into(), seconds.into()],
             )?;
         }
-        Ok(Response::empty()?.with_status(204))
+        Ok(Response::empty()?)
     }
 
     pub(super) fn usage_totals(&self, secret: &str) -> ApiResult<Response> {
