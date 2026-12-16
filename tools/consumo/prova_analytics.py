@@ -12,7 +12,7 @@ sig = b64(hmac.new(secret.encode(), f"{head}.{body}".encode(), hashlib.sha256).d
 tok = f"{head}.{body}.{sig}"
 start = (datetime.date.today() - datetime.timedelta(days=6)).isoformat()
 url = f"https://cloud-api.livekit.io/api/project/{os.environ['LIVEKIT_PROJECT']}/sessions?limit=100&start={start}"
-req = urllib.request.Request(url, headers={"Authorization": f"Bearer {tok}"})
+req = urllib.request.Request(url, headers={"Authorization": f"Bearer {tok}", "User-Agent": "trillo-consumo/1.0", "Accept": "application/json"})
 try:
     with urllib.request.urlopen(req, timeout=30) as r:
         data = json.load(r)
