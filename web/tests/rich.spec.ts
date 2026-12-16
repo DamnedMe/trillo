@@ -183,6 +183,18 @@ test('two phones exchange everything a chat can hold', async ({ browser, baseURL
   await bruno.goBack();
   await expect(bruno.getByRole('dialog')).toHaveCount(0);
 
+  // A CSV opens as a table, numbers aligned right.
+  const csv = 'Persona;Ore;Nota\nGiulia;32;"Analisi; prima parte"\nMarco;28;Design\n';
+  await send('Documento', [{ name: 'ore.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) }]);
+  await bruno.getByRole('button', { name: 'Apri ore.csv' }).click({ timeout: 30_000 });
+  const sheet = bruno.getByRole('dialog', { name: 'ore.csv' });
+  await expect(sheet).toContainText('CSV · 2 righe · 3 colonne');
+  await expect(sheet.locator('th')).toHaveText(['Persona', 'Ore', 'Nota']);
+  await expect(sheet.locator('tbody tr').first().locator('td')).toHaveText(['Giulia', '32', 'Analisi; prima parte']);
+  await expect(sheet.locator('tbody td.num')).toHaveText(['32', '28']);
+  await bruno.goBack();
+  await expect(bruno.getByRole('dialog')).toHaveCount(0);
+
   // A PDF: its pages are drawn on the phone, by the reader of its own.
   await send('Documento', [{ name: 'preventivo.pdf', mimeType: 'application/pdf', buffer: samplePdf() }]);
   await bruno.getByRole('button', { name: 'Apri preventivo.pdf' }).click({ timeout: 30_000 });

@@ -25,6 +25,19 @@ anteprima senza scaricarlo per forza.
    sono fogli bianchi con un'ombra; in basso una pillola "Pagina 3 di 12" con lo zoom (50%–300%). Il testo sta
    su un foglio (scuro nel tema scuro), con un carattere a larghezza fissa per CSV e codice.
 
+6. **CSV come tabella** (chiesto da Damian il 2026-12-16). Un file `.csv`/`.tsv` con almeno due colonne si
+   mostra come tabella: la prima riga è l'intestazione, il separatore (`;` dell'Excel italiano, `,` o tab) si
+   sceglie dalla prima riga, le virgolette si rispettano, le colonne di numeri, importi e date vanno a destra.
+   Al massimo 1000 righe e 60 colonne; una cella mostra la sua prima riga. Regole in `trillo-docs` (`table`),
+   copiate in `web/src/docs/kind.ts` (`readTable`).
+7. **Impostazioni > File, sul PC** (chiesto da Damian il 2026-12-16). Per PDF, testo e tabelle, altri
+   documenti si sceglie: l'anteprima di Trillo (o "chiedi dove salvarli" per gli altri), il programma del
+   computer, o un programma scelto a mano. Nel visore c'è anche "Apri con il programma del computer". Per
+   aprirlo fuori, il file viene decifrato in una cartella di Trillo nei file temporanei, svuotata a ogni avvio,
+   con il nome ripulito e **solo per un elenco di estensioni di documenti** (`opener.rs`): programmi, script
+   (anche `.js`, `.bat`, `.ps1`), collegamenti e pagine web non si passano mai al computer, si salvano. Sul
+   telefono non c'è scelta: il browser non può aprire app a piacere; "Scarica" passa il file al telefono.
+
 **Limiti.** I PDF protetti da password non si aprono (lo dice e invita a salvarli). Del testo si mostrano i
 primi 512 kB. Il PC usa ancora la release con `panic = "abort"`: un PDF che facesse andare in panico hayro
 chiuderebbe l'app (hayro è provato su oltre 1500 PDF dei test di pdf.js e PDFBox).

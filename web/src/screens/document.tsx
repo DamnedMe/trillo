@@ -4,7 +4,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 
-import { type DocumentKind, ending, readText } from '../docs/kind';
+import { type DocumentKind, ending, readTable, readText, type Table } from '../docs/kind';
 import type { DrawnPage, PdfReader } from '../docs/reader';
 import type { FileRef } from '../engine/protocol';
 import { sizeLabel } from '../media';
@@ -46,6 +46,7 @@ export function DocumentViewer({
   const [note, setNote] = useState('Apertura…');
   const [info, setInfo] = useState(sizeLabel(file.size));
   const [text, setText] = useState<string | null>(null);
+  const [table, setTable] = useState<Table | null>(null);
   const [sizes, setSizes] = useState<[number, number][]>([]);
   const [fit, setFit] = useState(0);
   const [zoom, setZoom] = useState(FIT);
@@ -79,6 +80,15 @@ export function DocumentViewer({
         if (!wanted) return;
         if (kind === 'text') {
           const read = readText(bytes);
+          const found = readTable(file, read.text);
+          if (found) {
+            setInfo(
+              `${ending(file.name).toUpperCase() || 'CSV'} · ${plural(found.rows.length, 'riga', 'righe')} · ${plural(found.header.length, 'colonna', 'colonne')} · ${sizeLabel(file.size)}`,
+            );
+            setTable(found);
+            setNote('');
+            return;
+          }
           const lines = read.text === '' ? 0 : read.text.split('\n').length - (read.text.endsWith('\n') ? 1 : 0);
           const label = ['txt', 'text', ''].includes(ending(file.name)) ? 'Testo' : ending(file.name).toUpperCase();
           setInfo(`${label} · ${plural(lines, 'riga', 'righe')} · ${sizeLabel(file.size)}`);
@@ -209,6 +219,39 @@ export function DocumentViewer({
                 />
               </div>
             ))}
+          </div>
+        )}
+        {table && (
+          <div class="doc-table-box">
+          <div class="doc-table-wrap">
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  {table.header.map((cell, i) => (
+                    <th key={i} class={table.numeric[i] ? 'num' : undefined}>
+                      {cell}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {table.rows.map((row, r) => (
+                  <tr key={r}>
+                    {row.map((cell, i) => (
+                      <td key={i} class={table.numeric[i] ? 'num' : undefined}>
+                        {cell}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {table.cut && (
+              <p class="doc-table-note">
+                Mostro le prime {count.format(table.rows.length)} righe: salva il file per vederlo tutto.
+              </p>
+            )}
+          </div>
           </div>
         )}
         {kind === 'text' && text && <pre class={`doc-text${ending(file.name) === 'txt' || ending(file.name) === 'md' ? '' : ' mono'}`}>{text}</pre>}

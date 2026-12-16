@@ -13,9 +13,15 @@ export struct DocPage {
     height: length,
 }
 
+export struct DocCell {
+    text: string,
+    // Numbers, amounts and dates: aligned right.
+    right: bool,
+}
+
 export global Doc {
     in-out property <bool> open: false;
-    // 0 a PDF, 1 text.
+    // 0 a PDF, 1 text, 2 a table (CSV).
     in property <int> kind;
     in property <string> title;
     // "PDF · 12 pagine · 340 kB".
@@ -34,11 +40,23 @@ export global Doc {
     // The text, in pieces of some lines each.
     in property <[string]> text;
     in property <string> text-font;
+    // The table: its header, its rows, and each column's width.
+    in property <[DocCell]> header;
+    in property <[[DocCell]]> rows;
+    in property <[length]> widths;
+    in property <length> table-width;
+    // "Mostro le prime 1.000 righe: …", under the table.
+    in property <string> table-note;
     // The Flickable's own offset (0 or less); set by the window to keep
     // the place on zoom.
     in-out property <length> viewport-y;
     callback close();
     callback save();
+    // Hands it to the program chosen in Impostazioni > File (or the computer's).
+    callback open-outside();
+    in property <bool> can-open-outside;
+    // "Apri con LibreOffice", or with the computer's program.
+    in property <string> open-outside-label;
     // -1 smaller, 1 larger, 0 back to the window's width.
     callback zoom(int);
     // The part of the pages on screen (from the top of the first one).
@@ -121,7 +139,7 @@ export component DocumentViewer inherits Rectangle {
         changed width => { Doc.resized(self.width); }
         init => { Doc.resized(self.width); }
         column := VerticalLayout {
-            width: max(flick.width, Doc.widest + 64px);
+            width: max(flick.width, (Doc.kind == 2 ? Doc.table-width : Doc.widest) + 64px);
             padding-top: 8px;
             padding-bottom: 88px;
             padding-left: 32px;
@@ -152,6 +170,74 @@ export component DocumentViewer inherits Rectangle {
                             height: 100%;
                             source: page.picture;
                             image-fit: fill;
+                        }
+                    }
+                }
+            }
+            if Doc.kind == 2 && Doc.header.length > 0: HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: Doc.table-width;
+                    border-radius: 18px;
+                    background: Theme.menu;
+                    clip: true;
+                    drop-shadow-blur: 24px;
+                    drop-shadow-offset-y: 6px;
+                    drop-shadow-color: #00000066;
+                    VerticalLayout {
+                        padding-bottom: 6px;
+                        Rectangle {
+                            background: Theme.card2;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                for cell[j] in Doc.header: Rectangle {
+                                    width: Doc.widths[j];
+                                    height: 40px;
+                                    Text {
+                                        x: 8px;
+                                        width: parent.width - 16px;
+                                        text: cell.text;
+                                        color: Theme.text;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        overflow: elide;
+                                        horizontal-alignment: cell.right ? right : left;
+                                    }
+                                }
+                            }
+                        }
+                        for row[i] in Doc.rows: Rectangle {
+                            background: Math.mod(i, 2) == 1 ? Theme.card2 : transparent;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                for cell[j] in row: Rectangle {
+                                    width: Doc.widths[j];
+                                    height: 34px;
+                                    Text {
+                                        x: 8px;
+                                        width: parent.width - 16px;
+                                        text: cell.text;
+                                        color: Theme.text;
+                                        font-size: 13px;
+                                        overflow: elide;
+                                        horizontal-alignment: cell.right ? right : left;
+                                    }
+                                }
+                            }
+                        }
+                        if Doc.table-note != "": HorizontalLayout {
+                            padding-left: 18px;
+                            padding-right: 18px;
+                            height: 40px;
+                            Text {
+                                text: Doc.table-note;
+                                color: Theme.muted;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
                         }
                     }
                 }
@@ -202,6 +288,7 @@ export component DocumentViewer inherits Rectangle {
             Text { text: Doc.title; color: #FFFFFF; font-size: 14px; font-weight: 600; overflow: elide; }
             if Doc.info != "": Text { text: Doc.info; color: #FFFFFFA6; font-size: 12px; overflow: elide; }
         }
+        if Doc.can-open-outside: RoundButton { icon: Icons.open; label: Doc.open-outside-label; clicked => { Doc.open-outside(); } }
         RoundButton { icon: Icons.download; label: "Salva"; clicked => { Doc.save(); } }
         RoundButton { icon: Icons.close; label: "Chiudi"; clicked => { Doc.close(); } }
     }

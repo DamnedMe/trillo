@@ -155,6 +155,152 @@ fn windows_1252(b: u8) -> char {
     }
 }
 
+// ---- tables ----------------------------------------------------------------
+
+/// The most rows and columns a table shows; a larger one says so.
+pub const MAX_ROWS: usize = 1000;
+pub const MAX_COLUMNS: usize = 60;
+
+/// A CSV file read as a table: its first row is the header.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Table {
+    pub header: Vec<String>,
+    /// Every row as long as the header (short ones are filled with "").
+    pub rows: Vec<Vec<String>>,
+    /// Columns whose cells are all numbers, amounts or dates: aligned right.
+    pub numeric: Vec<bool>,
+    /// Rows left out past [`MAX_ROWS`] (or columns past [`MAX_COLUMNS`]).
+    pub cut: bool,
+}
+
+/// Reads a CSV or TSV file as a table, as spreadsheets write it: `;` (the
+/// Italian Excel's), `,` or a tab between cells, picked by the first line;
+/// quotes around cells holding them, `""` for a quote. `None` when it is
+/// not one (another kind of file, or a single column): it shows as text.
+pub fn table(name: &str, mime: &str, text: &str) -> Option<Table> {
+    let ending = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let mime = mime.to_ascii_lowercase();
+    let tsv = ending == "tsv" || mime == "text/tab-separated-values";
+    if !tsv && ending != "csv" && mime != "text/csv" {
+        return None;
+    }
+    let first = text.lines().next().unwrap_or("");
+    let separator = if tsv {
+        '\t'
+    } else {
+        // The most frequent; on a tie, the first of these.
+        let mut best = (';', 0);
+        for c in [';', ',', '\t'] {
+            let n = first.matches(c).count();
+            if n > best.1 {
+                best = (c, n);
+            }
+        }
+        if best.1 == 0 {
+            return None;
+        }
+        best.0
+    };
+    let mut rows = parse(text, separator);
+    while rows
+        .last()
+        .is_some_and(|r| r.iter().all(|c| c.trim().is_empty()))
+    {
+        rows.pop();
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    let mut header = rows.remove(0);
+    let columns = rows
+        .iter()
+        .map(Vec::len)
+        .chain([header.len()])
+        .max()
+        .unwrap_or(0);
+    if columns < 2 {
+        return None;
+    }
+    let shown = columns.min(MAX_COLUMNS);
+    let cut = rows.len() > MAX_ROWS || columns > MAX_COLUMNS;
+    rows.truncate(MAX_ROWS);
+    header.resize(shown, String::new());
+    for row in &mut rows {
+        row.resize(shown, String::new());
+    }
+    let numeric = (0..shown)
+        .map(|c| {
+            let mut cells = rows
+                .iter()
+                .map(|r| r[c].trim())
+                .filter(|v| !v.is_empty())
+                .peekable();
+            cells.peek().is_some() && cells.all(looks_numeric)
+        })
+        .collect();
+    Some(Table {
+        header,
+        rows,
+        numeric,
+        cut,
+    })
+}
+
+fn parse(text: &str, separator: char) -> Vec<Vec<String>> {
+    let mut rows = vec![];
+    let mut row = vec![];
+    let mut cell = String::new();
+    let mut quoted = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if quoted {
+            match c {
+                '"' if chars.peek() == Some(&'"') => {
+                    cell.push('"');
+                    chars.next();
+                }
+                '"' => quoted = false,
+                _ => cell.push(c),
+            }
+        } else if c == '"' && cell.trim().is_empty() {
+            cell.clear();
+            quoted = true;
+        } else if c == separator {
+            row.push(std::mem::take(&mut cell));
+        } else if c == '\n' {
+            row.push(std::mem::take(&mut cell));
+            rows.push(std::mem::take(&mut row));
+            if rows.len() > MAX_ROWS + 1 {
+                // The rest is counted as cut, not read.
+                rows.push(vec![]);
+                return rows;
+            }
+        } else {
+            cell.push(c);
+        }
+    }
+    if !cell.is_empty() || !row.is_empty() {
+        row.push(cell);
+        rows.push(row);
+    }
+    rows
+}
+
+/// "1.234,50", "-12", "€ 2.600", "45%", "15/12/2026", "2026-12-15".
+fn looks_numeric(cell: &str) -> bool {
+    let core = cell
+        .trim_start_matches(['€', '$', '£', '-', '+', ' '])
+        .trim_end_matches(['%', '€', ' ']);
+    !core.is_empty()
+        && core.chars().next().is_some_and(|c| c.is_ascii_digit())
+        && core
+            .chars()
+            .all(|c| c.is_ascii_digit() || ".,/-: ".contains(c))
+}
+
 // ---- PDF -------------------------------------------------------------------
 
 /// The widest and tallest a drawn page may be, in pixels.
@@ -280,6 +426,40 @@ mod tests {
         let (shown, cut) = text(long.as_bytes());
         assert!(cut);
         assert!(shown.len() <= MAX_TEXT && shown.chars().all(|c| c == 'è'));
+    }
+
+    #[test]
+    fn csv_reads_as_a_table() {
+        let t = table(
+            "ore.csv",
+            "",
+            "Persona;Ore;Nota\nGiulia;32;\"Analisi; prima parte\"\nMarco;28;\"Disse \"\"ok\"\"\nsu due righe\"\nLuca\n\n",
+        )
+        .unwrap();
+        assert_eq!(t.header, ["Persona", "Ore", "Nota"]);
+        assert_eq!(t.rows.len(), 3);
+        assert_eq!(t.rows[0], ["Giulia", "32", "Analisi; prima parte"]);
+        assert_eq!(t.rows[1][2], "Disse \"ok\"\nsu due righe");
+        assert_eq!(t.rows[2], ["Luca", "", ""]);
+        assert_eq!(t.numeric, [false, true, false]);
+        assert!(!t.cut);
+    }
+
+    #[test]
+    fn commas_tabs_and_not_tables() {
+        let t = table("x.csv", "", "a,b\n1,\"2,5\"\n").unwrap();
+        assert_eq!(t.rows[0], ["1", "2,5"]);
+        assert_eq!(
+            table("x.tsv", "", "a\tb\n€ 1.200,50\t15/12/2026\n")
+                .unwrap()
+                .numeric,
+            [true, true]
+        );
+        assert_eq!(table("note.txt", "text/plain", "a;b\n1;2"), None);
+        assert_eq!(table("lista.csv", "", "solo\nuna\ncolonna"), None);
+        let long = format!("a;b\n{}", "1;2\n".repeat(MAX_ROWS + 50));
+        let t = table("x.csv", "", &long).unwrap();
+        assert!(t.cut && t.rows.len() == MAX_ROWS);
     }
 
     #[test]

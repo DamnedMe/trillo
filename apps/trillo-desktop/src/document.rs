@@ -18,7 +18,7 @@ use slint::{ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffe
 use trillo_core::content::FileRef;
 use trillo_docs::Kind;
 
-use crate::{Doc, DocPage, MainWindow};
+use crate::{Doc, DocCell, DocPage, MainWindow};
 
 /// The widest a page is shown at the window's width, in logical pixels.
 const FIT_MAX: f32 = 860.0;
@@ -155,7 +155,12 @@ impl Documents {
             let wanted = wanted.clone();
             std::thread::Builder::new()
                 .name("trillo-documenti".into())
-                .spawn(move || work(rx, current, wanted, ready))
+                .spawn(move || {
+                    // Copies handed to other programs last time are not
+                    // kept around decrypted.
+                    crate::opener::tidy();
+                    work(rx, current, wanted, ready)
+                })
                 .expect("the document thread starts");
         }
         let pages = Rc::new(VecModel::<DocPage>::default());
@@ -246,6 +251,9 @@ impl Documents {
             return;
         };
         let (text, cut) = trillo_docs::text(bytes);
+        if let Some(table) = trillo_docs::table(&file.name, &file.mime, &text) {
+            return self.show_table(file, table, cut);
+        }
         let lines: Vec<&str> = text.split('\n').collect();
         let mut pieces: Vec<slint::SharedString> = lines
             .chunks(LINES_PER_PIECE)
@@ -272,6 +280,54 @@ impl Documents {
             "".into()
         });
         d.set_text(ModelRc::new(VecModel::from(pieces)));
+    }
+
+    fn show_table(&mut self, file: &FileRef, table: trillo_docs::Table, cut: bool) {
+        let Some(w) = self.window.upgrade() else {
+            return;
+        };
+        let d = w.global::<Doc>();
+        let cells = |row: &[String]| -> ModelRc<DocCell> {
+            ModelRc::new(VecModel::from(
+                row.iter()
+                    .zip(&table.numeric)
+                    .map(|(text, &right)| DocCell {
+                        // One line per cell: the rest shows when saved.
+                        text: text.lines().next().unwrap_or("").into(),
+                        right,
+                    })
+                    .collect::<Vec<_>>(),
+            ))
+        };
+        let widths = column_widths(&table);
+        let total: f32 = widths.iter().sum::<f32>() + 20.0;
+        d.set_info(
+            format!(
+                "{} · {} · {} · {}",
+                ending_label(&file.name, "CSV"),
+                plural(table.rows.len(), "riga", "righe"),
+                plural(table.header.len(), "colonna", "colonne"),
+                crate::chat::human_size(file.size)
+            )
+            .into(),
+        );
+        d.set_header(cells(&table.header));
+        d.set_rows(ModelRc::new(VecModel::from(
+            table.rows.iter().map(|r| cells(r)).collect::<Vec<_>>(),
+        )));
+        d.set_widths(ModelRc::new(VecModel::from(widths)));
+        d.set_table_width(total);
+        d.set_table_note(if table.cut || cut {
+            format!(
+                "Mostro le prime {} righe: salva il file per vederlo tutto.",
+                plural(table.rows.len(), "", "").trim()
+            )
+            .into()
+        } else {
+            "".into()
+        });
+        d.set_kind(2);
+        d.set_note("".into());
     }
 
     /// The document thread has something ready.
@@ -494,6 +550,9 @@ impl Documents {
         if let Some(w) = self.window.upgrade() {
             let d = w.global::<Doc>();
             d.set_text(ModelRc::default());
+            d.set_header(ModelRc::default());
+            d.set_rows(ModelRc::default());
+            d.set_table_note("".into());
             d.set_viewport_y(0.0);
             d.set_where("".into());
             d.set_widest(0.0);
@@ -519,6 +578,21 @@ fn most_visible(tops: &[(f32, f32)], top: f32, height: f32) -> usize {
         }
     }
     best.0
+}
+
+/// Each column as wide as its longest cell (in a rough measure of the
+/// font), between a narrow and a wide limit; the rest is cut with "…".
+fn column_widths(table: &trillo_docs::Table) -> Vec<f32> {
+    (0..table.header.len())
+        .map(|c| {
+            let longest = std::iter::once(&table.header[c])
+                .chain(table.rows.iter().map(|r| &r[c]))
+                .map(|t| t.lines().next().unwrap_or("").chars().count())
+                .max()
+                .unwrap_or(0);
+            (longest as f32 * 7.6 + 16.0).clamp(64.0, 320.0)
+        })
+        .collect()
 }
 
 /// Code and tables read better in a font with even letters; prose does not.

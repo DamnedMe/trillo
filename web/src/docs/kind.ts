@@ -52,3 +52,89 @@ export function readText(bytes: ArrayBuffer): { text: string; cut: boolean } {
   if (text.length <= MAX_TEXT) return { text, cut: false };
   return { text: text.slice(0, MAX_TEXT), cut: true };
 }
+
+/** The most rows and columns a table shows (`MAX_ROWS`, `MAX_COLUMNS` in crates/trillo-docs). */
+const MAX_ROWS = 1000;
+const MAX_COLUMNS = 60;
+
+export type Table = { header: string[]; rows: string[][]; numeric: boolean[]; cut: boolean };
+
+/**
+ * A CSV or TSV file as a table, read as the desktop does (`table` in
+ * crates/trillo-docs): `;`, `,` or a tab between cells, picked by the first
+ * line; quotes around cells, `""` for a quote; the first row is the header.
+ * `null` when it is not one: it shows as text.
+ */
+export function readTable(file: FileRef, text: string): Table | null {
+  const end = ending(file.name);
+  const mime = (file.mime ?? '').toLowerCase();
+  const tsv = end === 'tsv' || mime === 'text/tab-separated-values';
+  if (!tsv && end !== 'csv' && mime !== 'text/csv') return null;
+  const first = text.split('\n', 1)[0] ?? '';
+  let separator = '\t';
+  if (!tsv) {
+    const counts = [';', ',', '\t'].map((c) => [c, first.split(c).length - 1] as const);
+    const best = counts.reduce((a, b) => (b[1] > a[1] ? b : a));
+    if (best[1] === 0) return null;
+    separator = best[0];
+  }
+  const rows = parse(text, separator);
+  while (rows.length && rows[rows.length - 1]!.every((c) => c.trim() === '')) rows.pop();
+  const header = rows.shift();
+  if (!header) return null;
+  const columns = Math.max(header.length, ...rows.map((r) => r.length));
+  if (columns < 2) return null;
+  const shown = Math.min(columns, MAX_COLUMNS);
+  const cut = rows.length > MAX_ROWS || columns > MAX_COLUMNS;
+  const fit = (row: string[]) => Array.from({ length: shown }, (_, i) => row[i] ?? '');
+  const body = rows.slice(0, MAX_ROWS).map(fit);
+  const numeric = Array.from({ length: shown }, (_, c) => {
+    const cells = body.map((r) => r[c]!.trim()).filter((v) => v !== '');
+    return cells.length > 0 && cells.every(looksNumeric);
+  });
+  return { header: fit(header), rows: body, numeric, cut };
+}
+
+function parse(text: string, separator: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (c === '"') quoted = false;
+      else cell += c;
+    } else if (c === '"' && cell.trim() === '') {
+      cell = '';
+      quoted = true;
+    } else if (c === separator) {
+      row.push(cell);
+      cell = '';
+    } else if (c === '\n') {
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+      // The rest is counted as cut, not read.
+      if (rows.length > MAX_ROWS + 1) {
+        rows.push([]);
+        return rows;
+      }
+    } else cell += c;
+  }
+  if (cell !== '' || row.length) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows;
+}
+
+/** "1.234,50", "-12", "€ 2.600", "45%", "15/12/2026". */
+function looksNumeric(cell: string): boolean {
+  const core = cell.replace(/^[€$£+\- ]+/, '').replace(/[%€ ]+$/, '');
+  return /^[0-9][0-9.,/\-: ]*$/.test(core);
+}

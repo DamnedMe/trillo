@@ -90,6 +90,13 @@ pub enum Command {
     LoadChatPhoto(trillo_core::content::FileRef),
     /// Downloads a document to read it (answered with [`Event::Document`]).
     LoadDocument(trillo_core::content::FileRef),
+    /// Downloads a document, writes it to `path` and hands it to another
+    /// program (see `opener.rs`).
+    OpenOutside {
+        file: trillo_core::content::FileRef,
+        path: PathBuf,
+        opener: crate::opener::Opener,
+    },
     /// Downloads a video and opens it in the computer's player.
     PlayVideo(trillo_core::content::FileRef),
     /// Writes a downloaded file to `to`.
@@ -522,6 +529,7 @@ impl Engine<'_> {
                 | Command::LoadVoice(_)
                 | Command::LoadChatPhoto(_)
                 | Command::LoadDocument(_)
+                | Command::OpenOutside { .. }
                 | Command::PlayVideo(_)
                 | Command::Devices
                 | Command::LinkStart
@@ -620,6 +628,27 @@ impl Engine<'_> {
                     bytes: bytes.ok(),
                 });
                 Ok(())
+            }
+            Command::OpenOutside { file, path, opener } => {
+                let bytes = if path.is_file() {
+                    Ok(vec![])
+                } else {
+                    self.client.download(&file)
+                };
+                bytes
+                    .map_err(|e| format!("«{}» non scaricato: {e}", file.name))
+                    .and_then(|bytes| {
+                        crate::opener::open(&path, &bytes, &opener).map_err(|e| {
+                            tracing::warn!("file non aperto: {e}");
+                            match opener {
+                                crate::opener::Opener::Program(p) => format!(
+                                    "{} non si è aperto: sceglilo di nuovo nelle Impostazioni, alla voce File",
+                                    p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+                                ),
+                                _ => "Nessun programma del computer apre questo file: salvalo".into(),
+                            }
+                        })
+                    })
             }
             Command::PlayVideo(file) => match crate::media::video_path(&file) {
                 None => Err("questo video non si può aprire qui: salvalo".into()),

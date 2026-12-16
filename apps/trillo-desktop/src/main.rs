@@ -27,6 +27,7 @@ mod identity;
 mod links;
 mod media;
 mod notify;
+mod opener;
 mod photo;
 mod picker;
 mod settings;

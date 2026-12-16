@@ -3554,6 +3554,73 @@ a.button {
   box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
 }
 
+/* Centred while it fits, from the left edge (with its margin) once wider. */
+.doc-table-box {
+  display: flex;
+  justify-content: safe center;
+  min-width: min-content;
+  padding: 12px;
+}
+
+.doc-table-wrap {
+  flex: none;
+  border-radius: 18px;
+  background: #fff;
+  color: var(--text);
+  overflow: clip;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
+}
+
+.doc-table {
+  border-collapse: collapse;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.doc-table th,
+.doc-table td {
+  max-width: 260px;
+  padding: 9px 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+
+.doc-table th {
+  position: sticky;
+  top: 0;
+  font-weight: 700;
+  background: #f1f1f3;
+}
+
+.doc-table tbody tr:nth-child(even) {
+  background: rgba(24, 24, 27, 0.04);
+}
+
+.doc-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-table-note {
+  margin: 0;
+  padding: 10px 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+:root[data-tema='scuro'] .doc-table-wrap {
+  background: #1c1c21;
+}
+
+:root[data-tema='scuro'] .doc-table th {
+  background: #26262b;
+}
+
+:root[data-tema='scuro'] .doc-table tbody tr:nth-child(even) {
+  background: rgba(255, 255, 255, 0.04);
+}
+
 :root[data-tema='scuro'] .doc-text {
   background: #1c1c21;
 }
