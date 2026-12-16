@@ -46,6 +46,15 @@ pub struct Settings {
     /// is hidden, archived chats are still found with the search.
     #[serde(default = "yes")]
     pub archived_row: bool,
+    /// What opens a PDF, a text file, another document someone sent
+    /// (see `opener.rs`): "" Trillo (reader, or save), "sistema" the
+    /// computer's program, or the path of a program.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub open_pdf: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub open_text: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub open_other: String,
     /// The widgets of the right-hand column, in order, by name (see
     /// `widgets::NAMES`).
     #[serde(default = "crate::widgets::default_names")]
@@ -75,6 +84,9 @@ impl Settings {
             ringtone: String::new(),
             sticker_model: String::new(),
             archived_row: true,
+            open_pdf: String::new(),
+            open_text: String::new(),
+            open_other: String::new(),
             widgets: crate::widgets::default_names(),
         }
     }
@@ -208,6 +220,9 @@ mod tests {
             notification_sound: String::new(),
             ringtone: String::new(),
             archived_row: false,
+            open_pdf: "sistema".into(),
+            open_text: String::new(),
+            open_other: "/usr/bin/libreoffice".into(),
             widgets: vec!["team".into()],
         }
     }

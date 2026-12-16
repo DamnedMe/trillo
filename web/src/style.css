@@ -3486,6 +3486,234 @@ a.button {
   color: #fff;
 }
 
+/* ---- a document on the whole screen: sheets of paper on the black ------------------------ */
+
+.doc-viewer {
+  display: block;
+}
+
+.doc-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: calc(var(--top) + 52px) 0 calc(env(safe-area-inset-bottom, 0px) + 84px);
+  scrollbar-width: none;
+}
+
+.doc-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.doc-pages {
+  min-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0 0;
+  margin: 0 auto;
+}
+
+.doc-page {
+  position: relative;
+  flex: none;
+  background: #fff;
+  border-radius: 4px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.doc-page > span {
+  color: #a1a1aa;
+  font-size: 13px;
+}
+
+.doc-page > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.doc-text {
+  margin: 12px;
+  padding: 20px;
+  border-radius: 18px;
+  background: #fff;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
+}
+
+/* Centred while it fits, from the left edge (with its margin) once wider. */
+.doc-table-box {
+  display: flex;
+  justify-content: safe center;
+  min-width: min-content;
+  padding: 12px;
+}
+
+.doc-table-wrap {
+  flex: none;
+  border-radius: 18px;
+  background: #fff;
+  color: var(--text);
+  overflow: clip;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
+}
+
+.doc-table {
+  border-collapse: collapse;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.doc-table th,
+.doc-table td {
+  max-width: 260px;
+  padding: 9px 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+
+.doc-table th {
+  position: sticky;
+  top: 0;
+  font-weight: 700;
+  background: #f1f1f3;
+}
+
+.doc-table tbody tr:nth-child(even) {
+  background: rgba(24, 24, 27, 0.04);
+}
+
+.doc-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-table-note {
+  margin: 0;
+  padding: 10px 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+:root[data-tema='scuro'] .doc-table-wrap {
+  background: #1c1c21;
+}
+
+:root[data-tema='scuro'] .doc-table th {
+  background: #26262b;
+}
+
+:root[data-tema='scuro'] .doc-table tbody tr:nth-child(even) {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+:root[data-tema='scuro'] .doc-text {
+  background: #1c1c21;
+}
+
+.doc-text.mono {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 12.5px;
+}
+
+.doc-title {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.25;
+}
+
+.doc-title > b,
+.doc-title > small {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.doc-title > small {
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.65;
+}
+
+.viewer-bar > .doc-title {
+  text-align: center;
+}
+
+.doc-pill {
+  position: absolute;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+  transform: translateX(-50%);
+  height: 44px;
+  padding: 0 6px 0 14px;
+  border-radius: 22px;
+  background: rgba(38, 38, 43, 0.95);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.doc-pill > i {
+  width: 1px;
+  height: 20px;
+  margin: 0 6px 0 8px;
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.doc-pill button {
+  min-width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  font: inherit;
+}
+
+.doc-pill button.doc-zoom {
+  background: transparent;
+  min-width: 48px;
+}
+
+.doc-pill button:disabled {
+  opacity: 0.4;
+}
+
+.doc-note {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  max-width: calc(100% - 48px);
+  padding: 11px 18px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.15);
+  font-size: 13px;
+  text-align: center;
+}
+
 /* ---- the list of chats: what a long press set ------------------------------------------- */
 
 .chat-row {

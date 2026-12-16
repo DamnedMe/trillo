@@ -21,17 +21,19 @@ use trillo_protocol::{Presence, api::ChatKind};
 use crate::attach::{self, Clip, Source, Staged};
 use crate::calendar::{self, Calendar, Ctx};
 use crate::devices;
+use crate::document::Documents;
 use crate::engine::{self, Command, Event, LinkJob, LinkStep};
 use crate::links::{self, Fetched};
 use crate::media::{self, Media};
 use crate::notify;
+use crate::opener;
 use crate::settings::{self, Settings};
 use crate::stickers::{self, Stickers};
 use crate::voice::{self, Voice};
 use crate::{
-    Attachment, Cal, ChatItem, Colleague, Dev, LinkStrip, MainWindow, MessageItem, MessageMenu,
-    Opz, PaneData, PollOption, PollVoter, Reaction, SoundChoice, Stk, TrilloEntry, WidgetFile,
-    WidgetLink,
+    Attachment, Cal, ChatItem, Colleague, Dev, Doc, LinkStrip, MainWindow, MessageItem,
+    MessageMenu, OpenerRow, Opz, PaneData, PollOption, PollVoter, Reaction, SoundChoice, Stk,
+    TrilloEntry, WidgetFile, WidgetLink,
 };
 
 /// Most chats on screen at once.
@@ -103,6 +105,8 @@ struct Ui {
     media: Media,
     /// The photo open large over the window.
     viewing: Option<FileRef>,
+    /// The document read over the window.
+    docs: Documents,
     /// Asks the engine how the link of a phone is going, once a second
     /// from the moment a code is out to the end.
     link_timer: slint::Timer,
@@ -200,6 +204,7 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
         |loaded| post(move |ui| ui.sticker_loaded(loaded)),
     );
     let media = Media::new(&window, |loaded| post(move |ui| ui.photo_loaded(loaded)));
+    let docs = Documents::new(&window, |ready| post(move |ui| ui.docs.ready(ready)));
     let voice = Voice::new(&window);
     window.show()?;
 
@@ -233,6 +238,7 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             pending_direct_call: None,
             stickers,
             media,
+            docs,
             viewing: None,
             link_timer: slint::Timer::default(),
             link_expires: 0,
@@ -439,6 +445,36 @@ fn wire(w: &MainWindow) {
             ui.media.closed();
         });
     });
+    {
+        let d = w.global::<Doc>();
+        d.on_close(|| {
+            with_ui(|ui| ui.docs.closed());
+        });
+        d.on_open_outside(|| {
+            with_ui(|ui| {
+                if let Some(file) = ui.docs.file() {
+                    let o = ui.opener(opener::Class::of(&file));
+                    ui.open_outside(file, o);
+                }
+            });
+        });
+        d.on_save(|| {
+            with_ui(|ui| {
+                if let Some(file) = ui.docs.file() {
+                    save_dialog(file);
+                }
+            });
+        });
+        d.on_zoom(|step| {
+            with_ui(|ui| ui.docs.zoom(step));
+        });
+        d.on_scrolled(|top, height| {
+            with_ui(|ui| ui.docs.scrolled(top, height));
+        });
+        d.on_resized(|width| {
+            with_ui(|ui| ui.docs.resized(width));
+        });
+    }
     w.on_viewer_save(|| {
         with_ui(|ui| {
             if let Some(file) = ui.viewing.clone() {
@@ -657,7 +693,8 @@ fn wire(w: &MainWindow) {
             g.set_ringtone(or_chip(&ui.settings.ringtone).into());
             g.set_team_secret(ui.settings.team_secret.clone().into());
             g.set_error("".into());
-            g.set_open(true);
+            ui.refresh_openers();
+            ui.window.global::<Opz>().set_open(true);
         });
     });
     w.on_retry(|| {
@@ -770,6 +807,23 @@ fn wire_settings(w: &MainWindow) {
     };
     g.set_notifications(choices(&trillo_media::tones::NOTIFICATIONS));
     g.set_ringtones(choices(&trillo_media::tones::RINGTONES));
+    g.on_pick_opener(|id, how| {
+        let Some(class) = opener::Class::from_id(&id) else {
+            return;
+        };
+        let chosen = match how.as_str() {
+            "trillo" => Some(opener::Opener::Trillo),
+            "sistema" => Some(opener::Opener::System),
+            _ => pick_program().map(opener::Opener::Program),
+        };
+        with_ui(|ui| {
+            if let Some(chosen) = chosen {
+                *ui.opener_slot(class) = chosen.saved();
+                ui.save_settings();
+            }
+            ui.refresh_openers();
+        });
+    });
     g.on_listen_notification(|id| {
         with_ui(|ui| ui.voice.effect(trillo_media::tones::notification(&id))).unwrap_or(());
     });
@@ -1324,6 +1378,7 @@ impl Ui {
             Event::StickerSent { sticker, file } => self.stickers.sent(&sticker, file),
             Event::Sticker { blob, png } => self.stickers.downloaded(&blob, png),
             Event::ChatPhoto { blob, bytes } => self.media.downloaded(&blob, bytes),
+            Event::Document { blob, bytes } => self.docs.downloaded(&blob, bytes),
             Event::Photo { avatar, pixels } => {
                 self.photos.insert(avatar, pixels.map(Image::from_rgba8));
                 self.refresh_me();
@@ -2529,8 +2584,9 @@ impl Ui {
         });
     }
 
-    /// A click on a file: a photo opens large, a video in the player, any
-    /// other file asks where to save it.
+    /// A click on a file: a photo opens large, a video in the player, a
+    /// PDF or a text file in the reader, any other file asks where to save
+    /// it.
     fn file_clicked(&mut self, pane: usize, id: &str) {
         let file = match self.message(pane, id).map(|m| &m.content.body) {
             Some(Body::File { file, .. }) => file.clone(),
@@ -2548,7 +2604,22 @@ impl Ui {
                 self.toast("Apro il video…");
                 self.command(Command::PlayVideo(file));
             }
-            _ => save_dialog(file),
+            _ => {
+                let class = opener::Class::of(&file);
+                match (class, self.opener(class)) {
+                    (opener::Class::Other, opener::Opener::Trillo) => save_dialog(file),
+                    (_, opener::Opener::Trillo) => {
+                        let kind = trillo_docs::kind(&file.name, &file.mime);
+                        let d = self.window.global::<Doc>();
+                        d.set_can_open_outside(opener::copy_path(&file).is_some());
+                        d.set_open_outside_label("Apri con il programma del computer".into());
+                        if self.docs.view(&file, kind) {
+                            self.command(Command::LoadDocument(file));
+                        }
+                    }
+                    (_, other) => self.open_outside(file, other),
+                }
+            }
         }
     }
 
@@ -2863,6 +2934,75 @@ impl Ui {
                 stk.set_sent_seq(stk.get_sent_seq().wrapping_add(1));
             }
             Err(e) => self.toast(&format!("Adesivo non inviato: {e}")),
+        }
+    }
+
+    /// What opens a kind of file, as saved.
+    fn opener(&mut self, class: opener::Class) -> opener::Opener {
+        opener::Opener::parse(self.opener_slot(class))
+    }
+
+    fn opener_slot(&mut self, class: opener::Class) -> &mut String {
+        match class {
+            opener::Class::Pdf => &mut self.settings.open_pdf,
+            opener::Class::Text => &mut self.settings.open_text,
+            opener::Class::Other => &mut self.settings.open_other,
+        }
+    }
+
+    /// The rows of Impostazioni > File.
+    fn refresh_openers(&mut self) {
+        use opener::Class;
+        let rows: Vec<OpenerRow> = [
+            (Class::Pdf, "PDF", "Preventivi, contratti, fatture", "Anteprima di Trillo"),
+            (
+                Class::Text,
+                "Testo e tabelle",
+                "TXT, CSV, JSON, log e codice",
+                "Anteprima di Trillo",
+            ),
+            (
+                Class::Other,
+                "Altri documenti",
+                "Word, Excel, PowerPoint, LibreOffice, archivi ZIP. Programmi e script non si aprono mai: si salvano.",
+                "Chiedi dove salvarli",
+            ),
+        ]
+        .into_iter()
+        .map(|(class, label, desc, first)| {
+            let o = self.opener(class);
+            OpenerRow {
+                id: class.id().into(),
+                label: label.into(),
+                desc: desc.into(),
+                how: o.id().into(),
+                first: first.into(),
+                program: o.program_name().into(),
+            }
+        })
+        .collect();
+        self.window
+            .global::<Opz>()
+            .set_openers(ModelRc::new(VecModel::from(rows)));
+    }
+
+    /// Hands `file` to another program, or says why it cannot be.
+    fn open_outside(&mut self, file: FileRef, opener: opener::Opener) {
+        let opener = match opener {
+            opener::Opener::Trillo => opener::Opener::System,
+            o => o,
+        };
+        match opener::copy_path(&file) {
+            Some(path) => {
+                self.toast(&format!("Apro «{}»…", file.name));
+                self.command(Command::OpenOutside { file, path, opener });
+            }
+            None => {
+                self.toast(
+                    "Questo tipo di file non si apre con altri programmi: scegli dove salvarlo",
+                );
+                save_dialog(file);
+            }
         }
     }
 
@@ -3458,6 +3598,23 @@ impl Ui {
         self.window
             .set_widget_links(ModelRc::new(VecModel::from(found)));
     }
+}
+
+/// Asks for a program to open files with.
+fn pick_program() -> Option<std::path::PathBuf> {
+    let dialog = rfd::FileDialog::new().set_title("Scegli il programma");
+    let dialog = if cfg!(windows) {
+        dialog.add_filter("Programmi", &["exe"]).set_directory(
+            std::env::var_os("ProgramFiles")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_default(),
+        )
+    } else if cfg!(target_os = "macos") {
+        dialog.set_directory("/Applications")
+    } else {
+        dialog.set_directory("/usr/bin")
+    };
+    dialog.pick_file()
 }
 
 /// Asks where to save a shared file, then downloads it.

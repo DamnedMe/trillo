@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Builds Trillo's engine for the browser (crates/trillo-web) into
-# src/engine/pkg: the WebAssembly file and the JavaScript that loads it.
+# src/engine/pkg, and the document reader (crates/trillo-docs, loaded only
+# when a PDF is opened) into src/docs/pkg: each a WebAssembly file and the
+# JavaScript that loads it.
 set -euo pipefail
 
 web=$(cd "$(dirname "$0")/.." && pwd)
@@ -8,6 +10,8 @@ root=$(cd "$web/.." && pwd)
 cd "$root"
 
 cargo build -p trillo-web --target wasm32-unknown-unknown --profile web
+# Without the Chinese, Japanese and Korean character maps: a phone downloads it.
+cargo build -p trillo-docs --target wasm32-unknown-unknown --profile web --no-default-features
 
 # wasm-bindgen's tool must be the very version of the library in Cargo.lock.
 version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/[^0-9.]/, ""); print; exit }' Cargo.lock)
@@ -26,12 +30,15 @@ if [ -z "$bindgen" ]; then
     bindgen=$root/target/tools/bin/wasm-bindgen
 fi
 
-out=$web/src/engine/pkg
-mkdir -p "$out"
-"$bindgen" --target web --omit-default-module-path --out-dir "$out" \
-    "$root/target/wasm32-unknown-unknown/web/trillo_web.wasm"
+for pair in engine:trillo_web docs:trillo_docs; do
+    out=$web/src/${pair%%:*}/pkg
+    name=${pair#*:}
+    mkdir -p "$out"
+    "$bindgen" --target web --omit-default-module-path --out-dir "$out" \
+        "$root/target/wasm32-unknown-unknown/web/$name.wasm"
 
-# Smaller to download, and without names and debug sections.
-"$web/node_modules/.bin/wasm-opt" -Os --strip-debug --strip-producers \
-    -o "$out/trillo_web_bg.wasm" "$out/trillo_web_bg.wasm"
-ls -l "$out/trillo_web_bg.wasm"
+    # Smaller to download, and without names and debug sections.
+    "$web/node_modules/.bin/wasm-opt" -Os --strip-debug --strip-producers \
+        -o "$out/${name}_bg.wasm" "$out/${name}_bg.wasm"
+    ls -l "$out/${name}_bg.wasm"
+done

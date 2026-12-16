@@ -10,6 +10,7 @@ members = [
     "crates/trillo-update",
     "crates/trillo-stickers",
     "crates/trillo-web",
+    "crates/trillo-docs",
     "apps/trillo-desktop",
     "apps/trillo-installer",
     "apps/trillo-server",
@@ -35,6 +36,7 @@ trillo-tokens = { path = "crates/trillo-tokens" }
 trillo-push = { path = "crates/trillo-push" }
 trillo-update = { path = "crates/trillo-update" }
 trillo-stickers = { path = "crates/trillo-stickers" }
+trillo-docs = { path = "crates/trillo-docs" }
 
 anyhow = "1"
 thiserror = "2"
