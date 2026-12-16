@@ -150,6 +150,9 @@ struct Ui {
     widget_timer: slint::Timer,
     /// The search over the files of a chat.
     file_search: FileSearch,
+    /// The window was closed and Trillo runs in the icon next to the clock
+    /// (see `tray.rs`): nothing is on screen, so nothing is read.
+    hidden: bool,
 }
 
 /// The panel that searches the files of a chat (files.rs, global `Fil`).
@@ -187,10 +190,11 @@ fn post(f: impl FnOnce(&mut Ui) + Send + 'static) {
     });
 }
 
-/// Opens the main window with these settings and connects.
-pub fn open(settings: Settings) -> anyhow::Result<()> {
-    if let Some(w) = with_ui(|ui| ui.window.clone_strong()) {
-        w.show()?;
+/// Opens the main window with these settings and connects. Not
+/// `visible`: started with the computer, Trillo waits in the icon next to
+/// the clock and the window opens from there.
+pub fn open(settings: Settings, visible: bool) -> anyhow::Result<()> {
+    if with_ui(Ui::bring_back).is_some() {
         return Ok(());
     }
     let window = MainWindow::new()?;
@@ -241,7 +245,15 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
     let media = Media::new(&window, |loaded| post(move |ui| ui.photo_loaded(loaded)));
     let docs = Documents::new(&window, |ready| post(move |ui| ui.docs.ready(ready)));
     let voice = Voice::new(&window);
-    window.show()?;
+    // The X (ours or the system's): to the icon next to the clock, or the end.
+    window.window().on_close_requested(|| {
+        with_ui(Ui::window_closed);
+        slint::CloseRequestResponse::HideWindow
+    });
+    let keep_running = settings.keep_running;
+    if visible {
+        window.show()?;
+    }
     if zoom != 100 {
         let w = window.as_weak();
         slint::Timer::single_shot(Duration::from_millis(50), move || {
@@ -303,8 +315,12 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             widget_heights: vec![],
             widget_timer: slint::Timer::default(),
             file_search: FileSearch::default(),
+            hidden: !visible,
         })
     });
+    if keep_running {
+        crate::tray::start();
+    }
     with_ui(|ui| {
         ui.calendar.start(|| {
             with_ui(Ui::calendar_tick);
@@ -354,6 +370,28 @@ fn minimize_now(window: &slint::Window) {
         .is_none()
     {
         window.set_minimized(true);
+    }
+}
+
+/// Brings the window back: from the icon next to the clock, a click on a
+/// notification, or Trillo started again while it runs.
+pub fn bring_back() {
+    with_ui(Ui::bring_back);
+}
+
+/// "Esci da Trillo": closes it for good (calls included).
+pub fn quit() {
+    let _ = slint::quit_event_loop();
+}
+
+/// Ends Trillo once nothing is left on screen and it was not asked to stay
+/// in the icon next to the clock (the event loop no longer ends by itself
+/// when the last window closes; see `main.rs`).
+pub fn quit_if_idle() {
+    let stays =
+        with_ui(|ui| ui.settings.keep_running || ui.window.window().is_visible()).unwrap_or(false);
+    if !stays && !crate::call::is_open() && !crate::setup::is_open() {
+        let _ = slint::quit_event_loop();
     }
 }
 
@@ -891,6 +929,8 @@ fn wire(w: &MainWindow) {
             g.set_ringtone(or_chip(&ui.settings.ringtone).into());
             g.set_team_secret(ui.settings.team_secret.clone().into());
             g.set_error("".into());
+            g.set_keep_running(ui.settings.keep_running);
+            g.set_autostart(crate::autostart::is_on());
             ui.refresh_openers();
             ui.window.global::<Opz>().set_open(true);
         });
@@ -988,6 +1028,27 @@ fn wire_settings(w: &MainWindow) {
             ui.save_settings();
             ui.refresh_chats();
         });
+    });
+    g.on_keep_running_changed(|on| {
+        with_ui(|ui| {
+            ui.settings.keep_running = on;
+            ui.save_settings();
+        });
+        if on {
+            crate::tray::start();
+        } else {
+            crate::tray::stop();
+        }
+    });
+    g.on_autostart_changed(|on| {
+        if let Err(e) = crate::autostart::set(on) {
+            with_ui(|ui| {
+                ui.window
+                    .global::<Opz>()
+                    .set_autostart(crate::autostart::is_on());
+                ui.toast(&format!("Avvio con il computer non cambiato: {e}"));
+            });
+        }
     });
     g.on_check_update(crate::update::check_now);
     let choices = |list: &[trillo_media::tones::Tone]| {
@@ -1366,7 +1427,7 @@ impl Ui {
             self.toast(&title);
             notify::show(title, body, move || {
                 with_ui(|ui| {
-                    notify::raise(&ui.window);
+                    ui.bring_back();
                     ui.window.set_section(2);
                     ui.open_event(&chat, &id);
                 });
@@ -1480,11 +1541,10 @@ impl Ui {
                 self.refresh_trillo();
                 self.refresh_chats();
                 self.refresh_pane_headers();
-                // Chats on screen are read as soon as something arrives.
-                for c in &self.chats {
-                    if (c.unread > 0 || c.trillo) && self.panes.iter().any(|p| p.chat == c.id) {
-                        self.command(Command::MarkRead(c.id.clone()));
-                    }
+                // Chats on screen are read as soon as something arrives
+                // (not while the window is closed: nobody sees them).
+                if !self.hidden {
+                    self.read_shown();
                 }
             }
             Event::Messages {
@@ -1639,7 +1699,7 @@ impl Ui {
         let chat = chat.to_string();
         notify::show(title, body, move || {
             with_ui(|ui| {
-                notify::raise(&ui.window);
+                ui.bring_back();
                 ui.open_chat(&chat, false);
             });
         });
@@ -1820,6 +1880,12 @@ impl Ui {
             .map(|c| c.unread)
             .sum();
         self.window.set_unread_total(unread as i32);
+        crate::tray::set_unread(
+            self.chats
+                .iter()
+                .filter(|c| !c.hidden && !c.gone && ((!c.muted && c.unread > 0) || c.trillo))
+                .count(),
+        );
         self.window
             .set_trillo_waiting(self.chats.iter().any(|c| c.trillo));
         let team = self
@@ -2407,10 +2473,64 @@ impl Ui {
         self.panes.get(pane).map(|p| p.chat.clone())
     }
 
+    /// The window was closed (its X or the system's).
+    fn window_closed(&mut self) {
+        if !self.settings.keep_running {
+            // As before: Trillo ends with its window, or with the call
+            // still open in its own window. After the window is gone.
+            slint::Timer::single_shot(Duration::ZERO, quit_if_idle);
+            return;
+        }
+        self.hidden = true;
+        // The pointer leaves with the window: the X it was on is not still
+        // lit when the window comes back.
+        self.window
+            .window()
+            .dispatch_event(slint::platform::WindowEvent::PointerExited);
+        // Nothing on screen: the engine stops reading the open chats'
+        // messages again at each change; they come back with the window.
+        self.command(Command::Show(vec![]));
+        crate::tray::start();
+        crate::tray::trim_soon();
+        if !self.settings.tray_told {
+            self.settings.tray_told = true;
+            self.save_settings();
+            notify::show(
+                "Trillo resta attivo".into(),
+                "Ti avviso qui quando arrivano messaggi, trilli e chiamate. Per chiuderlo del \
+                 tutto: tasto destro sull'icona vicino all'orologio, «Esci da Trillo»."
+                    .into(),
+                bring_back,
+            );
+        }
+    }
+
+    /// Shows the window again, in front.
+    fn bring_back(&mut self) {
+        notify::raise(&self.window);
+        if std::mem::take(&mut self.hidden) {
+            // The open chats come back up to date, and are read now.
+            self.shown_changed();
+            self.read_shown();
+        }
+    }
+
+    /// Marks read the chats on screen that have something new.
+    fn read_shown(&self) {
+        for c in &self.chats {
+            if (c.unread > 0 || c.trillo) && self.panes.iter().any(|p| p.chat == c.id) {
+                self.command(Command::MarkRead(c.id.clone()));
+            }
+        }
+    }
+
     fn shown_changed(&mut self) {
-        self.command(Command::Show(
-            self.panes.iter().map(|p| p.chat.clone()).collect(),
-        ));
+        // With the window closed nothing is on screen (see `window_closed`).
+        self.command(Command::Show(if self.hidden {
+            vec![]
+        } else {
+            self.panes.iter().map(|p| p.chat.clone()).collect()
+        }));
         self.refresh_chats();
         self.refresh_replies();
         self.refresh_widgets();

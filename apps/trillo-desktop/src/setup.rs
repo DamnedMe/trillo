@@ -79,6 +79,10 @@ pub fn open(initial: Settings, editing: bool) -> anyhow::Result<()> {
         });
     });
     window.on_cancel(close);
+    window.window().on_close_requested(|| {
+        close();
+        slint::CloseRequestResponse::HideWindow
+    });
 
     window.show()?;
     SETUP.with(|s| *s.borrow_mut() = Some(window));
@@ -89,7 +93,7 @@ pub fn open(initial: Settings, editing: bool) -> anyhow::Result<()> {
 /// this order, so the event loop never sees zero windows and quits).
 fn start_chat(settings: Settings) {
     crate::chat::close();
-    match crate::chat::open(settings) {
+    match crate::chat::open(settings, true) {
         Ok(()) => close(),
         Err(e) => {
             if let Some(w) = SETUP.with(|s| s.borrow().as_ref().map(|w| w.clone_strong())) {
@@ -115,4 +119,11 @@ fn close() {
     if let Some(w) = SETUP.with(|s| s.borrow_mut().take()) {
         let _ = w.hide();
     }
+    // Cancelled with nothing else open: Trillo ends.
+    slint::Timer::single_shot(std::time::Duration::ZERO, crate::chat::quit_if_idle);
+}
+
+/// Whether the settings window is open.
+pub fn is_open() -> bool {
+    SETUP.with(|s| s.try_borrow().map_or(true, |s| s.is_some()))
 }

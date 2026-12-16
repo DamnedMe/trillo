@@ -57,7 +57,20 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 [target.'cfg(windows)'.dependencies]
 # Groups the window with the Start menu shortcut, names its notifications
 # and opens a page in the browser.
-windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# Also: "Avvia con il computer" (Registry) and giving memory back while the
+# window is closed (ProcessStatus, Threading).
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Gives freed memory back to the system while the window is closed (tray.rs).
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = "3"

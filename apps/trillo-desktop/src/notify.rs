@@ -8,7 +8,8 @@ use crate::MainWindow;
 /// Whether the window is in front. `None` when the platform cannot tell.
 pub fn window_active(window: &MainWindow) -> Option<bool> {
     use slint::winit_030::WinitWindowAccessor;
-    if window.window().is_minimized() {
+    // Closed into the icon next to the clock, or minimized.
+    if !window.window().is_visible() || window.window().is_minimized() {
         return Some(false);
     }
     window.window().with_winit_window(|w| w.has_focus())
@@ -42,7 +43,17 @@ pub fn show(title: String, body: String, on_click: impl FnOnce() + Send + 'stati
                         let _ = slint::invoke_from_event_loop(on_click);
                     }
                 }),
-                #[cfg(not(all(unix, not(target_os = "macos"))))]
+                // A click on the toast while it is on screen (the thread
+                // waits until it is clicked, closed or gone by itself).
+                #[cfg(windows)]
+                Ok(handle) => {
+                    let _ = handle.wait_for_response(|r: &notify_rust::NotificationResponse| {
+                        if *r == notify_rust::NotificationResponse::Default {
+                            let _ = slint::invoke_from_event_loop(on_click);
+                        }
+                    });
+                }
+                #[cfg(target_os = "macos")]
                 Ok(_) => drop(on_click),
                 Err(e) => tracing::debug!("notifica non mostrata: {e}"),
             }

@@ -197,10 +197,21 @@ pub fn open(config: Config) -> anyhow::Result<()> {
             });
             let _ = slint::invoke_from_event_loop(|| {
                 CALL.with(|c| c.borrow_mut().take());
+                // The main window may be closed: then Trillo ends here,
+                // unless it stays in the icon next to the clock.
+                crate::chat::quit_if_idle();
             });
         } else {
             let _ = slint::quit_event_loop();
         }
+    });
+    // The system's X does what ours does: leave and close.
+    let w = window.as_weak();
+    window.window().on_close_requested(move || {
+        if let Some(w) = w.upgrade() {
+            w.invoke_close_window();
+        }
+        slint::CloseRequestResponse::HideWindow
     });
     let w = window.as_weak();
     let cfg = config.clone();
@@ -217,6 +228,11 @@ pub fn open(config: Config) -> anyhow::Result<()> {
         }
     });
     Ok(())
+}
+
+/// Whether a call window is open.
+pub fn is_open() -> bool {
+    CALL.with(|c| c.try_borrow().map_or(true, |c| c.is_some()))
 }
 
 /// Leaves the call, if any. Called once the event loop has ended.

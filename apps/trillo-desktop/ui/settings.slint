@@ -31,7 +31,8 @@ export struct OpenerRow {
 
 export global Opz {
     in-out property <bool> open: false;
-    // profilo, aspetto, suoni, dispositivi, adesivi, team, aggiornamento
+    // profilo, aspetto, suoni, avvio, file, dispositivi, adesivi, team,
+    // aggiornamento
     in-out property <string> cat: "profilo";
 
     // Team e server: what is saved, and the fields while they are edited.
@@ -55,6 +56,13 @@ export global Opz {
     // Aspetto: the "Archiviate" row at the top of the chat list.
     in-out property <bool> archived-row: true;
     callback archived-row-changed(bool);
+
+    // Avvio e chiusura: the X leaves Trillo in the icon next to the clock,
+    // and Trillo starts with the computer.
+    in-out property <bool> keep-running: true;
+    callback keep-running-changed(bool);
+    in-out property <bool> autostart;
+    callback autostart-changed(bool);
 
     // Aggiornamento software.
     in property <string> version;
@@ -412,6 +420,7 @@ export component SettingsPage inherits Rectangle {
                     NavRow { icon: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"; label: "Profilo"; on: Opz.cat == "profilo"; clicked => { Opz.cat = "profilo"; } }
                     NavRow { icon: Theme.dark ? Icons.moon : Icons.sun; label: "Aspetto"; on: Opz.cat == "aspetto"; clicked => { Opz.cat = "aspetto"; } }
                     NavRow { icon: Icons.bell; label: "Suoni"; on: Opz.cat == "suoni"; clicked => { Opz.cat = "suoni"; } }
+                    NavRow { icon: "M18.36 6.64a9 9 0 1 1-12.73 0 M12 2v10"; label: "Avvio e chiusura"; on: Opz.cat == "avvio"; clicked => { Opz.cat = "avvio"; } }
                     NavRow { icon: Icons.file; label: "File"; on: Opz.cat == "file"; clicked => { Opz.cat = "file"; } }
                     NavRow { icon: Icons.smartphone; label: "Dispositivi"; on: Opz.cat == "dispositivi"; clicked => { Opz.cat = "dispositivi"; Dev.shown(); } }
                     NavRow { icon: Icons.smile; label: "Adesivi"; on: Opz.cat == "adesivi"; clicked => { Opz.cat = "adesivi"; } }
@@ -449,6 +458,7 @@ export component SettingsPage inherits Rectangle {
                                 text: Opz.cat == "profilo" ? "Profilo"
                                     : Opz.cat == "aspetto" ? "Aspetto"
                                     : Opz.cat == "suoni" ? "Suoni"
+                                    : Opz.cat == "avvio" ? "Avvio e chiusura"
                                     : Opz.cat == "file" ? "File"
                                     : Opz.cat == "dispositivi" ? "Dispositivi"
                                     : Opz.cat == "adesivi" ? "Adesivi"
@@ -463,6 +473,7 @@ export component SettingsPage inherits Rectangle {
                                 text: Opz.cat == "profilo" ? "Come ti vedono i colleghi."
                                     : Opz.cat == "aspetto" ? "Le modifiche si vedono subito e si salvano da sole."
                                     : Opz.cat == "suoni" ? "Tocca un suono per sentirlo e sceglierlo. Con «Non disturbare» Trillo resta in silenzio."
+                                    : Opz.cat == "avvio" ? "Come Trillo resta pronto per messaggi, trilli e chiamate. Vale solo per questo computer."
                                     : Opz.cat == "file" ? "Con che cosa si aprono i file che ricevi. Vale solo per questo computer."
                                     : Opz.cat == "dispositivi" ? "Dove hai fatto l'accesso. Ogni dispositivo ha le sue chiavi."
                                     : Opz.cat == "adesivi" ? "Gli adesivi si creano con Google Gemini, con la tua chiave."
@@ -561,6 +572,36 @@ export component SettingsPage inherits Rectangle {
                                 on: Opz.ringtone == r.id;
                                 picked => { Opz.ringtone = r.id; Opz.pick-ringtone(r.id); }
                                 listen => { Opz.listen-ringtone(r.id); }
+                            }
+                        }
+
+                        // ---- Avvio e chiusura
+                        if Opz.cat == "avvio": Group {
+                            title: "QUANDO CHIUDI LA FINESTRA";
+                            Row {
+                                label: "Resta attivo vicino all'orologio";
+                                desc: Opz.keep-running
+                                    ? "Con la X Trillo non si spegne: ricevi messaggi, trilli e chiamate e la finestra si riapre dall'icona. Per chiuderlo del tutto: tasto destro sull'icona, «Esci da Trillo»."
+                                    : "Con la X Trillo si chiude del tutto: finché non lo riapri non ricevi messaggi né chiamate.";
+                                Toggle {
+                                    label: "Resta attivo quando chiudi la finestra";
+                                    on: Opz.keep-running;
+                                    toggled(on) => { Opz.keep-running = on; Opz.keep-running-changed(on); }
+                                }
+                            }
+                        }
+                        if Opz.cat == "avvio": Group {
+                            title: "ALL'ACCENSIONE";
+                            Row {
+                                label: "Avvia con il computer";
+                                desc: Opz.keep-running
+                                    ? "Trillo parte da solo, già nell'icona vicino all'orologio, senza aprire la finestra."
+                                    : "Trillo parte da solo, ridotto a icona nella barra delle applicazioni.";
+                                Toggle {
+                                    label: "Avvia con il computer";
+                                    on: Opz.autostart;
+                                    toggled(on) => { Opz.autostart = on; Opz.autostart-changed(on); }
+                                }
                             }
                         }
 
