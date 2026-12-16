@@ -70,6 +70,10 @@ pub struct Settings {
     /// The note saying that Trillo is still there was shown once already.
     #[serde(default)]
     pub tray_told: bool,
+    /// What AI agents may do through the local MCP server (Impostazioni >
+    /// Agenti), with the secret they connect with.
+    #[serde(default)]
+    pub agenti: trillo_mcp::Policy,
 }
 
 fn hundred() -> i32 {
@@ -106,6 +110,7 @@ impl Settings {
             zoom: 100,
             keep_running: true,
             tray_told: false,
+            agenti: trillo_mcp::Policy::default(),
         }
     }
 
@@ -245,6 +250,13 @@ mod tests {
             zoom: 125,
             keep_running: false,
             tray_told: true,
+            agenti: trillo_mcp::Policy {
+                enabled: true,
+                token: "abc".into(),
+                chats: trillo_mcp::Access::Scelte,
+                chosen: vec!["c1".into()],
+                ..trillo_mcp::Policy::default()
+            },
         }
     }
 

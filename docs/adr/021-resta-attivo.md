@@ -1,4 +1,4 @@
-# ADR 020 — Ricevere messaggi con la finestra chiusa
+# ADR 021 — Ricevere messaggi con la finestra chiusa
 
 **Stato:** accettato (2026-12-16). Provato qui su Linux (Xvfb, server locale, un collega finto che scrive,
 un pannello di sistema finto per l'icona e le notifiche). **Non provato** su Windows: le parti solo Windows
@@ -15,7 +15,8 @@ consumo di risorse del PC.
    nascosta: `SLINT_DESTROY_WINDOW_ON_HIDE`, come Slint fa sempre su Wayland), quindi niente superficie di
    disegno e niente ridisegni. Restano il motore e la connessione al server che c'erano già. Due secondi
    dopo Trillo restituisce al sistema la memoria che non usa più (`malloc_trim` su Linux, il working set su
-   Windows). Riaprendo, la finestra si ricrea dove era.
+   Windows). Riaprendo, la finestra si ricrea dove era. Anche il server per gli agenti (ADR 020) resta
+   acceso, e una sua proposta arriva come notifica.
 2. **Un'icona vicino all'orologio** (`ui/tray.slint`, l'elemento `SystemTrayIcon` di Slint 1.19: nessuna
    dipendenza in più). Un clic la riapre; il menu ha "Apri Trillo" ed "Esci da Trillo". Un pallino rosso e il
    testo al passaggio del mouse dicono quante chat aspettano di essere lette (non conta quelle silenziate,

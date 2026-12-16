@@ -4,7 +4,7 @@ App leggera per la messaggistica del team, con chiamate audio e video cifrate en
 Scritta in Rust, interfaccia in [Slint](https://slint.dev). Gira su Windows 11 e Linux (Wayland e PipeWire),
 e sul telefono come web app (iPhone e Android).
 
-> Stato: **versione 0.9.** Chat, chiamate, calendario, installer, aggiornamenti automatici e
+> Stato: **versione 0.10.** Chat, chiamate, calendario, installer, aggiornamenti automatici e
 > telefono sono pronti; le novità di ogni versione sono in [`NOVITA.txt`](NOVITA.txt).
 
 ![Trillo sul PC: la chat di un gruppo con file, messaggio vocale e sondaggio, e i widget a destra](docs/immagini/schermate/chat-chiaro.png)
@@ -33,6 +33,9 @@ Schermate vere dell'app, scattate su un server di prova con colleghi inventati.
   guida dentro l'app; generare un adesivo costa qualche centesimo a chi ha messo la chiave, inviarlo è gratis
   ([ADR 012](docs/adr/012-adesivi.md)).
 - Stato di presenza scelto a mano, notifiche del sistema, tema chiaro e scuro.
+- Agenti di intelligenza artificiale (Claude Code, Codex, Cursor, VS Code…) collegati via MCP: leggono le chat
+  che scegli e propongono messaggi, reazioni, sondaggi e riunioni, che invii tu con un clic
+  ([ADR 020](docs/adr/020-agenti-mcp.md)).
 - Sul telefono la stessa chat come web app, con chiamate, calendario e notifiche: si collega al PC con un codice QR,
   e su Android c'è anche l'APK ([ADR 013](docs/adr/013-telefono.md), [ADR 016](docs/adr/016-android.md)).
 
@@ -48,6 +51,7 @@ Schermate vere dell'app, scattate su un server di prova con colleghi inventati.
 | `crates/trillo-update` | Aggiornamenti automatici: manifesto firmato e strumento di rilascio per la CI |
 | `crates/trillo-stickers` | Adesivi: richiesta a Nano Banana (API di Google), ritaglio dello sfondo, controllo dei PNG |
 | `crates/trillo-push` | Notifiche web: cifratura per il browser del telefono (RFC 8291), lasciapassare del server (RFC 8292), testo della notifica |
+| `crates/trillo-mcp` | Server MCP sul PC per gli agenti: strumenti, permessi, proposte da rivedere ([ADR 020](docs/adr/020-agenti-mcp.md)) |
 | `crates/trillo-web` | Il motore per il browser: `trillo-core` compilato in WebAssembly, per la web app del telefono |
 | `web/` | La web app per telefono (TypeScript, Preact, Vite): chat con file, vocali, sondaggi e riunioni, chiamate audio e video, calendario, stato, dispositivi, notifiche, icona sulla Home; "Verifica del telefono" a `/?verifica` |
 | `android/` | Trillo per Android: un APK senza codice che apre la web app a tutto schermo ([ADR 016](docs/adr/016-android.md)) |
@@ -72,7 +76,7 @@ l'icona sul desktop e l'avvio automatico (si possono togliere). Poi Trillo si ag
 versione la scarica e mostra "Aggiorna a…" in alto; un clic, o il prossimo avvio, e riparte aggiornato.
 Chiudendo la finestra Trillo resta attivo nell'icona vicino all'orologio e continua a ricevere messaggi, trilli
 e chiamate; per chiuderlo del tutto: tasto destro sull'icona, "Esci da Trillo" (si cambia in Impostazioni >
-Avvio e chiusura, dettagli in [ADR 020](docs/adr/020-resta-attivo.md)).
+Avvio e chiusura, dettagli in [ADR 021](docs/adr/021-resta-attivo.md)).
 Per disinstallare: "App installate" su Windows, oppure il clic destro sulla voce di Trillo nel menu di KDE.
 Dettagli in [ADR 009](docs/adr/009-installer.md).
 
