@@ -2106,9 +2106,13 @@ a.button {
   pointer-events: none;
 }
 
-/* Messages of one turn sit closer than two turns do. */
+/* Messages of one turn sit closer than two turns do: they almost touch. */
 .turn:not(.last) {
-  margin-bottom: -6px;
+  margin-bottom: -8px;
+}
+
+.turn.lead {
+  margin-top: 4px;
 }
 
 .turn > .avatar {
@@ -2152,8 +2156,22 @@ a.button {
   flex-direction: column;
 }
 
-.turn.last .bubble {
-  border-radius: 20px 20px 20px 6px;
+/* Joined to the bubbles of the same turn: the corners on the sender's
+   side close up where a neighbour touches them. */
+.turn:not(.mine):not(.lead) .bubble {
+  border-top-left-radius: 6px;
+}
+
+.turn:not(.mine):not(.last) .bubble {
+  border-bottom-left-radius: 6px;
+}
+
+.turn.mine:not(.lead) .bubble {
+  border-top-right-radius: 6px;
+}
+
+.turn.mine:not(.last) .bubble {
+  border-bottom-right-radius: 6px;
 }
 
 .mine .bubble {
@@ -2162,9 +2180,6 @@ a.button {
   color: #fff;
 }
 
-.turn.mine.last .bubble {
-  border-radius: 20px 20px 6px 20px;
-}
 
 .sending .bubble,
 .failed .bubble {
@@ -2801,13 +2816,23 @@ a.button {
   overflow: hidden;
 }
 
-.turn.last:not(.mine) .bubble > .picture:last-child,
-.turn.last:not(.mine) .bubble > .picture-wait:last-child {
+.turn:not(.mine):not(.lead) .bubble > .picture:first-child,
+.turn:not(.mine):not(.lead) .bubble > .picture-wait:first-child {
+  border-top-left-radius: 3px;
+}
+
+.turn:not(.mine):not(.last) .bubble > .picture:last-child,
+.turn:not(.mine):not(.last) .bubble > .picture-wait:last-child {
   border-bottom-left-radius: 3px;
 }
 
-.turn.mine.last .bubble > .picture:last-child,
-.turn.mine.last .bubble > .picture-wait:last-child {
+.turn.mine:not(.lead) .bubble > .picture:first-child,
+.turn.mine:not(.lead) .bubble > .picture-wait:first-child {
+  border-top-right-radius: 3px;
+}
+
+.turn.mine:not(.last) .bubble > .picture:last-child,
+.turn.mine:not(.last) .bubble > .picture-wait:last-child {
   border-bottom-right-radius: 3px;
 }
 
