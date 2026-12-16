@@ -1,9 +1,24 @@
 # Trillo
 
-App desktop leggera per la messaggistica del team, con chiamate audio e video cifrate end-to-end.
-Scritta in Rust, interfaccia in [Slint](https://slint.dev). Gira su Windows 11 e Linux (Wayland e PipeWire).
+App leggera per la messaggistica del team, con chiamate audio e video cifrate end-to-end.
+Scritta in Rust, interfaccia in [Slint](https://slint.dev). Gira su Windows 11 e Linux (Wayland e PipeWire),
+e sul telefono come web app (iPhone e Android).
 
-> Stato: **fase 6, aggiornamenti automatici, emoji e adesivi.** Chat, chiamate, calendario e installer sono pronti.
+> Stato: **versione 0.8.** Chat, chiamate, calendario, installer, aggiornamenti automatici e
+> telefono sono pronti; le novità di ogni versione sono in [`NOVITA.txt`](NOVITA.txt).
+
+![Trillo sul PC: la chat di un gruppo con file, messaggio vocale e sondaggio, e i widget a destra](docs/immagini/schermate/chat-chiaro.png)
+
+## Schermate
+
+Schermate vere dell'app, scattate su un server di prova con colleghi inventati.
+
+| | |
+|---|---|
+| ![La stessa chat con il tema scuro](docs/immagini/schermate/chat-scuro.png) | ![Il calendario della settimana con le riunioni del team](docs/immagini/schermate/calendario-scuro.png) |
+| **Tema scuro**: la chat del gruppo, con la riunione in arrivo e il sondaggio nei widget | **Calendario**: la settimana con le riunioni, la prossima e quelle in programma |
+| ![Una videochiamata con cinque persone in griglia](docs/immagini/schermate/chiamata.png) | ![La web app sul telefono: l'elenco delle chat e la chat del gruppo](docs/immagini/schermate/telefono.png) |
+| **Videochiamata**: la demo con quattro colleghi simulati (`trillo --demo`) | **Telefono**: l'elenco delle chat con un trillo appena arrivato, e la chat del gruppo |
 
 ## Cosa fa
 
@@ -18,6 +33,8 @@ Scritta in Rust, interfaccia in [Slint](https://slint.dev). Gira su Windows 11 e
   guida dentro l'app; generare un adesivo costa qualche centesimo a chi ha messo la chiave, inviarlo è gratis
   ([ADR 012](docs/adr/012-adesivi.md)).
 - Stato di presenza scelto a mano, notifiche del sistema, tema chiaro e scuro.
+- Sul telefono la stessa chat come web app, con chiamate, calendario e notifiche: si collega al PC con un codice QR,
+  e su Android c'è anche l'APK ([ADR 013](docs/adr/013-telefono.md), [ADR 016](docs/adr/016-android.md)).
 
 ## Struttura
 
