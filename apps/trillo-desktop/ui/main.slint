@@ -12,6 +12,7 @@ import { Dev, DevicesDialog } from "devices.slint";
 import { Opz, SettingsPage } from "settings.slint";
 import { CallsTab } from "calls.slint";
 import { Doc, DocumentViewer } from "document.slint";
+import { Fil, FilesPanel } from "files.slint";
 
 export { VoiceState }
 
@@ -417,6 +418,10 @@ component Pane inherits Card {
     changed attach-seq => {
         if (root.attach-mine) { composer.focus-input(); }
     }
+    // A message to bring into view (a file found by the search): it moves
+    // to a third of the height each time jump-seq changes.
+    in property <string> jump-id;
+    in property <int> jump-seq;
     // A sticker was sent from here: like a message, it is shown at once.
     in property <bool> sticker-mine;
     property <int> sticker-seq: Stk.sent-seq;
@@ -639,6 +644,13 @@ component Pane inherits Card {
                         Text { text: "I messaggi sono cifrati: solo chi è in questa chat può leggerli."; color: Theme.muted; font-size: 11px; horizontal-alignment: center; }
                     }
                     for m in root.data.messages: Bubble {
+                        property <int> jump: m.id == root.jump-id ? root.jump-seq : 0;
+                        changed jump => {
+                            if (self.jump > 0) {
+                                list.stick = false;
+                                list.content-y = max(min(0px, list.height - list.content-height), min(0px, list.height / 3 - self.y));
+                            }
+                        }
                         m: m;
                         group-chat: root.data.group;
                         vote(i) => { root.vote(m.id, i); }
@@ -1169,6 +1181,10 @@ export component MainWindow inherits Window {
     callback toggle-colleague(string);
     callback dark-changed(bool);
     callback widget-file(string);
+    // A message brought into view in one pane (see Pane.jump-id).
+    in property <int> jump-pane: -1;
+    in property <string> jump-id;
+    in property <int> jump-seq;
     callback widget-remove(int);
     callback widget-add(int);
     // A widget dropped after dragging it by this many pixels.
@@ -1613,6 +1629,8 @@ export component MainWindow inherits Window {
 
                 for p[i] in root.panes: Pane {
                     data: p;
+                    jump-id: root.jump-pane == i ? root.jump-id : "";
+                    jump-seq: root.jump-seq;
                     can-close: n > 1;
                     focused: root.focused-pane == i;
                     reply-text: root.reply-texts[i];
@@ -1814,6 +1832,23 @@ export component MainWindow inherits Window {
                                                 }
                                             }
                                             ft := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.widget-file(f.message-id); } }
+                                        }
+                                        // Every file of the chat, in a large panel with search.
+                                        Rectangle {
+                                            height: 40px;
+                                            border-radius: 20px;
+                                            background: fs.has-hover ? Theme.card2-hover : Theme.card2;
+                                            animate background { duration: Theme.quick; }
+                                            accessible-role: button;
+                                            accessible-label: "Cerca tra tutti i file della chat";
+                                            accessible-action-default => { Fil.start(); }
+                                            HorizontalLayout {
+                                                alignment: center;
+                                                spacing: 8px;
+                                                Icon { y: 12px; name: Icons.search; width: 16px; height: 16px; stroke: Theme.text; }
+                                                Text { text: "Cerca tra tutti i file"; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                                            }
+                                            fs := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Fil.start(); } }
                                         }
                                     }
                                 }
@@ -2558,6 +2593,9 @@ export component MainWindow inherits Window {
     }
 
     // A photo, large over the window
+    // Over the chat; a photo or a document opened from it shows above it.
+    if Fil.open: FilesPanel {}
+
     if root.viewer-open: Rectangle {
         background: #000000EB;
         init => { vkeys.focus(); }

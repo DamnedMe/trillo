@@ -22,7 +22,8 @@ use crate::attach::{self, Clip, Source, Staged};
 use crate::calendar::{self, Calendar, Ctx};
 use crate::devices;
 use crate::document::Documents;
-use crate::engine::{self, Command, Event, LinkJob, LinkStep};
+use crate::engine::{self, Command, Event, LinkJob, LinkStep, TextSink};
+use crate::files;
 use crate::links::{self, Fetched};
 use crate::media::{self, Media};
 use crate::notify;
@@ -31,9 +32,9 @@ use crate::settings::{self, Settings};
 use crate::stickers::{self, Stickers};
 use crate::voice::{self, Voice};
 use crate::{
-    Attachment, Cal, ChatItem, Colleague, Dev, Doc, LinkStrip, MainWindow, MessageItem,
-    MessageMenu, OpenerRow, Opz, PaneData, PollOption, PollVoter, Reaction, SoundChoice, Stk,
-    TrilloEntry, WidgetFile, WidgetLink,
+    Attachment, Cal, ChatItem, Colleague, Dev, Doc, Fil, FilePerson, FoundFile, LinkStrip,
+    MainWindow, MessageItem, MessageMenu, OpenerRow, Opz, PaneData, PollOption, PollVoter,
+    Reaction, SoundChoice, Stk, TrilloEntry, WidgetFile, WidgetLink,
 };
 
 #[path = "calls.rs"]
@@ -144,6 +145,25 @@ struct Ui {
     widget_heights: Vec<f32>,
     /// Lets a widget being taken away fade before it goes.
     widget_timer: slint::Timer,
+    /// The search over the files of a chat.
+    file_search: FileSearch,
+}
+
+/// The panel that searches the files of a chat (files.rs, global `Fil`).
+#[derive(Default)]
+struct FileSearch {
+    chat: String,
+    /// Its files, newest first, and the same as the search sees them.
+    messages: Vec<Message>,
+    entries: Vec<files::Entry>,
+    /// The words inside the files, and the blobs already asked for.
+    texts: files::Texts,
+    asked: HashSet<String>,
+    /// Blobs that could not be downloaded: asked again when the panel opens.
+    failed: HashSet<String>,
+    /// A message to bring into view once its chat shows it.
+    pending_jump: Option<(String, String)>,
+    jump_seq: i32,
 }
 
 /// Whether the main window is open (a call then returns to it when it ends).
@@ -278,6 +298,7 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             widget_order,
             widget_heights: vec![],
             widget_timer: slint::Timer::default(),
+            file_search: FileSearch::default(),
         })
     });
     with_ui(|ui| {
@@ -481,6 +502,22 @@ fn wire(w: &MainWindow) {
             let pane = ui.window.get_focused_pane().max(0) as usize;
             ui.file_clicked(pane, id.as_str());
         });
+    });
+    let f = w.global::<Fil>();
+    f.on_start(|| {
+        with_ui(|ui| ui.files_start());
+    });
+    f.on_changed(|| {
+        with_ui(|ui| ui.files_render());
+    });
+    f.on_close(|| {
+        with_ui(|ui| ui.window.global::<Fil>().set_open(false));
+    });
+    f.on_open_file(|id| {
+        with_ui(|ui| ui.files_open(id.as_str()));
+    });
+    f.on_goto(|id| {
+        with_ui(|ui| ui.files_goto(id.as_str()));
     });
     w.on_widget_remove(|w| {
         with_ui(|ui| ui.widget_remove(w));
@@ -1374,6 +1411,7 @@ impl Ui {
                 messages,
                 read_by_last,
             } => self.set_messages(&chat, messages, read_by_last),
+            Event::Files { chat, messages } => self.files_loaded(&chat, messages),
             Event::Trillo { chat, from } => {
                 let my_presence = self.users.get(&self.me).map(|u| u.presence);
                 if my_presence.is_none_or(|p| p.accepts_trillo()) {
@@ -2735,6 +2773,12 @@ impl Ui {
             Some(Body::File { file, .. }) => file.clone(),
             _ => return self.save_file(pane, id),
         };
+        self.open_file(file);
+    }
+
+    /// A shared file clicked: a photo opens large, a video in the player, a
+    /// document in Trillo or in the program chosen for it.
+    fn open_file(&mut self, file: FileRef) {
         match media::kind(&file) {
             media::Kind::Photo if !self.media.unreadable(&file.blob) => {
                 let title = format!("{} · {}", file.name, human_size(file.size));
@@ -2877,6 +2921,285 @@ impl Ui {
             }
         }
         self.refresh_widgets();
+        if let Some((c, id)) = self.file_search.pending_jump.clone()
+            && c == chat
+            && let Some(pane) = self.panes.iter().position(|p| p.chat == chat)
+            && self.panes[pane].raw.iter().any(|m| m.content.id == id)
+        {
+            self.file_search.pending_jump = None;
+            self.jump_to(pane, &id);
+        }
+    }
+
+    // ---- search over the files of a chat ----------------------------------
+
+    /// From the files widget: the panel opens on the chat in front.
+    fn files_start(&mut self) {
+        let focused = self.window.get_focused_pane().max(0) as usize;
+        let Some(chat) = self.pane_chat(focused) else {
+            return;
+        };
+        let title = self
+            .window
+            .get_panes()
+            .row_data(focused)
+            .map(|p| p.title.to_string())
+            .unwrap_or_default();
+        if self.file_search.chat != chat {
+            self.file_search.chat = chat.clone();
+            self.file_search.messages.clear();
+            self.file_search.entries.clear();
+        }
+        for blob in std::mem::take(&mut self.file_search.failed) {
+            self.file_search.asked.remove(&blob);
+        }
+        let g = self.window.global::<Fil>();
+        g.set_chat_title(title.into());
+        g.set_query("".into());
+        g.set_kind(0);
+        g.set_who("".into());
+        g.set_inside(true);
+        g.set_open(true);
+        self.files_render();
+        self.command(Command::Files(chat));
+    }
+
+    fn files_loaded(&mut self, chat: &str, messages: Vec<Message>) {
+        if chat != self.file_search.chat {
+            return;
+        }
+        self.file_search.entries = messages
+            .iter()
+            .filter_map(|m| match &m.content.body {
+                Body::File { file, .. } => Some(files::Entry {
+                    name: file.name.clone(),
+                    who: self.sender_name(&m.sender),
+                    sender: m.sender.clone(),
+                    kind: files::kind_of(&file.name),
+                    blob: file.blob.clone(),
+                    pdf: files::reader_of(&file.name, file.size) == Some(files::Reader::Pdf),
+                }),
+                _ => None,
+            })
+            .collect();
+        self.file_search.messages = messages
+            .into_iter()
+            .filter(|m| matches!(m.content.body, Body::File { .. }))
+            .collect();
+        // The people who sent files: me first, then by name.
+        let mut people: Vec<FilePerson> = Vec::new();
+        for e in &self.file_search.entries {
+            if !people.iter().any(|p| p.id == e.sender) {
+                people.push(FilePerson {
+                    id: e.sender.clone().into(),
+                    name: e.who.clone().into(),
+                });
+            }
+        }
+        people.sort_by_key(|p| (p.id != self.me, p.name.to_lowercase()));
+        self.window
+            .global::<Fil>()
+            .set_people(ModelRc::new(VecModel::from(people)));
+        self.files_render();
+    }
+
+    fn sender_name(&self, sender: &str) -> String {
+        if sender == self.me {
+            "Tu".into()
+        } else {
+            self.name_of(sender)
+        }
+    }
+
+    /// The results for what the panel asks now; the words of the files
+    /// not read yet are asked for, and the list follows as they arrive.
+    fn files_render(&mut self) {
+        let g = self.window.global::<Fil>();
+        if !g.get_open() {
+            return;
+        }
+        let filter = files::Filter {
+            query: g.get_query().to_string(),
+            kind: g.get_kind(),
+            who: g.get_who().to_string(),
+            inside: g.get_inside(),
+        };
+        let who_name = self
+            .file_search
+            .entries
+            .iter()
+            .find(|e| e.sender == filter.who)
+            .map(|e| e.who.clone())
+            .unwrap_or_default();
+        g.set_who_name(who_name.into());
+        let hits = files::search(&self.file_search.entries, &self.file_search.texts, &filter);
+        let rows: Vec<FoundFile> = hits
+            .iter()
+            .take(300)
+            .filter_map(|h| {
+                let m = self.file_search.messages.get(h.index)?;
+                let Body::File { file, .. } = &m.content.body else {
+                    return None;
+                };
+                let (inside, place, parts) = match &h.inside {
+                    Some((place, parts)) => (true, place.clone(), parts.clone()),
+                    None => (false, String::new(), files::Parts::default()),
+                };
+                Some(FoundFile {
+                    id: m.content.id.clone().into(),
+                    ext: extension(&file.name).into(),
+                    name_pre: h.name.pre.clone().into(),
+                    name_hit: h.name.hit.clone().into(),
+                    name_post: h.name.post.clone().into(),
+                    who_pre: h.who.pre.clone().into(),
+                    who_hit: h.who.hit.clone().into(),
+                    who_post: h.who.post.clone().into(),
+                    meta: format!(" · {} · {}", short_time(m.at), human_size(file.size)).into(),
+                    inside,
+                    in_place: place.into(),
+                    in_pre: parts.pre.into(),
+                    in_hit: parts.hit.into(),
+                    in_post: parts.post.into(),
+                })
+            })
+            .collect();
+        let everything =
+            filter.query.trim().is_empty() && filter.kind == 0 && filter.who.is_empty();
+        let status = if self.file_search.entries.is_empty() && self.file_search.messages.is_empty()
+        {
+            "Leggo i file della chat…".to_string()
+        } else if everything {
+            match hits.len() {
+                1 => "Un file".to_string(),
+                n => format!("Tutti i {n} file, dal più recente"),
+            }
+        } else {
+            match hits.len() {
+                1 => "1 file trovato".to_string(),
+                n => format!("{n} file trovati"),
+            }
+        };
+        g.set_status(status.into());
+        g.set_results(ModelRc::new(VecModel::from(rows)));
+
+        // The words inside: read only when they can matter.
+        let mut reading = String::new();
+        if filter.inside && !files::words(&filter.query).is_empty() {
+            let readable: Vec<&Message> = self
+                .file_search
+                .messages
+                .iter()
+                .filter(|m| match &m.content.body {
+                    Body::File { file, .. } => files::reader_of(&file.name, file.size).is_some(),
+                    _ => false,
+                })
+                .collect();
+            let wanted: Vec<FileRef> = readable
+                .iter()
+                .filter_map(|m| match &m.content.body {
+                    Body::File { file, .. } if !self.file_search.asked.contains(&file.blob) => {
+                        Some(file.clone())
+                    }
+                    _ => None,
+                })
+                .collect();
+            let done = readable
+                .iter()
+                .filter(|m| match &m.content.body {
+                    Body::File { file, .. } => self.file_search.texts.has(&file.blob),
+                    _ => false,
+                })
+                .count();
+            let failed = readable
+                .iter()
+                .filter(|m| match &m.content.body {
+                    Body::File { file, .. } => self.file_search.failed.contains(&file.blob),
+                    _ => false,
+                })
+                .count();
+            if done + failed < readable.len() {
+                reading = format!("leggo dentro i documenti, {done} di {}", readable.len());
+            } else if failed > 0 {
+                reading = match failed {
+                    1 => "un documento non si è potuto scaricare".to_string(),
+                    n => format!("{n} documenti non si sono potuti scaricare"),
+                };
+            }
+            if !wanted.is_empty() {
+                for f in &wanted {
+                    self.file_search.asked.insert(f.blob.clone());
+                }
+                self.command(Command::ReadTexts {
+                    files: wanted,
+                    done: TextSink(Box::new(|blob, text| {
+                        post(move |ui| ui.file_text(blob, text));
+                    })),
+                });
+            }
+        }
+        self.window.global::<Fil>().set_reading(reading.into());
+    }
+
+    fn file_text(&mut self, blob: String, text: Result<Option<String>, ()>) {
+        match text {
+            Ok(text) => self.file_search.texts.put(blob, text),
+            Err(()) => {
+                self.file_search.failed.insert(blob);
+            }
+        }
+        self.files_render();
+    }
+
+    fn files_open(&mut self, id: &str) {
+        let file = self
+            .file_search
+            .messages
+            .iter()
+            .find_map(|m| match &m.content.body {
+                Body::File { file, .. } if m.content.id == id => Some(file.clone()),
+                _ => None,
+            });
+        if let Some(file) = file {
+            self.open_file(file);
+        }
+    }
+
+    /// "Vai al messaggio": the panel closes and the chat shows the message,
+    /// reaching further back first if it is older than the screen.
+    fn files_goto(&mut self, id: &str) {
+        self.window.global::<Fil>().set_open(false);
+        let chat = self.file_search.chat.clone();
+        let focused = self.window.get_focused_pane().max(0) as usize;
+        let pane = if self.pane_chat(focused).as_deref() == Some(chat.as_str()) {
+            Some(focused)
+        } else {
+            self.panes.iter().position(|p| p.chat == chat)
+        };
+        let Some(pane) = pane else {
+            return;
+        };
+        if self.panes[pane].raw.iter().any(|m| m.content.id == id) {
+            return self.jump_to(pane, id);
+        }
+        let Some(seq) = self
+            .file_search
+            .messages
+            .iter()
+            .find(|m| m.content.id == id)
+            .map(|m| m.seq)
+        else {
+            return;
+        };
+        self.file_search.pending_jump = Some((chat.clone(), id.to_string()));
+        self.command(Command::Reach { chat, seq });
+    }
+
+    fn jump_to(&mut self, pane: usize, id: &str) {
+        self.file_search.jump_seq += 1;
+        self.window.set_focused_pane(pane as i32);
+        self.window.set_jump_pane(pane as i32);
+        self.window.set_jump_id(id.into());
+        self.window.set_jump_seq(self.file_search.jump_seq);
     }
 
     /// The list under the bell of a pane: the trilli of today, the latest first.
@@ -3691,7 +4014,7 @@ impl Ui {
                 }),
                 _ => None,
             })
-            .take(4)
+            .take(3)
             .collect();
         self.window
             .set_widget_files(ModelRc::new(VecModel::from(files)));

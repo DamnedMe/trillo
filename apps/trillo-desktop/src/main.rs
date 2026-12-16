@@ -23,6 +23,7 @@ mod document;
 mod emoji;
 mod emoji_font;
 mod engine;
+mod files;
 mod identity;
 mod links;
 mod media;
@@ -63,6 +64,10 @@ fn select_backend() {
 }
 
 fn main() -> anyhow::Result<()> {
+    // The PDF reader of the file search (files.rs): no window, no logging.
+    if std::env::args().nth(1).as_deref() == Some(files::PDF_ARG) {
+        std::process::exit(files::pdf_child());
+    }
     // Two rustls providers are compiled in (ureq brings aws-lc-rs, LiveKit's
     // TLS brings ring): without a choice the first TLS connection that asks
     // for the default (the live socket, a call) panics.

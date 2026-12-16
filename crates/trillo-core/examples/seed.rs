@@ -57,6 +57,41 @@ fn main() {
     for p in &mut people[1..] {
         p.sync().unwrap();
     }
+    // Real files for the search over the files of a chat: each file of the
+    // folder, from a different colleague; after the first, enough chatter
+    // that it is older than what the screen shows.
+    if let Ok(dir) = std::env::var("TRILLO_SEED_FILES") {
+        let mut paths: Vec<_> = std::fs::read_dir(dir)
+            .expect("cartella non letta")
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.is_file())
+            .collect();
+        paths.sort();
+        for (i, path) in paths.iter().enumerate() {
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            let bytes = std::fs::read(path).unwrap();
+            let who = &mut people[i % 3];
+            let file = who
+                .upload(&name, "application/octet-stream", &bytes)
+                .unwrap();
+            who.send(
+                &group,
+                Body::File {
+                    file,
+                    caption: String::new(),
+                    forwarded_from: None,
+                },
+            )
+            .unwrap();
+            if i == 0 {
+                for n in 0..140 {
+                    people[(n % 2) + 1]
+                        .send_text(&group, &format!("Messaggio di prova numero {n}"))
+                        .unwrap();
+                }
+            }
+        }
+    }
     people[0]
         .send_text(
             &group,

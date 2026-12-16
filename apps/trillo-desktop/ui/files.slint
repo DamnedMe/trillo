@@ -1,0 +1,400 @@
+// The search over the files of a chat (board "Cercare tra i file", option C,
+// of the design canvas): a large panel over the chat, opened from the files
+// widget. By name, by who sent it, by type, and by the words inside PDFs
+// and text files, all on this computer.
+
+import { Theme } from "theme.slint";
+import { Icons, Icon } from "widgets.slint";
+
+export struct FoundFile {
+    id: string,
+    ext: string,
+    // The name and the sender with the part that matched set apart.
+    name-pre: string,
+    name-hit: string,
+    name-post: string,
+    who-pre: string,
+    who-hit: string,
+    who-post: string,
+    // " · 12 dic · 2,4 MB"
+    meta: string,
+    // Found by words inside the file: where, and the words around them.
+    inside: bool,
+    in-place: string,
+    in-pre: string,
+    in-hit: string,
+    in-post: string,
+}
+
+export struct FilePerson {
+    id: string,
+    name: string,
+}
+
+export global Fil {
+    in-out property <bool> open: false;
+    // The chat the files are from.
+    in property <string> chat-title;
+    in-out property <string> query;
+    // 0 every type, 1 documents, 2 pictures, 3 videos, 4 other.
+    in-out property <int> kind: 0;
+    // A sender's id ("" anyone) and the people who sent files.
+    in-out property <string> who;
+    in property <[FilePerson]> people;
+    // The name of `who`, for its chip.
+    in property <string> who-name;
+    in-out property <bool> inside: true;
+    in property <[FoundFile]> results;
+    // "12 file trovati", and what is still being read.
+    in property <string> status;
+    in property <string> reading;
+    // From the files widget: open the panel for the chat in front.
+    callback start();
+    // The query or a filter changed.
+    callback changed();
+    callback open-file(string);
+    callback goto(string);
+    callback close();
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> on;
+    callback clicked();
+    height: 32px;
+    min-width: row.preferred-width;
+    border-radius: 16px;
+    background: on ? Theme.button-on : t.has-hover ? Theme.button-hover : Theme.button;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: text;
+    accessible-checked: on;
+    accessible-action-default => { root.clicked(); }
+    row := HorizontalLayout {
+        padding-left: root.icon != "" ? 10px : 13px;
+        padding-right: 13px;
+        spacing: 6px;
+        if root.icon != "": Icon { y: 9px; name: root.icon; width: 14px; height: 14px; stroke: root.on ? Theme.button-on-text : Theme.text; }
+        Text { text: root.text; color: root.on ? Theme.button-on-text : Theme.text; font-size: 12px; font-weight: 600; vertical-alignment: center; }
+    }
+    t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+// A line of text with one part set apart (the words that matched).
+component Marked inherits HorizontalLayout {
+    in property <string> pre;
+    in property <string> hit;
+    in property <string> post;
+    in property <length> size: 13px;
+    in property <int> weight: 400;
+    in property <color> ink: Theme.text;
+    property <color> mark: Theme.dark ? #FACC1552 : #FACC1580;
+    spacing: 0;
+    if root.pre != "": Text { text: root.pre; color: root.ink; font-size: root.size; font-weight: root.weight; overflow: elide; vertical-alignment: center; horizontal-stretch: 0; }
+    if root.hit != "": Rectangle {
+        horizontal-stretch: 0;
+        width: hit-text.preferred-width + 2px;
+        border-radius: 4px;
+        background: root.mark;
+        hit-text := Text { text: root.hit; color: Theme.text; font-size: root.size; font-weight: root.weight; }
+    }
+    Text { text: root.post; color: root.ink; font-size: root.size; font-weight: root.weight; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+}
+
+component SmallButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    callback clicked();
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+    background: t.has-hover ? Theme.button-hover : transparent;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { root.clicked(); }
+    Icon { name: root.icon; width: 16px; height: 16px; stroke: Theme.text; }
+    t := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+}
+
+component PersonRow inherits Rectangle {
+    in property <string> id;
+    in property <string> name;
+    callback picked();
+    height: 34px;
+    border-radius: 10px;
+    background: pt.has-hover ? Theme.card2-hover : transparent;
+    accessible-role: button;
+    accessible-label: name;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        Text { text: root.name; color: Theme.text; font-size: 13px; font-weight: Fil.who == root.id ? 700 : 400; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+        if Fil.who == root.id: Icon { y: 10px; name: Icons.check; width: 14px; height: 14px; stroke: Theme.text; }
+    }
+    pt := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            Fil.who = root.id;
+            root.picked();
+            Fil.changed();
+        }
+    }
+}
+
+export component FilesPanel inherits Rectangle {
+    property <bool> people-open: false;
+    background: Theme.overlay;
+    init => { field.focus(); }
+    TouchArea { clicked => { Fil.close(); } }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                Fil.close();
+                return accept;
+            }
+            reject
+        }
+    }
+    sheet := Rectangle {
+        width: min(580px, root.width - 40px);
+        height: root.height - 40px;
+        x: root.width - self.width - 20px;
+        y: 20px;
+        border-radius: 26px;
+        background: Theme.menu;
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 16px;
+        drop-shadow-color: #0000004D;
+        clip: true;
+        TouchArea { clicked => { root.people-open = false; } }
+        VerticalLayout {
+            padding: 20px;
+            padding-bottom: 0;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 10px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text { text: "File della chat"; color: Theme.text; font-size: 20px; font-weight: 700; font-family: "Space Grotesk"; }
+                    Text { text: Fil.chat-title; color: Theme.muted; font-size: 12px; overflow: elide; }
+                }
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: ct.has-hover ? Theme.button-hover : Theme.button;
+                    accessible-role: button;
+                    accessible-label: "Chiudi";
+                    accessible-action-default => { Fil.close(); }
+                    Icon { name: Icons.close; width: 16px; height: 16px; stroke: Theme.text; }
+                    ct := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Fil.close(); } }
+                }
+            }
+            // The search field
+            Rectangle {
+                height: 44px;
+                border-radius: 22px;
+                background: Theme.card2;
+                border-width: 1.5px;
+                border-color: field.has-focus ? Theme.text.with-alpha(0.55) : transparent;
+                TouchArea { mouse-cursor: MouseCursor.text; clicked => { field.focus(); } }
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 6px;
+                    spacing: 10px;
+                    Icon { y: 13px; name: Icons.search; width: 16px; height: 16px; stroke: Theme.muted; }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        field := TextInput {
+                            width: parent.width;
+                            vertical-alignment: center;
+                            single-line: true;
+                            color: Theme.text;
+                            font-size: 14px;
+                            text <=> Fil.query;
+                            selection-background-color: Theme.dark ? #FFFFFF40 : #18181B30;
+                            accessible-label: "Cerca tra i file della chat";
+                            edited => { Fil.changed(); }
+                            key-pressed(e) => {
+                                if (e.text == Key.Escape) {
+                                    Fil.close();
+                                    return accept;
+                                }
+                                reject
+                            }
+                        }
+                        if Fil.query == "": Text {
+                            width: parent.width;
+                            text: "Nome, persona o parole dentro il file";
+                            color: Theme.muted;
+                            font-size: 14px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    if Fil.query != "": SmallButton {
+                        y: 6px;
+                        icon: Icons.close;
+                        label: "Svuota la ricerca";
+                        clicked => {
+                            Fil.query = "";
+                            Fil.changed();
+                            field.focus();
+                        }
+                    }
+                }
+            }
+            // Type of file
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for c[i] in ["Tutti", "Documenti", "Immagini", "Video", "Altro"]: Chip {
+                    text: c;
+                    on: Fil.kind == i;
+                    clicked => {
+                        Fil.kind = i;
+                        Fil.changed();
+                    }
+                }
+            }
+            // Who sent it, and the words inside
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                who-chip := Chip {
+                    text: Fil.who == "" ? "Chiunque" : Fil.who-name;
+                    icon: Icons.users;
+                    on: Fil.who != "";
+                    clicked => { root.people-open = !root.people-open; }
+                }
+                Chip {
+                    text: "Anche dentro i file";
+                    icon: Fil.inside ? Icons.check : Icons.plus;
+                    on: Fil.inside;
+                    clicked => {
+                        Fil.inside = !Fil.inside;
+                        Fil.changed();
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text { text: Fil.status; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                if Fil.reading != "": Text { text: "· " + Fil.reading; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                // Scrolls with no bar; the edge fades under the last row.
+                list := Flickable {
+                    viewport-height: rows.preferred-height;
+                    // New results start from the top.
+                    property <[FoundFile]> shown: Fil.results;
+                    changed shown => { self.viewport-y = 0; }
+                    rows := VerticalLayout {
+                        y: 0;
+                        width: list.width;
+                        alignment: start;
+                        spacing: 2px;
+                        padding-bottom: 28px;
+                        for f in Fil.results: Rectangle {
+                            border-radius: 16px;
+                            background: rt.has-hover ? Theme.card2-hover : transparent;
+                            animate background { duration: Theme.quick; }
+                            rt := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Fil.open-file(f.id); } }
+                            HorizontalLayout {
+                                padding: 8px;
+                                spacing: 12px;
+                                VerticalLayout {
+                                    alignment: start;
+                                    Rectangle {
+                                        width: 40px;
+                                        height: 40px;
+                                        border-radius: 12px;
+                                        background: Theme.card2;
+                                        Text { text: f.ext; color: Theme.muted; font-size: 9px; font-weight: 700; }
+                                    }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 3px;
+                                    alignment: center;
+                                    Marked { pre: f.name-pre; hit: f.name-hit; post: f.name-post; size: 13px; weight: 600; }
+                                    HorizontalLayout {
+                                        Marked { pre: f.who-pre; hit: f.who-hit; post: f.who-post; size: 11px; ink: Theme.muted; horizontal-stretch: 0; }
+                                        Text { text: f.meta; color: Theme.muted; font-size: 11px; overflow: elide; horizontal-stretch: 1; }
+                                    }
+                                    if f.inside: Rectangle {
+                                        border-radius: 10px;
+                                        background: Theme.card2;
+                                        HorizontalLayout {
+                                            padding-left: 8px;
+                                            padding-right: 8px;
+                                            padding-top: 5px;
+                                            padding-bottom: 5px;
+                                            spacing: 4px;
+                                            Text { text: "Dentro, " + f.in-place + ":"; color: Theme.muted; font-size: 11.5px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 0; }
+                                            Marked { pre: f.in-pre; hit: f.in-hit; post: f.in-post; size: 11.5px; ink: Theme.muted; }
+                                        }
+                                    }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    HorizontalLayout {
+                                        spacing: 2px;
+                                        SmallButton { icon: Icons.eye; label: "Apri in anteprima"; clicked => { Fil.open-file(f.id); } }
+                                        SmallButton { icon: Icons.arrow-out; label: "Vai al messaggio"; clicked => { Fil.goto(f.id); } }
+                                    }
+                                }
+                            }
+                        }
+                        if Fil.results.length == 0: Rectangle {
+                            height: 70px;
+                            border-radius: 18px;
+                            border-width: 1.5px;
+                            border-color: Theme.line;
+                            Text {
+                                text: Fil.query == "" && Fil.kind == 0 && Fil.who == "" ? "Nessun file in questa chat." : "Nessun file trovato. Prova a togliere un filtro.";
+                                color: Theme.muted;
+                                font-size: 13px;
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    y: parent.height - self.height;
+                    height: 28px;
+                    background: @linear-gradient(0deg, Theme.menu 0%, Theme.menu.transparentize(1) 100%);
+                }
+            }
+        }
+        // The people who sent files, under their chip.
+        if root.people-open: Rectangle {
+            x: who-chip.absolute-position.x - sheet.absolute-position.x;
+            y: who-chip.absolute-position.y - sheet.absolute-position.y + who-chip.height + 6px;
+            width: 220px;
+            height: min(people.preferred-height, sheet.height - self.y - 20px);
+            border-radius: 16px;
+            background: Theme.menu;
+            border-width: 1px;
+            border-color: Theme.line;
+            drop-shadow-blur: 24px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000033;
+            clip: true;
+            TouchArea {}
+            Flickable {
+                viewport-height: people.preferred-height;
+                people := VerticalLayout {
+                    padding: 6px;
+                    PersonRow { id: ""; name: "Chiunque"; picked => { root.people-open = false; } }
+                    for p in Fil.people: PersonRow { id: p.id; name: p.name; picked => { root.people-open = false; } }
+                }
+            }
+        }
+    }
+
+}

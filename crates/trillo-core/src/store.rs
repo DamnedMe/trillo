@@ -1061,6 +1061,46 @@ impl Store {
         Ok(out)
     }
 
+    /// Every file shared in a chat and still there, newest first: the
+    /// search over the files of a chat reaches past the messages on screen.
+    pub fn files(&self, chat: &str) -> StoreResult<Vec<Message>> {
+        let mut stmt = self.db.prepare(
+            "SELECT id, seq, sender, at, body, edited FROM messages \
+             WHERE chat_id = ?1 AND deleted = 0 AND json_extract(body, '$.type') = 'file' \
+             ORDER BY seq DESC, at DESC",
+        )?;
+        let rows = stmt.query_map(params![chat], |r| {
+            let body: String = r.get(4)?;
+            Ok(Message {
+                chat_id: chat.to_string(),
+                content: serde_json::from_str(&body).unwrap_or(Content {
+                    id: r.get(0)?,
+                    body: Body::Unsupported,
+                }),
+                seq: r.get::<_, i64>(1)? as u64,
+                sender: r.get(2)?,
+                at: r.get(3)?,
+                edited: r.get::<_, i64>(5)? != 0,
+                deleted: false,
+                reactions: vec![],
+                tally: None,
+                event: None,
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// How many messages of a chat come at or after `seq`: how deep the
+    /// screen has to go to show that message.
+    pub fn messages_from(&self, chat: &str, seq: u64) -> StoreResult<u32> {
+        let n: i64 = self.db.query_row(
+            "SELECT COUNT(*) FROM messages WHERE chat_id = ?1 AND seq >= ?2",
+            params![chat, seq as i64],
+            |r| r.get(0),
+        )?;
+        Ok(n as u32)
+    }
+
     /// The calls started in the chats I am still in, newest first.
     pub fn calls(&self, limit: u32) -> StoreResult<Vec<CallRecord>> {
         let mut stmt = self.db.prepare(
@@ -1238,6 +1278,7 @@ fn kind_from(s: &str) -> ChatKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::content::FileRef;
 
     fn text(t: &str) -> Content {
         Content::new(Body::Text {
@@ -1550,6 +1591,52 @@ mod tests {
         s.hide_message("c1", &first.id).unwrap();
         s.hide_message("c1", "dopo-non-esiste").unwrap();
         assert_eq!(s.chats("me").unwrap()[0].last_preview, "dopo");
+    }
+
+    #[test]
+    fn files_of_a_chat_reach_past_the_screen_newest_first() {
+        let s = Store::in_memory().unwrap();
+        s.save_chat("c1", ChatKind::Group, 10).unwrap();
+        s.save_chat("c2", ChatKind::Group, 10).unwrap();
+        let file = |name: &str| {
+            Content::new(Body::File {
+                file: FileRef {
+                    blob: format!("b-{name}"),
+                    key: vec![0; 32],
+                    name: name.into(),
+                    size: 10,
+                    mime: String::new(),
+                },
+                caption: String::new(),
+                forwarded_from: None,
+            })
+        };
+        let old = file("vecchio.pdf");
+        s.apply("c1", &old, 1, "anna", 10, false).unwrap();
+        for i in 2..200 {
+            s.apply("c1", &text("chiacchiere"), i, "anna", 10 + i as i64, false)
+                .unwrap();
+        }
+        let gone = file("tolto.txt");
+        s.apply("c1", &gone, 200, "me", 300, true).unwrap();
+        s.apply("c1", &file("nuovo.png"), 201, "luca", 301, false)
+            .unwrap();
+        s.apply("c2", &file("altrove.pdf"), 1, "anna", 5, false)
+            .unwrap();
+        s.hide_message("c1", &gone.id).unwrap();
+
+        let names: Vec<String> = s
+            .files("c1")
+            .unwrap()
+            .into_iter()
+            .map(|m| match m.content.body {
+                Body::File { file, .. } => file.name,
+                _ => String::new(),
+            })
+            .collect();
+        assert_eq!(names, ["nuovo.png", "vecchio.pdf"]);
+        // To show the old file the screen needs every message since it.
+        assert_eq!(s.messages_from("c1", 1).unwrap(), 200);
     }
 
     #[test]
