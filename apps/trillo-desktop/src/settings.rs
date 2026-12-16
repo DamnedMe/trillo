@@ -46,6 +46,10 @@ pub struct Settings {
     /// is hidden, archived chats are still found with the search.
     #[serde(default = "yes")]
     pub archived_row: bool,
+    /// The widgets of the right-hand column, in order, by name (see
+    /// `widgets::NAMES`).
+    #[serde(default = "crate::widgets::default_names")]
+    pub widgets: Vec<String>,
 }
 
 fn yes() -> bool {
@@ -71,6 +75,7 @@ impl Settings {
             ringtone: String::new(),
             sticker_model: String::new(),
             archived_row: true,
+            widgets: crate::widgets::default_names(),
         }
     }
 
@@ -203,6 +208,7 @@ mod tests {
             notification_sound: String::new(),
             ringtone: String::new(),
             archived_row: false,
+            widgets: vec!["team".into()],
         }
     }
 
