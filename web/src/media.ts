@@ -106,6 +106,14 @@ export class Media {
     }
   }
 
+  /**
+   * The bytes of a document to read on screen. Not kept: the reader holds
+   * them while it is open, and a document is read rather than glanced at.
+   */
+  document(file: FileRef): Promise<ArrayBuffer> {
+    return this.engine.bytes('file', { file });
+  }
+
   /** Hands the file to the phone: its downloads, or the app that opens it. */
   async save(file: FileRef): Promise<void> {
     const link = document.createElement('a');

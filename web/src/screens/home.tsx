@@ -15,7 +15,7 @@ import { Choice, Sheet } from '../ui/sheet';
 import { Calendar } from './calendar';
 import { CallList } from './calls';
 import { PushAsk } from './notify';
-import { archivedRow } from '../prefs';
+import { archivedRow, homeWidgets, setHomeWidgets, WIDGETS, type WidgetId } from '../prefs';
 
 export type Tab = 'chat' | 'calls' | 'calendar';
 
@@ -178,7 +178,16 @@ function Widgets({ session, state, onTab }: { session: Session; state: State; on
   // can install Trillo as an app (Android) says so in the same place.
   const app = useInstall();
   const offer = !ask && app.can && !app.later;
-  const count = ask || offer ? 3 : 2;
+  // The widgets the person chose, in their order; the last card is the way
+  // to choose them, and a long press on any widget opens the same sheet.
+  const [chosen, setChosen] = useState(homeWidgets);
+  const [choosing, setChoosing] = useState(false);
+  const press = useLongPress(() => setChoosing(true));
+  const choose = (list: WidgetId[]) => {
+    setHomeWidgets(list);
+    setChosen(list);
+  };
+  const count = (ask || offer ? 1 : 0) + chosen.length + 1;
   // The question shows itself: when it comes (a moment after the home,
   // once the phone has said whether it can), the strip starts from it.
   useLayoutEffect(() => {
@@ -239,34 +248,48 @@ function Widgets({ session, state, onTab }: { session: Session; state: State; on
             </span>
           </button>
         )}
-        <button type="button" class="glass widget press" onClick={() => onTab('calendar')}>
+        {chosen.map((id) =>
+          id === 'riunione' ? (
+            <button key={id} type="button" class="glass widget press" onClick={() => onTab('calendar')} {...press}>
+              <span class="two-lines">
+                <span>{event ? startsIn(event.info.start_ms, event.info.end_ms) : 'Calendario'}</span>
+                <b class="display">{event ? event.info.title : 'Nessun evento in programma'}</b>
+              </span>
+              <span class="tile">
+                <Icon name="calendar" size={19} />
+              </span>
+            </button>
+          ) : (
+            <div key={id} class="glass widget" {...press}>
+              <span class="two-lines">
+                <span>Il team adesso</span>
+                <b class="display">
+                  {others.length === 0
+                    ? 'Ancora nessun collega'
+                    : online.length === 0
+                      ? 'Nessuno disponibile'
+                      : online.length === 1
+                        ? '1 disponibile'
+                        : `${online.length} disponibili`}
+                  {others.length > 0 && <span class="of"> su {others.length}</span>}
+                </b>
+              </span>
+              <span class="stack" aria-hidden="true">
+                {(online.length > 0 ? online : others).slice(0, 4).map((user) => (
+                  <Avatar key={user.id} id={user.id} name={user.name} size="small" />
+                ))}
+              </span>
+            </div>
+          ),
+        )}
+        <div class="glass widget widget-choose">
           <span class="two-lines">
-            <span>{event ? startsIn(event.info.start_ms, event.info.end_ms) : 'Calendario'}</span>
-            <b class="display">{event ? event.info.title : 'Nessun evento in programma'}</b>
+            <span>Widget della home</span>
+            <b class="display">Scegli quali vedere</b>
           </span>
-          <span class="tile">
-            <Icon name="calendar" size={19} />
-          </span>
-        </button>
-        <div class="glass widget">
-          <span class="two-lines">
-            <span>Il team adesso</span>
-            <b class="display">
-              {others.length === 0
-                ? 'Ancora nessun collega'
-                : online.length === 0
-                  ? 'Nessuno disponibile'
-                  : online.length === 1
-                    ? '1 disponibile'
-                    : `${online.length} disponibili`}
-              {others.length > 0 && <span class="of"> su {others.length}</span>}
-            </b>
-          </span>
-          <span class="stack" aria-hidden="true">
-            {(online.length > 0 ? online : others).slice(0, 4).map((user) => (
-              <Avatar key={user.id} id={user.id} name={user.name} size="small" />
-            ))}
-          </span>
+          <button type="button" class="button press" onClick={() => setChoosing(true)}>
+            Scegli
+          </button>
         </div>
       </div>
       <div class="dots" aria-hidden="true">
@@ -279,6 +302,68 @@ function Widgets({ session, state, onTab }: { session: Session; state: State; on
           <PushAsk session={session} state={state} done={() => setAsking(false)} later={notNow} />
         </Sheet>
       )}
+      {choosing && (
+        <Sheet title="Widget della home" close={() => setChoosing(false)}>
+          <WidgetChoice chosen={chosen} choose={choose} />
+        </Sheet>
+      )}
+    </>
+  );
+}
+
+const WIDGET_INFO: Record<WidgetId, { title: string; line: string; icon: 'calendar' | 'people' }> = {
+  riunione: { title: 'Prossima riunione', line: 'Dal calendario, con quanto manca', icon: 'calendar' },
+  team: { title: 'Il team adesso', line: 'Chi è disponibile adesso', icon: 'people' },
+};
+
+/** The sheet that picks the widgets: a switch each, and a way to move one up. */
+function WidgetChoice({ chosen, choose }: { chosen: WidgetId[]; choose: (list: WidgetId[]) => void }) {
+  // Shown ones first, in their order; then the hidden ones.
+  const all = [...chosen, ...WIDGETS.filter((id) => !chosen.includes(id))];
+  const toggle = (id: WidgetId, on: boolean) =>
+    choose(on ? all.filter((w) => w === id || chosen.includes(w)) : chosen.filter((w) => w !== id));
+  const up = (id: WidgetId) => {
+    const at = chosen.indexOf(id);
+    if (at <= 0) return;
+    choose([...chosen.slice(0, at - 1), id, chosen[at - 1]!, ...chosen.slice(at + 1)]);
+  };
+  return (
+    <>
+      <div class="sheet-head">
+        <h2>Widget della home</h2>
+        <p>Scegli quali vedere in cima alle chat. Vale solo su questo telefono.</p>
+      </div>
+      <div class="widget-picks">
+        {all.map((id) => {
+          const on = chosen.includes(id);
+          const info = WIDGET_INFO[id];
+          return (
+            <div key={id} class={`widget-pick${on ? '' : ' off'}`}>
+              <span class="tile">
+                <Icon name={info.icon} size={19} />
+              </span>
+              <label class="two-lines" for={`widget-${id}`}>
+                <b>{info.title}</b>
+                <span>{info.line}</span>
+              </label>
+              {on && chosen.indexOf(id) > 0 && (
+                <button type="button" class="widget-up press" aria-label={`Sposta in su ${info.title}`} onClick={() => up(id)}>
+                  <Icon name="down" size={17} />
+                </button>
+              )}
+              <input
+                id={`widget-${id}`}
+                type="checkbox"
+                role="switch"
+                class="switch"
+                checked={on}
+                onChange={(e) => toggle(id, e.currentTarget.checked)}
+              />
+            </div>
+          );
+        })}
+      </div>
+      {chosen.length === 0 && <p class="note">Nessun widget: in cima resta solo la scheda per sceglierli.</p>}
     </>
   );
 }

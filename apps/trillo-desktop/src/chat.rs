@@ -21,18 +21,20 @@ use trillo_protocol::{Presence, api::ChatKind};
 use crate::attach::{self, Clip, Source, Staged};
 use crate::calendar::{self, Calendar, Ctx};
 use crate::devices;
+use crate::document::Documents;
 use crate::engine::{self, Command, Event, LinkJob, LinkStep, TextSink};
 use crate::files;
 use crate::links::{self, Fetched};
 use crate::media::{self, Media};
 use crate::notify;
+use crate::opener;
 use crate::settings::{self, Settings};
 use crate::stickers::{self, Stickers};
 use crate::voice::{self, Voice};
 use crate::{
-    Attachment, Cal, ChatItem, Colleague, Dev, Fil, FilePerson, FoundFile, LinkStrip, MainWindow,
-    MessageItem, MessageMenu, Opz, PaneData, PollOption, PollVoter, Reaction, SoundChoice, Stk,
-    TrilloEntry, WidgetFile,
+    Attachment, Cal, ChatItem, Colleague, Dev, Doc, Fil, FilePerson, FoundFile, LinkStrip,
+    MainWindow, MessageItem, MessageMenu, OpenerRow, Opz, PaneData, PollOption, PollVoter,
+    Reaction, SoundChoice, Stk, TrilloEntry, WidgetFile, WidgetLink,
 };
 
 /// Most chats on screen at once.
@@ -104,6 +106,8 @@ struct Ui {
     media: Media,
     /// The photo open large over the window.
     viewing: Option<FileRef>,
+    /// The document read over the window.
+    docs: Documents,
     /// Asks the engine how the link of a phone is going, once a second
     /// from the moment a code is out to the end.
     link_timer: slint::Timer,
@@ -125,6 +129,12 @@ struct Ui {
     drop_timer: slint::Timer,
     /// The chat of the list under the mouse during a drag, and since when.
     drag_chat: Option<(String, std::time::Instant)>,
+    /// The widgets chosen on this computer, in order (see `widgets`).
+    widget_order: Rc<VecModel<i32>>,
+    /// Their heights on screen, to know where a dragged one lands.
+    widget_heights: Vec<f32>,
+    /// Lets a widget being taken away fade before it goes.
+    widget_timer: slint::Timer,
     /// The search over the files of a chat.
     file_search: FileSearch,
 }
@@ -139,6 +149,8 @@ struct FileSearch {
     /// The words inside the files, and the blobs already asked for.
     texts: files::Texts,
     asked: HashSet<String>,
+    /// Blobs that could not be downloaded: asked again when the panel opens.
+    failed: HashSet<String>,
     /// A message to bring into view once its chat shows it.
     pending_jump: Option<(String, String)>,
     jump_seq: i32,
@@ -195,6 +207,12 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
     window.set_attachments(ModelRc::from(attach_model.clone()));
     let link_model = Rc::new(VecModel::<LinkStrip>::default());
     window.set_link_strips(ModelRc::from(link_model.clone()));
+    let chosen = crate::widgets::order(&settings.widgets);
+    window.set_widget_hidden(ModelRc::new(VecModel::from(crate::widgets::hidden(
+        &chosen,
+    ))));
+    let widget_order = Rc::new(VecModel::from(chosen));
+    window.set_widget_order(ModelRc::from(widget_order.clone()));
     window.set_me_name(settings.name.clone().into());
     window.set_me_initials(initials(&settings.name).into());
     wire(&window);
@@ -206,6 +224,7 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
         |loaded| post(move |ui| ui.sticker_loaded(loaded)),
     );
     let media = Media::new(&window, |loaded| post(move |ui| ui.photo_loaded(loaded)));
+    let docs = Documents::new(&window, |ready| post(move |ui| ui.docs.ready(ready)));
     let voice = Voice::new(&window);
     window.show()?;
 
@@ -239,6 +258,7 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             pending_direct_call: None,
             stickers,
             media,
+            docs,
             viewing: None,
             link_timer: slint::Timer::default(),
             link_expires: 0,
@@ -251,6 +271,9 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             link_model,
             drop_timer: slint::Timer::default(),
             drag_chat: None,
+            widget_order,
+            widget_heights: vec![],
+            widget_timer: slint::Timer::default(),
             file_search: FileSearch::default(),
         })
     });
@@ -435,12 +458,60 @@ fn wire(w: &MainWindow) {
     f.on_goto(|id| {
         with_ui(|ui| ui.files_goto(id.as_str()));
     });
+    w.on_widget_remove(|w| {
+        with_ui(|ui| ui.widget_remove(w));
+    });
+    w.on_widget_add(|w| {
+        with_ui(|ui| ui.widget_add(w));
+    });
+    w.on_widget_drop(|at, dy| {
+        with_ui(|ui| ui.widget_drop(at as usize, dy));
+    });
+    w.on_widget_height(|at, h| {
+        let _ = with_ui(|ui| {
+            let at = at as usize;
+            if ui.widget_heights.len() <= at {
+                ui.widget_heights.resize(at + 1, 0.0);
+            }
+            ui.widget_heights[at] = h;
+        });
+    });
     w.on_viewer_close(|| {
         with_ui(|ui| {
             ui.viewing = None;
             ui.media.closed();
         });
     });
+    {
+        let d = w.global::<Doc>();
+        d.on_close(|| {
+            with_ui(|ui| ui.docs.closed());
+        });
+        d.on_open_outside(|| {
+            with_ui(|ui| {
+                if let Some(file) = ui.docs.file() {
+                    let o = ui.opener(opener::Class::of(&file));
+                    ui.open_outside(file, o);
+                }
+            });
+        });
+        d.on_save(|| {
+            with_ui(|ui| {
+                if let Some(file) = ui.docs.file() {
+                    save_dialog(file);
+                }
+            });
+        });
+        d.on_zoom(|step| {
+            with_ui(|ui| ui.docs.zoom(step));
+        });
+        d.on_scrolled(|top, height| {
+            with_ui(|ui| ui.docs.scrolled(top, height));
+        });
+        d.on_resized(|width| {
+            with_ui(|ui| ui.docs.resized(width));
+        });
+    }
     w.on_viewer_save(|| {
         with_ui(|ui| {
             if let Some(file) = ui.viewing.clone() {
@@ -659,7 +730,8 @@ fn wire(w: &MainWindow) {
             g.set_ringtone(or_chip(&ui.settings.ringtone).into());
             g.set_team_secret(ui.settings.team_secret.clone().into());
             g.set_error("".into());
-            g.set_open(true);
+            ui.refresh_openers();
+            ui.window.global::<Opz>().set_open(true);
         });
     });
     w.on_retry(|| {
@@ -772,6 +844,23 @@ fn wire_settings(w: &MainWindow) {
     };
     g.set_notifications(choices(&trillo_media::tones::NOTIFICATIONS));
     g.set_ringtones(choices(&trillo_media::tones::RINGTONES));
+    g.on_pick_opener(|id, how| {
+        let Some(class) = opener::Class::from_id(&id) else {
+            return;
+        };
+        let chosen = match how.as_str() {
+            "trillo" => Some(opener::Opener::Trillo),
+            "sistema" => Some(opener::Opener::System),
+            _ => pick_program().map(opener::Opener::Program),
+        };
+        with_ui(|ui| {
+            if let Some(chosen) = chosen {
+                *ui.opener_slot(class) = chosen.saved();
+                ui.save_settings();
+            }
+            ui.refresh_openers();
+        });
+    });
     g.on_listen_notification(|id| {
         with_ui(|ui| ui.voice.effect(trillo_media::tones::notification(&id))).unwrap_or(());
     });
@@ -1327,6 +1416,7 @@ impl Ui {
             Event::StickerSent { sticker, file } => self.stickers.sent(&sticker, file),
             Event::Sticker { blob, png } => self.stickers.downloaded(&blob, png),
             Event::ChatPhoto { blob, bytes } => self.media.downloaded(&blob, bytes),
+            Event::Document { blob, bytes } => self.docs.downloaded(&blob, bytes),
             Event::Photo { avatar, pixels } => {
                 self.photos.insert(avatar, pixels.map(Image::from_rgba8));
                 self.refresh_me();
@@ -1470,6 +1560,7 @@ impl Ui {
             })
             .collect();
         self.colleague_model.set_vec(rows);
+        self.refresh_team_now();
     }
 
     fn refresh_chats(&self) {
@@ -2531,8 +2622,9 @@ impl Ui {
         });
     }
 
-    /// A click on a file: a photo opens large, a video in the player, any
-    /// other file asks where to save it.
+    /// A click on a file: a photo opens large, a video in the player, a
+    /// PDF or a text file in the reader, any other file asks where to save
+    /// it.
     fn file_clicked(&mut self, pane: usize, id: &str) {
         let file = match self.message(pane, id).map(|m| &m.content.body) {
             Some(Body::File { file, .. }) => file.clone(),
@@ -2541,8 +2633,8 @@ impl Ui {
         self.open_file(file);
     }
 
-    /// A shared file clicked: a photo opens large, a video in the player,
-    /// anything else is saved.
+    /// A shared file clicked: a photo opens large, a video in the player, a
+    /// document in Trillo or in the program chosen for it.
     fn open_file(&mut self, file: FileRef) {
         match media::kind(&file) {
             media::Kind::Photo if !self.media.unreadable(&file.blob) => {
@@ -2556,7 +2648,22 @@ impl Ui {
                 self.toast("Apro il video…");
                 self.command(Command::PlayVideo(file));
             }
-            _ => save_dialog(file),
+            _ => {
+                let class = opener::Class::of(&file);
+                match (class, self.opener(class)) {
+                    (opener::Class::Other, opener::Opener::Trillo) => save_dialog(file),
+                    (_, opener::Opener::Trillo) => {
+                        let kind = trillo_docs::kind(&file.name, &file.mime);
+                        let d = self.window.global::<Doc>();
+                        d.set_can_open_outside(opener::copy_path(&file).is_some());
+                        d.set_open_outside_label("Apri con il programma del computer".into());
+                        if self.docs.view(&file, kind) {
+                            self.command(Command::LoadDocument(file));
+                        }
+                    }
+                    (_, other) => self.open_outside(file, other),
+                }
+            }
         }
     }
 
@@ -2699,6 +2806,9 @@ impl Ui {
             self.file_search.chat = chat.clone();
             self.file_search.messages.clear();
             self.file_search.entries.clear();
+        }
+        for blob in std::mem::take(&mut self.file_search.failed) {
+            self.file_search.asked.remove(&blob);
         }
         let g = self.window.global::<Fil>();
         g.set_chat_title(title.into());
@@ -2857,8 +2967,20 @@ impl Ui {
                     _ => false,
                 })
                 .count();
-            if done < readable.len() {
+            let failed = readable
+                .iter()
+                .filter(|m| match &m.content.body {
+                    Body::File { file, .. } => self.file_search.failed.contains(&file.blob),
+                    _ => false,
+                })
+                .count();
+            if done + failed < readable.len() {
                 reading = format!("leggo dentro i documenti, {done} di {}", readable.len());
+            } else if failed > 0 {
+                reading = match failed {
+                    1 => "un documento non si è potuto scaricare".to_string(),
+                    n => format!("{n} documenti non si sono potuti scaricare"),
+                };
             }
             if !wanted.is_empty() {
                 for f in &wanted {
@@ -2875,8 +2997,13 @@ impl Ui {
         self.window.global::<Fil>().set_reading(reading.into());
     }
 
-    fn file_text(&mut self, blob: String, text: Option<String>) {
-        self.file_search.texts.put(blob, text);
+    fn file_text(&mut self, blob: String, text: Result<Option<String>, ()>) {
+        match text {
+            Ok(text) => self.file_search.texts.put(blob, text),
+            Err(()) => {
+                self.file_search.failed.insert(blob);
+            }
+        }
         self.files_render();
     }
 
@@ -3130,6 +3257,75 @@ impl Ui {
                 stk.set_sent_seq(stk.get_sent_seq().wrapping_add(1));
             }
             Err(e) => self.toast(&format!("Adesivo non inviato: {e}")),
+        }
+    }
+
+    /// What opens a kind of file, as saved.
+    fn opener(&mut self, class: opener::Class) -> opener::Opener {
+        opener::Opener::parse(self.opener_slot(class))
+    }
+
+    fn opener_slot(&mut self, class: opener::Class) -> &mut String {
+        match class {
+            opener::Class::Pdf => &mut self.settings.open_pdf,
+            opener::Class::Text => &mut self.settings.open_text,
+            opener::Class::Other => &mut self.settings.open_other,
+        }
+    }
+
+    /// The rows of Impostazioni > File.
+    fn refresh_openers(&mut self) {
+        use opener::Class;
+        let rows: Vec<OpenerRow> = [
+            (Class::Pdf, "PDF", "Preventivi, contratti, fatture", "Anteprima di Trillo"),
+            (
+                Class::Text,
+                "Testo e tabelle",
+                "TXT, CSV, JSON, log e codice",
+                "Anteprima di Trillo",
+            ),
+            (
+                Class::Other,
+                "Altri documenti",
+                "Word, Excel, PowerPoint, LibreOffice, archivi ZIP. Programmi e script non si aprono mai: si salvano.",
+                "Chiedi dove salvarli",
+            ),
+        ]
+        .into_iter()
+        .map(|(class, label, desc, first)| {
+            let o = self.opener(class);
+            OpenerRow {
+                id: class.id().into(),
+                label: label.into(),
+                desc: desc.into(),
+                how: o.id().into(),
+                first: first.into(),
+                program: o.program_name().into(),
+            }
+        })
+        .collect();
+        self.window
+            .global::<Opz>()
+            .set_openers(ModelRc::new(VecModel::from(rows)));
+    }
+
+    /// Hands `file` to another program, or says why it cannot be.
+    fn open_outside(&mut self, file: FileRef, opener: opener::Opener) {
+        let opener = match opener {
+            opener::Opener::Trillo => opener::Opener::System,
+            o => o,
+        };
+        match opener::copy_path(&file) {
+            Some(path) => {
+                self.toast(&format!("Apro «{}»…", file.name));
+                self.command(Command::OpenOutside { file, path, opener });
+            }
+            None => {
+                self.toast(
+                    "Questo tipo di file non si apre con altri programmi: scegli dove salvarlo",
+                );
+                save_dialog(file);
+            }
         }
     }
 
@@ -3530,12 +3726,118 @@ impl Ui {
         }
     }
 
+    // ---- the choice of widgets ---------------------------------------------
+
+    fn widget_list(&self) -> Vec<i32> {
+        self.widget_order.iter().collect()
+    }
+
+    /// Saves the chosen widgets and offers the others under "Aggiungi".
+    fn widgets_chosen(&mut self) {
+        let order = self.widget_list();
+        self.window
+            .set_widget_hidden(ModelRc::new(VecModel::from(crate::widgets::hidden(&order))));
+        self.settings.widgets = crate::widgets::names(&order);
+        self.save_settings();
+    }
+
+    /// Fades the widget out, then takes it away.
+    fn widget_remove(&mut self, w: i32) {
+        self.window.set_widget_leaving(w);
+        self.widget_timer.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_millis(260),
+            move || {
+                with_ui(|ui| {
+                    if let Some(at) = ui.widget_list().iter().position(|&x| x == w) {
+                        ui.widget_order.remove(at);
+                        if at < ui.widget_heights.len() {
+                            ui.widget_heights.remove(at);
+                        }
+                    }
+                    ui.window.set_widget_leaving(-1);
+                    ui.widgets_chosen();
+                });
+            },
+        );
+    }
+
+    fn widget_add(&mut self, w: i32) {
+        if !self.widget_list().contains(&w) {
+            self.widget_order.push(w);
+            self.widgets_chosen();
+        }
+    }
+
+    fn widget_drop(&mut self, from: usize, dy: f32) {
+        let order = self.widget_list();
+        let mut heights = self.widget_heights.clone();
+        heights.resize(order.len(), 0.0);
+        let to = crate::widgets::drop_target(&heights, from, dy);
+        if to == from || from >= order.len() {
+            return;
+        }
+        let w = self.widget_order.remove(from);
+        self.widget_order.insert(to, w);
+        let h = heights.remove(from);
+        heights.insert(to, h);
+        self.widget_heights = heights;
+        self.widgets_chosen();
+    }
+
+    /// Who is available now, for the "Il team adesso" widget.
+    fn refresh_team_now(&self) {
+        let mut others: Vec<&User> = self.users.values().filter(|u| u.id != self.me).collect();
+        others.sort_by_key(|u| u.name.to_lowercase());
+        let available: Vec<&User> = others
+            .iter()
+            .copied()
+            .filter(|u| presence_dot(u.presence) == 1)
+            .collect();
+        let title = match (others.len(), available.len()) {
+            (0, _) => "Ancora nessun collega".to_string(),
+            (_, 0) => "Nessuno disponibile".to_string(),
+            (n, 1) => format!("1 disponibile su {n}"),
+            (n, a) => format!("{a} disponibili su {n}"),
+        };
+        // The others who said where they are (offline people are not named).
+        let line = others
+            .iter()
+            .filter(|u| !matches!(presence_dot(u.presence), 0 | 1))
+            .take(3)
+            .map(|u| {
+                let first = u.name.split_whitespace().next().unwrap_or(&u.name);
+                format!("{first} {}", presence_label(u.presence))
+            })
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let faces: Vec<Colleague> = available
+            .iter()
+            .take(6)
+            .map(|u| Colleague {
+                id: u.id.clone().into(),
+                name: u.name.clone().into(),
+                initials: initials(&u.name).into(),
+                hue: hue(&u.id),
+                photo: self.photo(&u.id),
+                presence: presence_dot(u.presence),
+                status: u.status.clone().into(),
+                selected: false,
+            })
+            .collect();
+        self.window.set_team_now_title(title.into());
+        self.window.set_team_now_line(line.into());
+        self.window
+            .set_team_now_faces(ModelRc::new(VecModel::from(faces)));
+    }
+
     /// Latest poll and files of the focused chat, for the widgets column.
     fn refresh_widgets(&self) {
         let focused = self.window.get_focused_pane().max(0) as usize;
         let Some(p) = self.panes.get(focused) else {
             self.window.set_has_widget_poll(false);
             self.window.set_widget_files(ModelRc::default());
+            self.window.set_widget_links(ModelRc::default());
             return;
         };
         let poll = (0..p.model.row_count())
@@ -3573,7 +3875,69 @@ impl Ui {
             .collect();
         self.window
             .set_widget_files(ModelRc::new(VecModel::from(files)));
+        // The last links sent, each once.
+        let mut seen = HashSet::new();
+        let found: Vec<WidgetLink> = p
+            .raw
+            .iter()
+            .rev()
+            .filter(|m| !m.deleted)
+            .filter_map(|m| match &m.content.body {
+                Body::Text { text, link, .. } => {
+                    let url = link
+                        .as_ref()
+                        .map(|l| l.url.clone())
+                        .or_else(|| links::first(text))?;
+                    Some((m, url, link.as_ref()))
+                }
+                _ => None,
+            })
+            .filter(|(_, url, _)| seen.insert(url.clone()))
+            .take(3)
+            .map(|(m, url, link)| {
+                let site = links::domain(&url);
+                let title = link
+                    .map(|l| l.title.trim().to_string())
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| site.clone());
+                let who = if m.sender == self.me {
+                    "Tu".to_string()
+                } else {
+                    self.name_of(&m.sender)
+                };
+                WidgetLink {
+                    letter: site
+                        .chars()
+                        .next()
+                        .map(|c| c.to_uppercase().to_string())
+                        .unwrap_or_default()
+                        .into(),
+                    info: format!("{site} · {who}").into(),
+                    title: title.into(),
+                    url: url.into(),
+                }
+            })
+            .collect();
+        self.window
+            .set_widget_links(ModelRc::new(VecModel::from(found)));
     }
+}
+
+/// Asks for a program to open files with.
+fn pick_program() -> Option<std::path::PathBuf> {
+    let dialog = rfd::FileDialog::new().set_title("Scegli il programma");
+    let dialog = if cfg!(windows) {
+        dialog.add_filter("Programmi", &["exe"]).set_directory(
+            std::env::var_os("ProgramFiles")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_default(),
+        )
+    } else if cfg!(target_os = "macos") {
+        dialog.set_directory("/Applications")
+    } else {
+        dialog.set_directory("/usr/bin")
+    };
+    dialog.pick_file()
 }
 
 /// Asks where to save a shared file, then downloads it.

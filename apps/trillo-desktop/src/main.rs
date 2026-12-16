@@ -19,6 +19,7 @@ mod call;
 mod chat;
 mod config;
 mod devices;
+mod document;
 mod emoji;
 mod emoji_font;
 mod engine;
@@ -27,6 +28,7 @@ mod identity;
 mod links;
 mod media;
 mod notify;
+mod opener;
 mod photo;
 mod picker;
 mod settings;
@@ -34,6 +36,7 @@ mod setup;
 mod stickers;
 mod update;
 mod voice;
+mod widgets;
 
 slint::include_modules!();
 

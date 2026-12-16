@@ -156,6 +156,7 @@ jobs:
           fi
       - run: cargo clippy -p trillo-worker --target wasm32-unknown-unknown --release -- -D warnings
       - run: cargo clippy -p trillo-web --target wasm32-unknown-unknown --profile web -- -D warnings
+      - run: cargo clippy -p trillo-docs --target wasm32-unknown-unknown --profile web --no-default-features -- -D warnings
       - name: Compila il Worker
         working-directory: apps/trillo-worker
         run: |
