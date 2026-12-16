@@ -137,7 +137,7 @@ pub fn text(bytes: &[u8]) -> (String, bool) {
 }
 
 fn utf16(bytes: &[u8], word: fn([u8; 2]) -> u16) -> String {
-    let words = bytes.chunks_exact(2).map(|p| word([p[0], p[1]]));
+    let words = bytes.as_chunks::<2>().0.iter().map(|&p| word(p));
     char::decode_utf16(words)
         .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect()
