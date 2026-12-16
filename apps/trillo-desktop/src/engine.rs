@@ -34,6 +34,16 @@ pub enum LinkJob {
     Fetch(String),
 }
 
+/// Where the words read from a file go: its blob, and the words (`None`
+/// when there were none to read).
+pub struct TextSink(pub Box<dyn Fn(String, Option<String>) + Send>);
+
+impl std::fmt::Debug for TextSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TextSink")
+    }
+}
+
 /// What the window asks for.
 #[derive(Debug)]
 pub enum Command {
@@ -90,6 +100,20 @@ pub enum Command {
     LoadChatPhoto(trillo_core::content::FileRef),
     /// Downloads a video and opens it in the computer's player.
     PlayVideo(trillo_core::content::FileRef),
+    /// Every file shared in a chat (answered with [`Event::Files`]).
+    Files(String),
+    /// Downloads files and reads the words inside them, away from the
+    /// engine thread; each result goes to `done`, one by one.
+    ReadTexts {
+        files: Vec<trillo_core::content::FileRef>,
+        done: TextSink,
+    },
+    /// The screen of `chat` reaches back to message `seq` (a file found
+    /// by the search, to show where it was sent).
+    Reach {
+        chat: String,
+        seq: u64,
+    },
     /// Writes a downloaded file to `to`.
     SaveFile {
         file: trillo_core::content::FileRef,
@@ -196,6 +220,11 @@ pub enum Event {
     /// Signed in: my user id.
     Ready {
         me: String,
+    },
+    /// Every file of a chat, newest first (see [`Command::Files`]).
+    Files {
+        chat: String,
+        messages: Vec<Message>,
     },
     /// Could not start (bad team code, server unreachable…).
     Failed(String),
@@ -387,6 +416,7 @@ fn run(start: Start, rx: Receiver<Command>, tx: Sender<Command>, emit: &dyn Fn(E
         client: &mut client,
         emit,
         shown: vec![],
+        depth: std::collections::HashMap::new(),
         online: false,
         link: None,
         calendar: {
@@ -429,6 +459,8 @@ struct Engine<'a> {
     client: &'a mut Client,
     emit: &'a dyn Fn(Event),
     shown: Vec<String>,
+    /// Chats whose screen reaches further back than [`PAGE`] messages.
+    depth: std::collections::HashMap<String, u32>,
     online: bool,
     link: Option<Linking>,
     /// The days the calendar shows.
@@ -521,6 +553,7 @@ impl Engine<'_> {
         );
         let result: Result<(), String> = match cmd {
             Command::Show(chats) => {
+                self.depth.retain(|c, _| chats.contains(c));
                 self.shown = chats;
                 Ok(())
             }
@@ -610,6 +643,35 @@ impl Engine<'_> {
                     .map_err(|e| format!("video non scaricato: {e}"))
                     .and_then(|bytes| crate::media::play(&path, &bytes).map_err(no_player)),
             },
+            Command::Files(chat) => self
+                .client
+                .files(&chat)
+                .map(|messages| (self.emit)(Event::Files { chat, messages }))
+                .map_err(|e| format!("file non letti: {e}")),
+            Command::ReadTexts { files, done } => {
+                let api = self.client.api().clone();
+                std::thread::spawn(move || {
+                    for file in files {
+                        let text = crate::files::reader_of(&file.name, file.size).and_then(|r| {
+                            let sealed = api.download_blob(&file.blob).ok()?;
+                            let key: [u8; 32] = file.key.as_slice().try_into().ok()?;
+                            let bytes = trillo_crypto::files::decrypt_file(&key, &sealed).ok()?;
+                            crate::files::text_of(r, &bytes)
+                        });
+                        (done.0)(file.blob, text);
+                    }
+                });
+                Ok(())
+            }
+            Command::Reach { chat, seq } => self
+                .client
+                .messages_from(&chat, seq)
+                .map(|n| {
+                    if n > PAGE {
+                        self.depth.insert(chat, n + 10);
+                    }
+                })
+                .map_err(|e| e.to_string()),
             Command::SaveFile { file, to } => self
                 .client
                 .download(&file)
@@ -1047,7 +1109,8 @@ impl Engine<'_> {
             if !seen.insert(chat.clone()) {
                 continue;
             }
-            if let Ok(messages) = self.client.messages(&chat, None, PAGE) {
+            let limit = self.depth.get(&chat).copied().unwrap_or(PAGE);
+            if let Ok(messages) = self.client.messages(&chat, None, limit) {
                 let me = self.client.me().to_string();
                 let read_by_last = messages
                     .iter()

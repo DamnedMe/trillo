@@ -370,6 +370,16 @@ impl Client {
         Ok(self.store.messages(chat, before_seq, limit, self.me())?)
     }
 
+    /// Every file shared in a chat, newest first.
+    pub fn files(&self, chat: &str) -> ClientResult<Vec<Message>> {
+        Ok(self.store.files(chat)?)
+    }
+
+    /// How many messages of a chat come at or after `seq`.
+    pub fn messages_from(&self, chat: &str, seq: u64) -> ClientResult<u32> {
+        Ok(self.store.messages_from(chat, seq)?)
+    }
+
     /// The calls started in my chats, newest first.
     pub fn calls(&self, limit: u32) -> ClientResult<Vec<crate::store::CallRecord>> {
         Ok(self.store.calls(limit)?)
