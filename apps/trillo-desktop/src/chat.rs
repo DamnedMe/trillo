@@ -33,7 +33,7 @@ use crate::voice::{self, Voice};
 use crate::{
     Attachment, Cal, ChatItem, Colleague, Dev, Doc, LinkStrip, MainWindow, MessageItem,
     MessageMenu, OpenerRow, Opz, PaneData, PollOption, PollVoter, Reaction, SoundChoice, Stk,
-    TrilloEntry, WidgetFile,
+    TrilloEntry, WidgetFile, WidgetLink,
 };
 
 /// Most chats on screen at once.
@@ -128,6 +128,12 @@ struct Ui {
     drop_timer: slint::Timer,
     /// The chat of the list under the mouse during a drag, and since when.
     drag_chat: Option<(String, std::time::Instant)>,
+    /// The widgets chosen on this computer, in order (see `widgets`).
+    widget_order: Rc<VecModel<i32>>,
+    /// Their heights on screen, to know where a dragged one lands.
+    widget_heights: Vec<f32>,
+    /// Lets a widget being taken away fade before it goes.
+    widget_timer: slint::Timer,
 }
 
 /// Whether the main window is open (a call then returns to it when it ends).
@@ -181,6 +187,12 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
     window.set_attachments(ModelRc::from(attach_model.clone()));
     let link_model = Rc::new(VecModel::<LinkStrip>::default());
     window.set_link_strips(ModelRc::from(link_model.clone()));
+    let chosen = crate::widgets::order(&settings.widgets);
+    window.set_widget_hidden(ModelRc::new(VecModel::from(crate::widgets::hidden(
+        &chosen,
+    ))));
+    let widget_order = Rc::new(VecModel::from(chosen));
+    window.set_widget_order(ModelRc::from(widget_order.clone()));
     window.set_me_name(settings.name.clone().into());
     window.set_me_initials(initials(&settings.name).into());
     wire(&window);
@@ -239,6 +251,9 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             link_model,
             drop_timer: slint::Timer::default(),
             drag_chat: None,
+            widget_order,
+            widget_heights: vec![],
+            widget_timer: slint::Timer::default(),
         })
     });
     with_ui(|ui| {
@@ -404,6 +419,24 @@ fn wire(w: &MainWindow) {
         with_ui(|ui| {
             let pane = ui.window.get_focused_pane().max(0) as usize;
             ui.file_clicked(pane, id.as_str());
+        });
+    });
+    w.on_widget_remove(|w| {
+        with_ui(|ui| ui.widget_remove(w));
+    });
+    w.on_widget_add(|w| {
+        with_ui(|ui| ui.widget_add(w));
+    });
+    w.on_widget_drop(|at, dy| {
+        with_ui(|ui| ui.widget_drop(at as usize, dy));
+    });
+    w.on_widget_height(|at, h| {
+        let _ = with_ui(|ui| {
+            let at = at as usize;
+            if ui.widget_heights.len() <= at {
+                ui.widget_heights.resize(at + 1, 0.0);
+            }
+            ui.widget_heights[at] = h;
         });
     });
     w.on_viewer_close(|| {
@@ -1489,6 +1522,7 @@ impl Ui {
             })
             .collect();
         self.colleague_model.set_vec(rows);
+        self.refresh_team_now();
     }
 
     fn refresh_chats(&self) {
@@ -3369,12 +3403,118 @@ impl Ui {
         }
     }
 
+    // ---- the choice of widgets ---------------------------------------------
+
+    fn widget_list(&self) -> Vec<i32> {
+        self.widget_order.iter().collect()
+    }
+
+    /// Saves the chosen widgets and offers the others under "Aggiungi".
+    fn widgets_chosen(&mut self) {
+        let order = self.widget_list();
+        self.window
+            .set_widget_hidden(ModelRc::new(VecModel::from(crate::widgets::hidden(&order))));
+        self.settings.widgets = crate::widgets::names(&order);
+        self.save_settings();
+    }
+
+    /// Fades the widget out, then takes it away.
+    fn widget_remove(&mut self, w: i32) {
+        self.window.set_widget_leaving(w);
+        self.widget_timer.start(
+            slint::TimerMode::SingleShot,
+            Duration::from_millis(260),
+            move || {
+                with_ui(|ui| {
+                    if let Some(at) = ui.widget_list().iter().position(|&x| x == w) {
+                        ui.widget_order.remove(at);
+                        if at < ui.widget_heights.len() {
+                            ui.widget_heights.remove(at);
+                        }
+                    }
+                    ui.window.set_widget_leaving(-1);
+                    ui.widgets_chosen();
+                });
+            },
+        );
+    }
+
+    fn widget_add(&mut self, w: i32) {
+        if !self.widget_list().contains(&w) {
+            self.widget_order.push(w);
+            self.widgets_chosen();
+        }
+    }
+
+    fn widget_drop(&mut self, from: usize, dy: f32) {
+        let order = self.widget_list();
+        let mut heights = self.widget_heights.clone();
+        heights.resize(order.len(), 0.0);
+        let to = crate::widgets::drop_target(&heights, from, dy);
+        if to == from || from >= order.len() {
+            return;
+        }
+        let w = self.widget_order.remove(from);
+        self.widget_order.insert(to, w);
+        let h = heights.remove(from);
+        heights.insert(to, h);
+        self.widget_heights = heights;
+        self.widgets_chosen();
+    }
+
+    /// Who is available now, for the "Il team adesso" widget.
+    fn refresh_team_now(&self) {
+        let mut others: Vec<&User> = self.users.values().filter(|u| u.id != self.me).collect();
+        others.sort_by_key(|u| u.name.to_lowercase());
+        let available: Vec<&User> = others
+            .iter()
+            .copied()
+            .filter(|u| presence_dot(u.presence) == 1)
+            .collect();
+        let title = match (others.len(), available.len()) {
+            (0, _) => "Ancora nessun collega".to_string(),
+            (_, 0) => "Nessuno disponibile".to_string(),
+            (n, 1) => format!("1 disponibile su {n}"),
+            (n, a) => format!("{a} disponibili su {n}"),
+        };
+        // The others who said where they are (offline people are not named).
+        let line = others
+            .iter()
+            .filter(|u| !matches!(presence_dot(u.presence), 0 | 1))
+            .take(3)
+            .map(|u| {
+                let first = u.name.split_whitespace().next().unwrap_or(&u.name);
+                format!("{first} {}", presence_label(u.presence))
+            })
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let faces: Vec<Colleague> = available
+            .iter()
+            .take(6)
+            .map(|u| Colleague {
+                id: u.id.clone().into(),
+                name: u.name.clone().into(),
+                initials: initials(&u.name).into(),
+                hue: hue(&u.id),
+                photo: self.photo(&u.id),
+                presence: presence_dot(u.presence),
+                status: u.status.clone().into(),
+                selected: false,
+            })
+            .collect();
+        self.window.set_team_now_title(title.into());
+        self.window.set_team_now_line(line.into());
+        self.window
+            .set_team_now_faces(ModelRc::new(VecModel::from(faces)));
+    }
+
     /// Latest poll and files of the focused chat, for the widgets column.
     fn refresh_widgets(&self) {
         let focused = self.window.get_focused_pane().max(0) as usize;
         let Some(p) = self.panes.get(focused) else {
             self.window.set_has_widget_poll(false);
             self.window.set_widget_files(ModelRc::default());
+            self.window.set_widget_links(ModelRc::default());
             return;
         };
         let poll = (0..p.model.row_count())
@@ -3412,6 +3552,51 @@ impl Ui {
             .collect();
         self.window
             .set_widget_files(ModelRc::new(VecModel::from(files)));
+        // The last links sent, each once.
+        let mut seen = HashSet::new();
+        let found: Vec<WidgetLink> = p
+            .raw
+            .iter()
+            .rev()
+            .filter(|m| !m.deleted)
+            .filter_map(|m| match &m.content.body {
+                Body::Text { text, link, .. } => {
+                    let url = link
+                        .as_ref()
+                        .map(|l| l.url.clone())
+                        .or_else(|| links::first(text))?;
+                    Some((m, url, link.as_ref()))
+                }
+                _ => None,
+            })
+            .filter(|(_, url, _)| seen.insert(url.clone()))
+            .take(3)
+            .map(|(m, url, link)| {
+                let site = links::domain(&url);
+                let title = link
+                    .map(|l| l.title.trim().to_string())
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| site.clone());
+                let who = if m.sender == self.me {
+                    "Tu".to_string()
+                } else {
+                    self.name_of(&m.sender)
+                };
+                WidgetLink {
+                    letter: site
+                        .chars()
+                        .next()
+                        .map(|c| c.to_uppercase().to_string())
+                        .unwrap_or_default()
+                        .into(),
+                    info: format!("{site} · {who}").into(),
+                    title: title.into(),
+                    url: url.into(),
+                }
+            })
+            .collect();
+        self.window
+            .set_widget_links(ModelRc::new(VecModel::from(found)));
     }
 }
 

@@ -43,6 +43,8 @@ cd web && TRILLO_TEST_SECRET=<codice del team di prova> npm test
 - `home.spec.ts`: l'iPhone (un Chromium che si presenta come tale). In Safari la pagina del QR manda alla
   schermata Home e prepara l'icona con il codice; l'icona prova un codice una volta sola; un'icona senza codice
   si collega incollandolo, e alla fine propone le notifiche.
+- `widget.spec.ts`: i widget della home. Dall'ultima scheda «Scegli» si spegne, riaccende e sposta in su
+  «Il team adesso»; la scelta resta dopo aver ricaricato, e una pressione lunga su un widget apre lo stesso foglio.
 - `install.spec.ts`: Android. La prova fa la parte del browser che dice "questa pagina si può installare": la
   home lo propone una volta, un no viene ricordato, e la voce resta nelle impostazioni, insieme al link per
   scaricare l'APK quando il server ne ha uno.

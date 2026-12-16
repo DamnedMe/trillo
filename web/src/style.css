@@ -4575,3 +4575,59 @@ a.button {
 .strip .two-lines {
   padding: 6px 0;
 }
+
+/* ---- choosing the widgets of the home ---- */
+
+.widget-choose .button {
+  min-height: 40px;
+  margin-left: auto;
+  padding: 0 18px;
+  flex-shrink: 0;
+}
+
+.widget-picks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.widget-pick {
+  min-height: 64px;
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  transition: opacity 0.2s ease;
+}
+
+.widget-pick .two-lines {
+  flex: 1;
+  min-width: 0;
+}
+
+.widget-pick .two-lines span {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.widget-pick.off .tile,
+.widget-pick.off .two-lines {
+  opacity: 0.55;
+}
+
+.widget-up {
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--card-2);
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.widget-up svg {
+  transform: rotate(180deg);
+}

@@ -35,6 +35,7 @@ mod setup;
 mod stickers;
 mod update;
 mod voice;
+mod widgets;
 
 slint::include_modules!();
 

@@ -55,6 +55,10 @@ pub struct Settings {
     pub open_text: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub open_other: String,
+    /// The widgets of the right-hand column, in order, by name (see
+    /// `widgets::NAMES`).
+    #[serde(default = "crate::widgets::default_names")]
+    pub widgets: Vec<String>,
 }
 
 fn yes() -> bool {
@@ -83,6 +87,7 @@ impl Settings {
             open_pdf: String::new(),
             open_text: String::new(),
             open_other: String::new(),
+            widgets: crate::widgets::default_names(),
         }
     }
 
@@ -218,6 +223,7 @@ mod tests {
             open_pdf: "sistema".into(),
             open_text: String::new(),
             open_other: "/usr/bin/libreoffice".into(),
+            widgets: vec!["team".into()],
         }
     }
 
