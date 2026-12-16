@@ -220,8 +220,15 @@ export component Avatar inherits Rectangle {
     in property <length> size: 40px;
     // The person's profile photo; empty shows the initials.
     in property <image> photo;
+    // Opaque colour under the circle. The dark palette is see-through, so on a
+    // light surface (a selected chip) it needs this to keep its colour.
+    in property <color> backing: transparent;
     width: size;
     height: size;
+    Rectangle {
+        border-radius: root.group ? root.size * 0.32 : root.size / 2;
+        background: root.backing;
+    }
     Rectangle {
         border-radius: root.group ? root.size * 0.32 : root.size / 2;
         background: Palette.bg(root.hue);
