@@ -63,6 +63,12 @@ export struct MessageItem {
     kind: int,
     // A call message: video or audio only.
     video: bool,
+    // A call message: somebody is in it (offer to join); otherwise how it
+    // went: missed by me, "Chiamata vocale" and "12 min".
+    call-live: bool,
+    call-missed: bool,
+    call-title: string,
+    call-sub: string,
     mine: bool,
     sender: string,
     initials: string,
@@ -630,8 +636,9 @@ export component Bubble inherits Rectangle {
             }
         }
 
-        // A call started in this chat: who, when, and a button to join.
-        if root.m.kind == 6: HorizontalLayout {
+        // A call started in this chat: who, when, and a button to join,
+        // while somebody is in it.
+        if root.m.kind == 6 && root.m.call-live: HorizontalLayout {
             alignment: center;
             padding-top: 4px;
             padding-bottom: 4px;
@@ -658,6 +665,47 @@ export component Bubble inherits Rectangle {
                         background: join-touch.has-hover ? Theme.button-on : Theme.text;
                         join-label := Text { text: "Partecipa"; color: Theme.dark ? #18181B : #FFFFFF; font-size: 13px; font-weight: 600; }
                         join-touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.join(); } }
+                    }
+                }
+            }
+        }
+
+        // A call that is over: a small bubble on the side of who called,
+        // with how it went. Nothing to join any more.
+        if root.m.kind == 6 && !root.m.call-live: HorizontalLayout {
+            alignment: root.m.mine ? end : start;
+            padding-top: 2px;
+            padding-bottom: 2px;
+            padding-left: !root.m.mine && root.group-chat ? 36px : 0px;
+            Rectangle {
+                width: 252px;
+                border-radius: 18px;
+                background: Theme.bubble-other;
+                border-width: 1px;
+                border-color: Theme.line;
+                HorizontalLayout {
+                    padding: 9px;
+                    padding-right: 12px;
+                    spacing: 11px;
+                    Rectangle {
+                        width: 38px;
+                        height: 38px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 12px;
+                        background: root.m.call-missed ? Theme.missed : Theme.card2;
+                        Icon {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            name: root.m.call-missed ? Icons.call-missed : root.m.video ? Icons.video : Icons.phone;
+                            width: 18px;
+                            height: 18px;
+                            stroke: root.m.call-missed ? #FFFFFF : Theme.text;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Text { text: root.m.call-title; color: root.m.call-missed ? Theme.missed-text : Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
+                        Text { text: root.m.call-sub + "  ·  " + root.m.time; color: Theme.muted; font-size: 12px; overflow: elide; }
                     }
                 }
             }

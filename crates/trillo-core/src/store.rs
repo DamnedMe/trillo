@@ -170,7 +170,17 @@ pub struct CallRecord {
     pub people: Vec<UserId>,
     /// When the last one left (0: nobody has told yet).
     pub until: i64,
+    /// When the latest of those still in it got in (0: nobody is in it, as
+    /// far as their devices told).
+    pub open_since: i64,
 }
+
+/// A call nobody has left after this long is taken as over: a device that
+/// crashed in it never tells.
+const CALL_STALE_MS: i64 = 4 * 3600 * 1000;
+/// A call nobody has told about yet is going on for this long: the time
+/// for whoever started it to get in.
+const CALL_NEW_MS: i64 = 2 * 60 * 1000;
 
 /// How a call went, as seen by one person.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,6 +205,15 @@ impl CallRecord {
             CallOutcome::NoAnswer
         } else {
             CallOutcome::Answered
+        }
+    }
+
+    /// Whether somebody is still in it at `now_ms`, so it can be joined.
+    pub fn is_live(&self, now_ms: i64) -> bool {
+        if self.open_since > 0 {
+            now_ms - self.open_since < CALL_STALE_MS
+        } else {
+            self.people.is_empty() && now_ms - self.at < CALL_NEW_MS
         }
     }
 
@@ -892,12 +911,21 @@ impl Store {
                 call,
             } => {
                 // Tied to its call when the calls are listed: the call may
-                // not be here yet.
-                if left_ms >= joined_ms {
+                // not be here yet. Left 0: got in, still there; the leaving
+                // that follows (or came first) closes it.
+                if *left_ms == 0 || left_ms >= joined_ms {
                     self.db.execute(
-                        "INSERT OR IGNORE INTO call_legs (chat_id, call_id, user_id, joined, left_at) \
-                         VALUES (?1, ?2, ?3, ?4, ?5)",
-                        params![chat, call.as_deref().unwrap_or(""), sender, joined_ms, left_ms],
+                        "INSERT INTO call_legs (chat_id, call_id, user_id, joined, left_at) \
+                         VALUES (?1, ?2, ?3, ?4, ?5) \
+                         ON CONFLICT(chat_id, call_id, user_id, joined) \
+                         DO UPDATE SET left_at = MAX(left_at, excluded.left_at)",
+                        params![
+                            chat,
+                            call.as_deref().unwrap_or(""),
+                            sender,
+                            joined_ms,
+                            left_ms
+                        ],
                     )?;
                 }
                 Ok(false)
@@ -1118,6 +1146,7 @@ impl Store {
                 video: r.get::<_, Option<bool>>(4)?.unwrap_or(false),
                 people: vec![],
                 until: 0,
+                open_since: 0,
             })
         })?
         .collect::<StoreResult<Vec<CallRecord>>>()
@@ -1126,7 +1155,8 @@ impl Store {
             // before it joined (a minute of slack, for clocks): before the
             // next call of that chat, which comes earlier in this list.
             let mut legs = self.db.prepare(
-                "SELECT user_id, MIN(joined), MAX(left_at) FROM call_legs \
+                "SELECT user_id, MIN(joined), MAX(left_at), \
+                 MAX(CASE WHEN left_at = 0 THEN joined ELSE 0 END) FROM call_legs \
                  WHERE chat_id = ?1 AND (call_id = ?2 OR (call_id = '' \
                  AND joined + 60000 >= ?3 AND joined + 60000 < ?4)) \
                  GROUP BY user_id ORDER BY MIN(joined)",
@@ -1136,11 +1166,16 @@ impl Store {
                 let before = next.get(&call.chat_id).copied().unwrap_or(i64::MAX);
                 let rows = legs
                     .query_map(params![call.chat_id, call.id, call.at, before], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(2)?))
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, i64>(2)?,
+                            r.get::<_, i64>(3)?,
+                        ))
                     })?
                     .collect::<StoreResult<Vec<_>>>()?;
-                call.until = rows.iter().map(|(_, left)| *left).max().unwrap_or(0);
-                call.people = rows.into_iter().map(|(user, _)| user).collect();
+                call.until = rows.iter().map(|(_, left, _)| *left).max().unwrap_or(0);
+                call.open_since = rows.iter().map(|(_, _, open)| *open).max().unwrap_or(0);
+                call.people = rows.into_iter().map(|(user, _, _)| user).collect();
                 next.insert(call.chat_id.clone(), call.at);
             }
             Ok(calls)
@@ -1374,6 +1409,74 @@ mod tests {
             4,
             "legs show nothing in the chat"
         );
+    }
+
+    #[test]
+    fn a_call_is_live_while_somebody_is_in_it() {
+        let s = Store::in_memory().unwrap();
+        s.save_chat("c1", ChatKind::Direct, 10).unwrap();
+        let leg = |joined_ms, left_ms| {
+            Content::new(Body::CallLeft {
+                joined_ms,
+                left_ms,
+                call: None,
+            })
+        };
+        let live = |now| s.calls(10).unwrap()[0].is_live(now);
+        s.apply(
+            "c1",
+            &Content::new(Body::Call { video: false }),
+            1,
+            "anna",
+            1_000,
+            false,
+        )
+        .unwrap();
+        assert!(live(2_000), "just started, nobody told yet");
+        assert!(!live(1_000 + 3 * 60_000), "nobody ever got in");
+        // Anna gets in, then me.
+        s.apply("c1", &leg(1_500, 0), 2, "anna", 1_500, false)
+            .unwrap();
+        s.apply("c1", &leg(9_000, 0), 3, "me", 9_000, true).unwrap();
+        assert!(live(600_000));
+        // I leave; Anna is still there.
+        s.apply("c1", &leg(9_000, 300_000), 4, "me", 300_000, true)
+            .unwrap();
+        assert!(live(400_000));
+        // Anna leaves: over, with its length. Her "got in" arriving late
+        // again changes nothing.
+        s.apply("c1", &leg(1_500, 400_000), 5, "anna", 400_000, false)
+            .unwrap();
+        s.apply("c1", &leg(1_500, 0), 6, "anna", 1_500, false)
+            .unwrap();
+        let c = &s.calls(10).unwrap()[0];
+        assert!(!c.is_live(401_000));
+        assert_eq!(c.outcome("me"), CallOutcome::Answered);
+        assert_eq!(c.duration_ms(), 399_000);
+    }
+
+    #[test]
+    fn a_call_left_open_by_a_crash_ends_after_hours() {
+        let s = Store::in_memory().unwrap();
+        s.save_chat("c1", ChatKind::Direct, 10).unwrap();
+        s.apply(
+            "c1",
+            &Content::new(Body::Call { video: true }),
+            1,
+            "me",
+            1_000,
+            true,
+        )
+        .unwrap();
+        let got_in = Content::new(Body::CallLeft {
+            joined_ms: 1_000,
+            left_ms: 0,
+            call: None,
+        });
+        s.apply("c1", &got_in, 2, "me", 1_000, true).unwrap();
+        let c = &s.calls(10).unwrap()[0];
+        assert!(c.is_live(3 * 3600 * 1000));
+        assert!(!c.is_live(5 * 3600 * 1000));
     }
 
     #[test]

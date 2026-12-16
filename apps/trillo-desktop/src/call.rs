@@ -485,7 +485,11 @@ impl UiCall {
                 }
                 self.started = Some(Instant::now());
                 if self.joined_ms.is_none() {
-                    self.joined_ms = Some(crate::engine::now_ms());
+                    let now = crate::engine::now_ms();
+                    self.joined_ms = Some(now);
+                    if let Some(chat) = &self.chat {
+                        crate::chat::call_joined(chat, now);
+                    }
                 }
                 let weak = self.window.clone();
                 self.clock.start(

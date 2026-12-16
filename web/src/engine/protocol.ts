@@ -171,6 +171,8 @@ export interface CallRecord {
   people: string[];
   /** When the last one left (0: nobody told yet). */
   until: number;
+  /** When the latest of those still in it got in (0: nobody is in it). */
+  open_since: number;
   duration_ms: number;
   /** Unknown: going on, or from before devices told. */
   outcome: CallOutcome;

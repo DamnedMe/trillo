@@ -643,6 +643,7 @@ impl Engine {
                             "video": c.video,
                             "people": c.people,
                             "until": c.until,
+                            "open_since": c.open_since,
                             "duration_ms": c.duration_ms(),
                             "outcome": outcome,
                         })

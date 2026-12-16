@@ -44,6 +44,7 @@ slint::include_modules!();
 /// The main window draws its own title bar (`no-frame`). On Windows such a
 /// window gets no shadow and square corners unless asked for: ask for the
 /// same ones a framed window has. Windows with a frame are not affected.
+/// The main window, which rounds itself, turns both off (`own_corners`).
 fn select_backend() {
     #[cfg(windows)]
     {
@@ -61,6 +62,28 @@ fn select_backend() {
             tracing::warn!("window shadow not available: {e}");
         }
     }
+}
+
+/// The main window draws its own rounded corners (`frame` in main.slint),
+/// rounder than the 8 px Windows 11 gives. So Windows must neither round it
+/// nor draw its shadow there, which follows the square window and would show
+/// past our corners. Only this window: the others keep their system frame
+/// and what `select_backend` gives them. Called on its resizes; done once.
+pub fn own_corners(window: &slint::Window) {
+    #[cfg(windows)]
+    {
+        use slint::winit_030::WinitWindowAccessor;
+        use slint::winit_030::winit::platform::windows::{CornerPreference, WindowExtWindows};
+        static DONE: std::sync::Once = std::sync::Once::new();
+        DONE.call_once(|| {
+            window.with_winit_window(|w| {
+                w.set_undecorated_shadow(false);
+                w.set_corner_preference(CornerPreference::DoNotRound);
+            });
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = window;
 }
 
 fn main() -> anyhow::Result<()> {
