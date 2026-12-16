@@ -335,8 +335,22 @@ pub fn close() {
 /// ignores the request on some desktops.
 pub fn minimize() {
     slint::Timer::single_shot(std::time::Duration::from_millis(400), || {
-        with_ui(|ui| ui.window.window().set_minimized(true));
+        with_ui(|ui| minimize_now(ui.window.window()));
     });
+}
+
+/// Minimizes the window, asking winit directly. Slint's own `minimized`
+/// flag only changes when it differs from what Slint last saw, and on
+/// Wayland the desktop never tells a window it came back: after the first
+/// minimize the flag stays true and setting it again does nothing.
+fn minimize_now(window: &slint::Window) {
+    use slint::winit_030::WinitWindowAccessor;
+    if window
+        .with_winit_window(|w| w.set_minimized(true))
+        .is_none()
+    {
+        window.set_minimized(true);
+    }
 }
 
 pub fn shutdown() {
@@ -442,6 +456,12 @@ fn wire_drop(w: &MainWindow) {
 }
 
 fn wire(w: &MainWindow) {
+    let weak = w.as_weak();
+    w.on_minimize_window(move || {
+        if let Some(w) = weak.upgrade() {
+            minimize_now(w.window());
+        }
+    });
     wire_calendar(w);
     wire_stickers(w);
     wire_devices(w);
