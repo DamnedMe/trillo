@@ -325,7 +325,9 @@ export component CallsTab inherits HorizontalLayout {
                     Text { text: Calls.sub; color: Theme.muted; font-size: 14px; overflow: elide; }
                 }
                 HorizontalLayout {
-                    alignment: center;
+                    // Against the right edge, however wide the name is.
+                    alignment: end;
+                    horizontal-stretch: 0;
                     spacing: 8px;
                     call-btn := Rectangle {
                         y: (parent.height - self.height) / 2;
@@ -358,7 +360,10 @@ export component CallsTab inherits HorizontalLayout {
             HorizontalLayout {
                 spacing: 12px;
                 for s in Calls.stats: Rectangle {
+                    // Three equal boxes, whatever they say.
                     horizontal-stretch: 1;
+                    preferred-width: 0px;
+                    min-width: 0px;
                     height: 74px;
                     border-radius: 20px;
                     background: s.alert ? Theme.missed-soft : Theme.card2;
