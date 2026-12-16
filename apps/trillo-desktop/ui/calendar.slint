@@ -783,7 +783,7 @@ export component PlanDialog inherits Dialog {
                         padding: 6px;
                         padding-right: 14px;
                         spacing: 8px;
-                        Avatar { initials: c.initials; hue: c.hue; group: c.group; size: 32px; }
+                        Avatar { initials: c.initials; hue: c.hue; group: c.group; size: 32px; backing: Cal.plan-chat == i && Theme.dark ? Theme.tile : transparent; }
                         chat-text := VerticalLayout {
                             alignment: center;
                             Text { text: c.title; color: Cal.plan-chat == i ? Theme.button-on-text : Theme.text; font-size: 13px; font-weight: 600; }
