@@ -88,7 +88,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # Caches are saved only by main's ordinary runs. A pull request's or a
+      # release's own copy (several GB each) pushed main's out of GitHub's
+      # 10 GB, and the next run found nothing: 30-minute releases.
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' && needs.prepara.outputs.nuova != 'true' }}
       - name: Dipendenze di sistema
         run: |
           sudo apt-get update
@@ -117,7 +122,7 @@ jobs:
   # once the Cloudflare secrets exist (see deploy/cloudflare.md).
   worker:
     name: Server su Cloudflare (Worker)
-    needs: check
+    needs: [prepara, check]
     runs-on: ubuntu-24.04
     env:
       CAN_DEPLOY: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && secrets.CLOUDFLARE_API_TOKEN != '' }}
@@ -130,6 +135,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: worker
+          save-if: ${{ github.ref == 'refs/heads/main' && needs.prepara.outputs.nuova != 'true' }}
       # The public half of the key that signs releases is built into the
       # app and given to the server (ADR 010). Without the secret the app is
       # built without automatic updates.
@@ -267,6 +273,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: linux-release
+          save-if: ${{ github.ref == 'refs/heads/main' && needs.prepara.outputs.nuova != 'true' }}
       - name: Dipendenze di sistema e clang 21 (richiesto da libwebrtc)
         run: |
           sudo apt-get update
@@ -336,6 +343,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: windows-release
+          save-if: ${{ github.ref == 'refs/heads/main' && needs.prepara.outputs.nuova != 'true' }}
       # The public half of the key that signs releases is built into the
       # app and given to the server (ADR 010). Without the secret the app is
       # built without automatic updates.
@@ -393,6 +401,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-tool
+          save-if: ${{ github.ref == 'refs/heads/main' && needs.prepara.outputs.nuova != 'true' }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
