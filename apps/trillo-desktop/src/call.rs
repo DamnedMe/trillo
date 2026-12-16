@@ -335,7 +335,7 @@ fn start_call(window: &CallWindow, config: &Config) {
     with_call(|call| call.generation = generation);
     let sink = make_sink(generation);
     let handle = match &config.mode {
-        Mode::Demo => Some(trillo_media::demo::start(sink)),
+        Mode::Demo => Some(trillo_media::demo::start(sink, config.camera)),
         Mode::Server { url, secret } => {
             window.set_status("Connessione in corso…".into());
             connect_via_server(
@@ -408,6 +408,7 @@ fn connect_livekit(
             url,
             token,
             e2ee_key,
+            camera: config.camera,
         },
         sink,
     ))
@@ -493,12 +494,6 @@ impl UiCall {
         match event {
             CallEvent::Connected => {
                 window.set_status("".into());
-                // Voice calls start with the camera off.
-                if !window.get_camera_on()
-                    && let Some(handle) = &self.handle
-                {
-                    handle.send(CallCommand::SetCamera(false));
-                }
                 self.started = Some(Instant::now());
                 if self.joined_ms.is_none() {
                     let now = crate::engine::now_ms();
