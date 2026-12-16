@@ -3,7 +3,7 @@
 // sinistra" of the design canvas, chosen by Damian on 2026-12-14).
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Island } from "widgets.slint";
+import { Icons, Icon, Island, RoundButton } from "widgets.slint";
 import { Avatar, Card } from "chat.slint";
 import { PillButton, LineInput } from "kit.slint";
 import { Dev } from "devices.slint";
@@ -42,6 +42,16 @@ export global Opz {
     callback save-account(string, string);
     callback save-name(string);
 
+    // Aspetto: how large the whole window is drawn, in percent (also
+    // Ctrl + wheel, Ctrl +, Ctrl −, Ctrl 0). `zoom-step(1)` larger,
+    // `zoom-step(-1)` smaller, `zoom-step(0)` back to 100%. The pill at the
+    // top of the window shows the size for a moment after a key or the wheel.
+    in property <int> zoom: 100;
+    in property <bool> zoom-pill;
+    // The last step up asked for more than the window holds.
+    in property <bool> zoom-full;
+    callback zoom-step(int);
+
     // Aspetto: the "Archiviate" row at the top of the chat list.
     in-out property <bool> archived-row: true;
     callback archived-row-changed(bool);
@@ -71,6 +81,19 @@ export global Opz {
     callback pick-ringtone(string);
     callback listen-notification(string);
     callback listen-ringtone(string);
+}
+
+// − 110% + and, when it is not 100%, a way back.
+component ZoomControl inherits HorizontalLayout {
+    alignment: end;
+    spacing: 8px;
+    if Opz.zoom != 100: PillButton { text: "100%"; clicked => { Opz.zoom-step(0); } }
+    RoundButton { width: 42px; height: 42px; icon: Icons.minus; tooltip: "Più piccola"; clicked => { Opz.zoom-step(-1); } }
+    Rectangle {
+        width: 64px;
+        Text { text: Opz.zoom + "%"; color: Theme.text; font-size: 15px; font-weight: 600; horizontal-alignment: center; }
+    }
+    RoundButton { width: 42px; height: 42px; icon: Icons.plus; tooltip: "Più grande"; clicked => { Opz.zoom-step(1); } }
 }
 
 // Three choices side by side, the chosen one raised.
@@ -498,6 +521,12 @@ export component SettingsPage inherits Rectangle {
                                     ThemeChoice { label: "Chiaro"; dark-look: false; on: !Theme.dark; clicked => { Theme.dark = false; root.dark-changed(false); } }
                                     ThemeChoice { label: "Scuro"; dark-look: true; on: Theme.dark; clicked => { Theme.dark = true; root.dark-changed(true); } }
                                 }
+                            }
+                            Line {}
+                            Row {
+                                label: "Dimensione dell'app";
+                                desc: Opz.zoom-full ? "Più grande non ci sta in questa finestra: allargala o ingrandiscila." : "Tutto più grande o più piccolo. Anche con Ctrl e la rotellina del mouse, o Ctrl + e Ctrl −; Ctrl 0 torna al 100%.";
+                                ZoomControl {}
                             }
                         }
                         if Opz.cat == "aspetto": Group {

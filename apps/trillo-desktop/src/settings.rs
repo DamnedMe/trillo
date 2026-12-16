@@ -59,6 +59,14 @@ pub struct Settings {
     /// `widgets::NAMES`).
     #[serde(default = "crate::widgets::default_names")]
     pub widgets: Vec<String>,
+    /// How large the whole window is drawn, in percent (Ctrl + wheel; see
+    /// `zoom.rs`).
+    #[serde(default = "hundred")]
+    pub zoom: i32,
+}
+
+fn hundred() -> i32 {
+    100
 }
 
 fn yes() -> bool {
@@ -88,6 +96,7 @@ impl Settings {
             open_text: String::new(),
             open_other: String::new(),
             widgets: crate::widgets::default_names(),
+            zoom: 100,
         }
     }
 
@@ -224,6 +233,7 @@ mod tests {
             open_text: String::new(),
             open_other: "/usr/bin/libreoffice".into(),
             widgets: vec!["team".into()],
+            zoom: 125,
         }
     }
 
