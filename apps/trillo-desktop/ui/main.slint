@@ -1450,8 +1450,9 @@ export component MainWindow inherits Window {
                         padding-bottom: 10px;
                         spacing: 10px;
                         HorizontalLayout {
-                            padding-left: root.list-open ? 20px : 16px;
-                            padding-right: 12px;
+                            // Collapsed (72px): the 34px button centred over the 40px "+".
+                            padding-left: root.list-open ? 20px : 19px;
+                            padding-right: root.list-open ? 12px : 19px;
                             spacing: 8px;
                             if root.list-open: Text { text: "Chat"; color: Theme.text; font-size: 22px; font-weight: 700; vertical-alignment: center; }
                             if root.list-open: Text {
