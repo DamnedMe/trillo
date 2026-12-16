@@ -3,12 +3,13 @@
 
 import { useEffect, useState } from 'preact/hooks';
 
-import type { CalendarEvent } from '../engine/protocol';
+import type { CalendarEvent, CallRecord } from '../engine/protocol';
 import { addDays, agendaDay, clock, monthLabel, startOfDay, weekdayShort, weekStart } from '../format';
 import type { Session, State } from '../session';
 import { Icon } from '../ui/icons';
 import { Sheet } from '../ui/sheet';
 import { EventDetails, EventForm, myAnswer } from './events';
+import { callLine, callWho } from './calls';
 
 type Over = { kind: 'event'; chat: string; id: string } | { kind: 'plan' };
 
@@ -22,7 +23,22 @@ function eventsOn(events: CalendarEvent[], day: number): CalendarEvent[] {
     .sort((a, b) => a.info.start_ms - b.info.start_ms);
 }
 
-export function Calendar({ session, state }: { session: Session; state: State }) {
+/** The calls started on the day starting at `day`, earliest first. */
+function callsOn(calls: CallRecord[], day: number): CallRecord[] {
+  const next = addDays(day, 1);
+  return calls.filter((call) => call.at >= day && call.at < next).sort((a, b) => a.at - b.at);
+}
+
+export function Calendar({
+  session,
+  state,
+  onCall,
+}: {
+  session: Session;
+  state: State;
+  /** A call tapped in the agenda: its history, in the Calls tab. */
+  onCall: () => void;
+}) {
   const [today] = useState(() => startOfDay(Date.now()));
   const [week, setWeek] = useState(() => weekStart(Date.now()));
   const [day, setDay] = useState(today);
@@ -36,7 +52,13 @@ export function Calendar({ session, state }: { session: Session; state: State })
     session.showCalendar(week, addDays(week, 8)).catch(() => setFailed(true));
   }, [week, session]);
 
+  // The calls of the history show among the events.
+  useEffect(() => {
+    if (state.calls === null) session.loadCalls().catch(() => {});
+  }, [session, state.calls]);
+
   const events = state.calendar?.fromMs === week ? state.calendar.events : [];
+  const calls = (state.calls ?? []).filter((call) => state.chats.some((chat) => chat.id === call.chat_id));
   const days = Array.from({ length: 7 }, (_, i) => addDays(week, i));
   const move = (weeks: number) => {
     const next = addDays(week, 7 * weeks);
@@ -63,6 +85,8 @@ export function Calendar({ session, state }: { session: Session; state: State })
         <div class="days">
           {days.map((start) => {
             const count = eventsOn(events, start).filter((event) => !event.cancelled).length;
+            const dayCalls = callsOn(calls, start);
+            const lost = dayCalls.some((call) => call.outcome === 'missed');
             const label = agendaDay(start, today);
             return (
               <button
@@ -70,12 +94,14 @@ export function Calendar({ session, state }: { session: Session; state: State })
                 type="button"
                 class={`day-button press${start === today ? ' today' : ''}`}
                 aria-pressed={start === day}
-                aria-label={`${label}, ${count === 0 ? 'niente in programma' : count === 1 ? '1 evento' : `${count} eventi`}`}
+                aria-label={`${label}, ${count === 0 ? 'niente in programma' : count === 1 ? '1 evento' : `${count} eventi`}${
+                  dayCalls.length === 0 ? '' : dayCalls.length === 1 ? ', 1 chiamata' : `, ${dayCalls.length} chiamate`
+                }${lost ? ', persa' : ''}`}
                 onClick={() => setDay(start)}
               >
                 <span>{weekdayShort(start)}</span>
                 <b>{new Date(start).getDate()}</b>
-                <i class={count > 0 ? 'has' : ''} aria-hidden="true" />
+                <i class={lost ? 'lost' : count > 0 ? 'has' : dayCalls.length > 0 ? 'calls' : ''} aria-hidden="true" />
               </button>
             );
           })}
@@ -86,13 +112,50 @@ export function Calendar({ session, state }: { session: Session; state: State })
         <div class="list agenda">
           {[day, addDays(day, 1)].map((start) => {
             const list = eventsOn(events, start);
+            const dayCalls = callsOn(calls, start);
+            const items = [
+              ...list.map((event) => ({ at: event.info.start_ms, event, call: undefined })),
+              ...dayCalls.map((call) => ({ at: call.at, event: undefined, call })),
+            ].sort((a, b) => a.at - b.at);
+            const said = [
+              list.length === 0 ? 'Niente in programma' : list.length === 1 ? '1 evento' : `${list.length} eventi`,
+              dayCalls.length === 0 ? '' : dayCalls.length === 1 ? '1 chiamata' : `${dayCalls.length} chiamate`,
+            ]
+              .filter(Boolean)
+              .join(' · ');
             return (
               <div key={start} class="agenda-day">
                 <div class="agenda-head">
                   <h2>{agendaDay(start, today)}</h2>
-                  <span>{list.length === 0 ? 'Niente in programma' : list.length === 1 ? '1 evento' : `${list.length} eventi`}</span>
+                  <span>{said}</span>
                 </div>
-                {list.map((event) => {
+                {items.map(({ event, call }) => {
+                  if (call) {
+                    const chat = state.chats.find((candidate) => candidate.id === call.chat_id)!;
+                    const who = callWho(chat, state);
+                    const lost = call.outcome === 'missed' || call.outcome === 'no_answer';
+                    return (
+                      <button
+                        key={`call/${call.id}`}
+                        type="button"
+                        class={`agenda-row call press${lost ? ' failed' : ''}`}
+                        onClick={onCall}
+                      >
+                        <span class="hours">
+                          <b>{clock(call.at)}</b>
+                          {call.outcome === 'answered' && call.until > call.at && <span>{clock(call.until)}</span>}
+                        </span>
+                        <span class="two-lines">
+                          <b>
+                            <Icon name={call.outcome === 'missed' ? 'missed' : call.video ? 'video' : 'call'} size={14} />
+                            {who.name}
+                          </b>
+                          <span>{(call.video ? 'Videochiamata · ' : 'Chiamata · ') + callLine(call, me, who.group)}</span>
+                        </span>
+                      </button>
+                    );
+                  }
+                  if (!event) return null;
                   const chat = state.chats.find((candidate) => candidate.id === event.chat_id);
                   const answer = myAnswer(event, me);
                   const done = event.info.end_ms < Date.now();

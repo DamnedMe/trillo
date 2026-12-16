@@ -1,0 +1,436 @@
+// The Calls tab: the history on the left (by day, all or missed only), the
+// person or group picked on the right with what to do and every call with
+// them. Board "Cronologia B" of the design canvas.
+
+import { Theme } from "theme.slint";
+import { Icons, Icon } from "widgets.slint";
+import { Palette, Avatar, IconButton, Card, Colleague } from "chat.slint";
+
+export struct CallRow {
+    // Not empty: a day title, nothing else in the row.
+    header: string,
+    // The person (a call for two) or the group (otherwise).
+    key: string,
+    name: string,
+    initials: string,
+    hue: int,
+    photo: image,
+    group: bool,
+    // 0 unknown (going on, or from before), 1 answered, 2 missed, 3 no answer
+    outcome: int,
+    outgoing: bool,
+    video: bool,
+    line: string,
+    at: string,
+    selected: bool,
+}
+
+export struct CallStat {
+    value: string,
+    label: string,
+    alert: bool,
+}
+
+export struct CallHist {
+    when: string,
+    label: string,
+    outcome: int,
+    outgoing: bool,
+    video: bool,
+    // The length of the bar, from 0 to 1.
+    share: float,
+    duration: string,
+}
+
+export global Calls {
+    in property <[CallRow]> rows;
+    // Missed calls of the last days: the number on "Perse".
+    in property <int> missed;
+    in property <bool> only-missed;
+    // Picked on the right ("": the colleagues, to start a new call).
+    in property <string> key;
+    in property <string> chat;
+    in property <string> name;
+    in property <string> initials;
+    in property <int> hue;
+    in property <image> photo;
+    in property <bool> group;
+    in property <int> presence: -1;
+    in property <string> sub;
+    in property <[CallStat]> stats;
+    in property <string> list-title;
+    in property <[CallHist]> history;
+    callback pick(string);
+    callback filter(bool);
+    callback call(string, bool);
+    callback open-chat(string);
+    callback trillo(string);
+}
+
+component Arrow inherits Rectangle {
+    in property <int> outcome;
+    in property <bool> outgoing;
+    in property <length> icon-size: 12px;
+    in property <color> ink;
+    width: icon-size;
+    height: icon-size;
+    Icon {
+        width: root.icon-size;
+        height: root.icon-size;
+        name: root.outcome == 2 ? Icons.call-missed : root.outgoing ? Icons.call-out : Icons.call-in;
+        stroke: root.ink;
+        stroke-width: 2.6px;
+    }
+}
+
+component Segment inherits Rectangle {
+    in property <string> text;
+    in property <int> count;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: text;
+    TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        Text { text: root.text; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+        if root.count > 0: Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: 18px;
+            width: max(18px, n.preferred-width + 10px);
+            border-radius: 9px;
+            background: Theme.missed;
+            n := Text { text: root.count; color: #FFFFFF; font-size: 10px; font-weight: 700; }
+        }
+    }
+}
+
+component RoundAction inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <color> bg: Theme.card2;
+    in property <color> ink: Theme.text;
+    callback clicked();
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+    background: t.has-hover ? bg.mix(Theme.text, 0.9) : bg;
+    accessible-role: button;
+    accessible-label: label;
+    t := TouchArea { clicked => { root.clicked(); } }
+    Icon { name: root.icon; stroke: root.ink; width: 18px; height: 18px; }
+}
+
+export component CallsTab inherits HorizontalLayout {
+    in property <string> team-chat;
+    in property <[Colleague]> colleagues;
+    callback call-person(string, bool);
+    spacing: 12px;
+
+    // ---- the history ----
+    Card {
+        width: 420px;
+        VerticalLayout {
+            padding-top: 16px;
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-bottom: 10px;
+            spacing: 10px;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 2px;
+                spacing: 8px;
+                Text { text: "Chiamate"; color: Theme.text; font-size: 22px; font-weight: 700; font-family: "Space Grotesk"; vertical-alignment: center; horizontal-stretch: 1; }
+                IconButton {
+                    icon: Icons.plus;
+                    label: "Nuova chiamata";
+                    size: 38px;
+                    on: Calls.key == "";
+                    clicked => { Calls.pick(""); }
+                }
+            }
+            // Tutte | Perse
+            seg := Rectangle {
+                height: 40px;
+                border-radius: 20px;
+                background: Theme.card2;
+                Rectangle {
+                    x: Calls.only-missed ? parent.width / 2 : 4px;
+                    y: 4px;
+                    width: parent.width / 2 - 4px;
+                    height: parent.height - 8px;
+                    border-radius: self.height / 2;
+                    background: Theme.dark ? #FFFFFF24 : #FFFFFF;
+                    drop-shadow-blur: 8px;
+                    drop-shadow-offset-y: 2px;
+                    drop-shadow-color: #00000014;
+                    animate x { duration: Theme.smooth; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                }
+                HorizontalLayout {
+                    Segment { text: "Tutte"; clicked => { Calls.filter(false); } }
+                    Segment { text: "Perse"; count: Calls.missed; clicked => { Calls.filter(true); } }
+                }
+            }
+            // The team call, always at hand.
+            if root.team-chat != "": Rectangle {
+                height: 58px;
+                border-radius: 18px;
+                background: Theme.card2;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 10px;
+                    spacing: 10px;
+                    Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        width: 38px;
+                        height: 38px;
+                        border-radius: 12px;
+                        background: Theme.button-on;
+                        Icon { name: Icons.users; stroke: Theme.button-on-text; width: 18px; height: 18px; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        Text { text: "Chiamata di team"; color: Theme.text; font-size: 14px; font-weight: 600; }
+                        Text { text: "Tutti i colleghi, cifrata end-to-end"; color: Theme.muted; font-size: 12px; overflow: elide; }
+                    }
+                    IconButton { y: 11px; icon: Icons.phone; label: "Chiamata di team, solo audio"; size: 36px; clicked => { Calls.call(root.team-chat, false); } }
+                    IconButton { y: 11px; icon: Icons.video; label: "Chiamata di team, video"; size: 36px; clicked => { Calls.call(root.team-chat, true); } }
+                }
+            }
+            Flickable {
+                vertical-stretch: 1;
+                content-height: rows.preferred-height;
+                rows := VerticalLayout {
+                    alignment: start;
+                    spacing: 2px;
+                    if Calls.rows.length == 0: Text {
+                        text: Calls.only-missed ? "Nessuna chiamata persa." : "Ancora nessuna chiamata. Premi + per chiamare un collega.";
+                        color: Theme.muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
+                    for r in Calls.rows: Rectangle {
+                        height: r.header != "" ? 32px : 58px;
+                        border-radius: 16px;
+                        background: r.header != "" ? transparent : r.selected ? Theme.card2-hover : hover.has-hover ? Theme.card2 : transparent;
+                        animate background { duration: Theme.quick; }
+                        if r.header != "": Text {
+                            x: 12px;
+                            y: parent.height - self.height - 4px;
+                            text: r.header;
+                            color: Theme.muted;
+                            font-size: 12px;
+                            font-weight: 700;
+                        }
+                        hover := TouchArea {
+                            enabled: r.header == "";
+                            clicked => { Calls.pick(r.key); }
+                        }
+                        if r.header == "": HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 12px;
+                            spacing: 12px;
+                            Avatar { y: 9px; initials: r.initials; hue: r.hue; photo: r.photo; group: r.group; size: 40px; }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                horizontal-stretch: 1;
+                                Text { text: r.name; color: r.outcome == 2 ? Theme.missed-text : Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
+                                HorizontalLayout {
+                                    spacing: 5px;
+                                    alignment: start;
+                                    Arrow {
+                                        y: (parent.height - self.height) / 2;
+                                        outcome: r.outcome;
+                                        outgoing: r.outgoing;
+                                        ink: r.outcome >= 2 ? Theme.missed-text : Theme.muted;
+                                    }
+                                    Text {
+                                        text: r.line;
+                                        color: r.outcome >= 2 ? Theme.missed-text : Theme.muted;
+                                        font-size: 12px;
+                                        font-weight: r.outcome == 2 ? 600 : 400;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+                            Text { text: r.at; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- the person, or a new call ----
+    Card {
+        horizontal-stretch: 1;
+        if Calls.key == "": VerticalLayout {
+            padding: 28px;
+            spacing: 10px;
+            Text { text: "Nuova chiamata"; color: Theme.text; font-size: 22px; font-weight: 700; font-family: "Space Grotesk"; }
+            Text { text: "Chiama una persona: la chiamata parte nella vostra chat diretta."; color: Theme.muted; font-size: 13px; }
+            Flickable {
+                vertical-stretch: 1;
+                content-height: people.preferred-height;
+                people := VerticalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    for c in root.colleagues: Rectangle {
+                        height: 62px;
+                        border-radius: 16px;
+                        background: person-hover.has-hover ? Theme.card2 : transparent;
+                        person-hover := TouchArea {}
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 12px;
+                            Avatar { y: 11px; initials: c.initials; hue: c.hue; photo: c.photo; presence: c.presence; size: 40px; }
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal-stretch: 1;
+                                Text { text: c.name; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
+                                if c.status != "": Text { text: c.status; color: Theme.muted; font-size: 12px; overflow: elide; }
+                            }
+                            IconButton { y: 11px; icon: Icons.phone; label: "Chiama " + c.name; size: 40px; clicked => { root.call-person(c.id, false); } }
+                            IconButton { y: 11px; icon: Icons.video; label: "Videochiama " + c.name; size: 40px; clicked => { root.call-person(c.id, true); } }
+                        }
+                    }
+                }
+            }
+        }
+        if Calls.key != "": VerticalLayout {
+            padding-top: 28px;
+            padding-left: 32px;
+            padding-right: 32px;
+            padding-bottom: 20px;
+            spacing: 20px;
+            HorizontalLayout {
+                spacing: 20px;
+                Avatar {
+                    initials: Calls.initials;
+                    hue: Calls.hue;
+                    photo: Calls.photo;
+                    group: Calls.group;
+                    presence: Calls.presence;
+                    size: 84px;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 4px;
+                    horizontal-stretch: 1;
+                    Text { text: Calls.name; color: Theme.text; font-size: 28px; font-weight: 700; font-family: "Space Grotesk"; overflow: elide; }
+                    Text { text: Calls.sub; color: Theme.muted; font-size: 14px; overflow: elide; }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    call-btn := Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        height: 44px;
+                        width: call-row.preferred-width + 36px;
+                        border-radius: 22px;
+                        background: call-t.has-hover ? Theme.button-on.mix(Theme.muted, 0.85) : Theme.button-on;
+                        accessible-role: button;
+                        accessible-label: "Chiama";
+                        call-t := TouchArea { clicked => { Calls.call(Calls.chat, false); } }
+                        call-row := HorizontalLayout {
+                            alignment: center;
+                            spacing: 8px;
+                            Icon { y: (parent.height - self.height) / 2; name: Icons.phone; stroke: Theme.button-on-text; width: 16px; height: 16px; }
+                            Text { text: "Chiama"; color: Theme.button-on-text; font-size: 14px; font-weight: 600; vertical-alignment: center; }
+                        }
+                    }
+                    RoundAction { y: (parent.height - self.height) / 2; icon: Icons.video; label: "Videochiama"; clicked => { Calls.call(Calls.chat, true); } }
+                    RoundAction { y: (parent.height - self.height) / 2; icon: Icons.chat; label: "Apri la chat"; clicked => { Calls.open-chat(Calls.chat); } }
+                    if !Calls.group: RoundAction {
+                        y: (parent.height - self.height) / 2;
+                        icon: Icons.bell;
+                        label: "Manda un trillo";
+                        bg: Theme.trillo-soft;
+                        ink: Theme.trillo-text;
+                        clicked => { Calls.trillo(Calls.chat); }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                for s in Calls.stats: Rectangle {
+                    horizontal-stretch: 1;
+                    height: 74px;
+                    border-radius: 20px;
+                    background: s.alert ? Theme.missed-soft : Theme.card2;
+                    VerticalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        alignment: center;
+                        spacing: 2px;
+                        Text { text: s.value; color: s.alert ? Theme.missed-text : Theme.text; font-size: 26px; font-weight: 700; font-family: "Space Grotesk"; }
+                        Text { text: s.label; color: s.alert ? Theme.missed-text : Theme.text; opacity: 0.85; font-size: 12.5px; font-weight: 600; }
+                    }
+                }
+            }
+            VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 6px;
+                Text { text: Calls.list-title; color: Theme.text; font-size: 14px; font-weight: 700; }
+                Flickable {
+                    vertical-stretch: 1;
+                    content-height: hist.preferred-height;
+                    hist := VerticalLayout {
+                        alignment: start;
+                        for h in Calls.history: Rectangle {
+                            height: 48px;
+                            HorizontalLayout {
+                                padding-left: 4px;
+                                padding-right: 4px;
+                                spacing: 12px;
+                                Text { width: 130px; text: h.when; color: Theme.muted; font-size: 13px; vertical-alignment: center; overflow: elide; }
+                                Rectangle {
+                                    y: (parent.height - self.height) / 2;
+                                    width: 26px;
+                                    height: 26px;
+                                    border-radius: 13px;
+                                    background: h.outcome >= 2 ? Theme.missed-soft : Theme.card2;
+                                    Arrow {
+                                        icon-size: 13px;
+                                        outcome: h.outcome;
+                                        outgoing: h.outgoing;
+                                        ink: h.outcome >= 2 ? Theme.missed-text : Theme.text;
+                                    }
+                                }
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: h.label;
+                                    color: h.outcome >= 2 ? Theme.missed-text : Theme.text;
+                                    font-size: 13.5px;
+                                    font-weight: 500;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Rectangle {
+                                    y: (parent.height - self.height) / 2;
+                                    width: 200px;
+                                    height: 6px;
+                                    border-radius: 3px;
+                                    background: Theme.card2;
+                                    clip: true;
+                                    Rectangle {
+                                        x: 0;
+                                        width: parent.width * h.share;
+                                        border-radius: 3px;
+                                        background: h.video ? Theme.text : Theme.muted;
+                                    }
+                                }
+                                Text { width: 80px; text: h.duration; color: Theme.text; font-size: 13px; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
+                            }
+                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.line; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

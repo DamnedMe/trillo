@@ -30,6 +30,9 @@ export struct CalEvent {
     answer: int,
     online: bool,
     past: bool,
+    // A call of the history, not an event: 1 answered (or not known yet),
+    // 2 missed or not answered. `online` then says video.
+    call: int,
 }
 
 export struct CalDay {
@@ -263,24 +266,26 @@ component EventBlock inherits Rectangle {
     in property <length> hour;
     in property <length> column;
     callback clicked();
+    property <color> ink: e.call == 2 ? Theme.missed-text : e.call == 1 ? Theme.text : Palette.fg(e.hue);
+    property <color> fill: e.call == 2 ? Theme.missed-soft : e.call == 1 ? Theme.card2-hover : Palette.bg(e.hue);
     x: e.lane * (column - 6px) / e.lanes + 3px;
     y: e.top * hour + 1px;
     width: (column - 6px) * max(1, e.span) / e.lanes - 2px;
     height: max(24px, e.hours * hour - 2px);
     border-radius: 10px;
-    background: e.answer == 3 || e.cancelled ? transparent : Palette.bg(e.hue);
-    border-width: e.answer == 3 || e.cancelled || e.answer == 2 || e.answer == 0 ? 1.5px : 0;
-    border-color: Palette.fg(e.hue).with-alpha(0.55);
+    background: e.call == 0 && (e.answer == 3 || e.cancelled) ? transparent : fill;
+    border-width: e.call > 0 ? 1px : e.answer == 3 || e.cancelled || e.answer == 2 || e.answer == 0 ? 1.5px : 0;
+    border-color: e.call > 0 ? Theme.line : Palette.fg(e.hue).with-alpha(0.55);
     opacity: e.past || e.cancelled ? 0.55 : 1;
     clip: true;
     accessible-role: button;
-    accessible-label: e.title + ", " + e.time;
+    accessible-label: (e.call > 0 ? "Chiamata con " : "") + e.title + ", " + e.time;
     drop-shadow-blur: touch.has-hover ? 12px : 0;
     drop-shadow-color: Theme.glass-shadow;
     Rectangle {
         x: 0;
         width: 3px;
-        background: Palette.fg(e.hue);
+        background: root.ink;
         visible: !e.cancelled;
     }
     VerticalLayout {
@@ -288,18 +293,22 @@ component EventBlock inherits Rectangle {
         padding-left: 9px;
         spacing: 1px;
         alignment: start;
-        Text {
-            text: (e.cancelled ? "Annullata · " : "") + e.title;
-            color: Palette.fg(e.hue);
-            font-size: 12px;
-            font-weight: 700;
-            overflow: elide;
-            wrap: root.height > 48px && e.lanes == 1 ? word-wrap : no-wrap;
-        }
-        if root.height > 38px && root.width > 64px: HorizontalLayout {
+        HorizontalLayout {
             spacing: 4px;
-            if e.online: Icon { y: 1px; name: Icons.video; width: 11px; height: 11px; stroke: Palette.fg(e.hue); }
-            Text { text: e.time; color: Palette.fg(e.hue); font-size: 11px; opacity: 0.8; overflow: elide; }
+            if e.call > 0: Icon { y: 1px; name: e.call == 2 ? Icons.call-missed : e.online ? Icons.video : Icons.phone; width: 12px; height: 12px; stroke: root.ink; }
+            Text {
+                text: (e.cancelled ? "Annullata · " : "") + e.title;
+                color: root.ink;
+                font-size: 12px;
+                font-weight: 700;
+                overflow: elide;
+                wrap: root.height > 48px && e.lanes == 1 && e.call == 0 ? word-wrap : no-wrap;
+            }
+        }
+        if (root.height > 38px || (e.call > 0 && e.lanes == 1 && root.width > 140px)) && root.width > 64px: HorizontalLayout {
+            spacing: 4px;
+            if e.online && e.call == 0: Icon { y: 1px; name: Icons.video; width: 11px; height: 11px; stroke: root.ink; }
+            Text { text: e.time; color: root.ink; font-size: 11px; opacity: 0.8; overflow: elide; }
         }
     }
     touch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
@@ -444,15 +453,15 @@ component MonthGrid inherits Rectangle {
             for e in c.events: Rectangle {
                 height: 22px;
                 border-radius: 7px;
-                background: e.cancelled || e.answer == 3 ? transparent : Palette.bg(e.hue);
-                border-width: e.cancelled || e.answer == 3 ? 1px : 0;
+                background: e.call == 2 ? Theme.missed-soft : e.call == 1 ? Theme.card2-hover : e.cancelled || e.answer == 3 ? transparent : Palette.bg(e.hue);
+                border-width: e.call == 0 && (e.cancelled || e.answer == 3) ? 1px : 0;
                 border-color: Palette.fg(e.hue).with-alpha(0.5);
                 opacity: e.past || e.cancelled ? 0.55 : 1;
                 Text {
                     x: 7px;
                     width: parent.width - 12px;
-                    text: e.time + "  " + e.title;
-                    color: Palette.fg(e.hue);
+                    text: e.call > 0 ? e.title + " · " + e.time : e.time + "  " + e.title;
+                    color: e.call == 2 ? Theme.missed-text : e.call == 1 ? Theme.text : Palette.fg(e.hue);
                     font-size: 11px;
                     font-weight: 600;
                     overflow: elide;

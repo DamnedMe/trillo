@@ -1,37 +1,116 @@
-// The calls of my chats, newest first, each with the way to call again.
+// The call history: the people called lately on top, then every call by
+// day (all, or the missed ones only). A call opens a sheet with that person
+// or group: what to do, this month's numbers, every call with them.
 
 import { useEffect, useState } from 'preact/hooks';
 
-import type { Chat } from '../engine/protocol';
-import { shortTime } from '../format';
+import type { CallRecord, Chat } from '../engine/protocol';
+import { capital, clock, dayLabel, daysAgo, presenceLabel } from '../format';
 import { words, type Session, type State } from '../session';
 import { Avatar } from '../ui/avatar';
 import { Icon } from '../ui/icons';
 import { Choice, Sheet } from '../ui/sheet';
+import type { Route } from '../app';
 import { otherOf } from './home';
 
-/** What is open over the list: the chats to pick from, or how to call one. */
-type Over = { kind: 'pick' } | { kind: 'how'; chat: Chat };
+/** What is open over the list. */
+type Over = { kind: 'pick' } | { kind: 'how'; chat: Chat } | { kind: 'who'; key: string };
 
-export function CallList({ session, state }: { session: Session; state: State }) {
+/** Who a call was with: the person of a chat for two, or the group. */
+export interface CallWho {
+  key: string;
+  chat: Chat;
+  name: string;
+  group: boolean;
+  user?: string;
+}
+
+export function callWho(chat: Chat, state: State): CallWho {
+  const other = otherOf(chat, state);
+  return other
+    ? { key: other.id, chat, name: other.name, group: false, user: other.id }
+    : { key: chat.id, chat, name: chat.title, group: true };
+}
+
+/** "40 s", "12 min", "1 h 05 min". */
+export function talkTime(ms: number): string {
+  const secs = Math.floor(Math.max(0, ms) / 1000);
+  const mins = Math.floor(secs / 60);
+  if (mins === 0) return secs === 0 ? '0 min' : `${secs} s`;
+  if (mins < 60) return `${mins} min`;
+  return `${Math.floor(mins / 60)} h ${String(mins % 60).padStart(2, '0')} min`;
+}
+
+/** What a call says in one line: "Persa", "Nessuna risposta", "12 min". */
+export function callLine(call: CallRecord, me: string | undefined, group: boolean): string {
+  switch (call.outcome) {
+    case 'missed':
+      return 'Persa';
+    case 'no_answer':
+      return 'Nessuna risposta';
+    case 'answered':
+      return (group && call.people.length > 2 ? `${call.people.length} persone · ` : '') + talkTime(call.duration_ms);
+    default:
+      return call.sender === me ? 'In uscita' : 'In arrivo';
+  }
+}
+
+const failed = (call: CallRecord) => call.outcome === 'missed' || call.outcome === 'no_answer';
+
+function Way({ call, me }: { call: CallRecord; me?: string }) {
+  return (
+    <Icon
+      name={call.outcome === 'missed' ? 'missed' : call.sender === me ? 'outgoing' : 'incoming'}
+      size={13}
+      stroke={2.6}
+    />
+  );
+}
+
+export function CallList({ session, state, go }: { session: Session; state: State; go: (route: Route) => void }) {
   const [over, setOver] = useState<Over | null>(null);
+  const [onlyMissed, setOnlyMissed] = useState(false);
   const [failure, setFailure] = useState('');
   useEffect(() => {
     session.loadCalls().catch(() => setFailure('Non riesco a leggere le chiamate: riprova tra un momento.'));
   }, [session]);
 
   const me = state.account?.user_id;
-  const chatOf = (id: string) => state.chats.find((chat) => chat.id === id);
   const callable = state.chats.filter((chat) => chat.active);
   const start = (chat: Chat, video: boolean) => {
     setOver(null);
     setFailure('');
     session.enterCall(chat.id, video, true).catch((error) => setFailure(words(error)));
   };
-  const calls = (state.calls ?? []).filter((call) => chatOf(call.chat_id));
+  const calls = (state.calls ?? []).flatMap((call) => {
+    const chat = state.chats.find((candidate) => candidate.id === call.chat_id);
+    return chat ? [{ call, who: callWho(chat, state) }] : [];
+  });
+  const missedOf = (key: string) =>
+    calls.filter(({ call, who }) => who.key === key && call.outcome === 'missed' && daysAgo(call.at) < 7).length;
+  const missed = calls.filter(({ call }) => call.outcome === 'missed' && daysAgo(call.at) < 7).length;
+
+  // The people (and groups) called lately, most recent first.
+  const recent: CallWho[] = [];
+  for (const { who } of calls) {
+    if (recent.length >= 8) break;
+    if (!recent.some((r) => r.key === who.key)) recent.push(who);
+  }
+
+  // The list, by day.
+  const days: { label: string; rows: typeof calls }[] = [];
+  for (const row of calls) {
+    if (onlyMissed && row.call.outcome !== 'missed') continue;
+    const label = dayLabel(row.call.at);
+    const last = days[days.length - 1];
+    if (last?.label === label) last.rows.push(row);
+    else days.push({ label, rows: [row] });
+  }
+
+  const shown = over?.kind === 'who' ? (calls.find(({ who }) => who.key === over.key)?.who ?? null) : null;
 
   return (
-    <section class="card panel pop" aria-label="Chiamate">
+    <section class="card panel pop call-history" aria-label="Chiamate">
       <header class="panel-head">
         <h2>Chiamate</h2>
         <span class="count" />
@@ -45,49 +124,81 @@ export function CallList({ session, state }: { session: Session; state: State })
           <Icon name="plus" size={20} />
         </button>
       </header>
-      <div class="list fade">
-        {calls.map((call) => {
-          const chat = chatOf(call.chat_id)!;
-          const other = otherOf(chat, state);
-          const mine = call.sender === me;
-          const who = mine ? 'Tu' : (session.user(call.sender)?.name.split(/\s+/u)[0] ?? 'Qualcuno');
-          const what = call.video ? 'Videochiamata' : 'Chiamata';
-          return (
-            <div key={call.id} class="chat-row call-row">
-              <Avatar id={other?.id ?? chat.id} name={chat.title} size="row" presence={other?.presence} />
-              <span class="chat-row-text">
-                <span class="chat-row-top">
-                  <b>{chat.title}</b>
-                  <time>{shortTime(call.at)}</time>
-                </span>
-                <span class="chat-row-bottom">
-                  <span class="preview call-way">
-                    <Icon name={mine ? 'outgoing' : 'incoming'} size={14} stroke={2.4} />
-                    {chat.kind === 'direct' ? (mine ? `${what} fatta` : `${what} ricevuta`) : `${what} · ${who}`}
-                  </span>
-                </span>
-              </span>
+      {recent.length > 0 && (
+        <div class="recent-people" role="group" aria-label="Persone recenti">
+          {recent.map((who) => {
+            const n = missedOf(who.key);
+            const user = who.user ? state.users.find((u) => u.id === who.user) : undefined;
+            return (
               <button
+                key={who.key}
                 type="button"
-                class="icon soft press"
-                aria-label={`Chiama ${chat.title}`}
-                disabled={!chat.active}
-                onClick={() => setOver({ kind: 'how', chat })}
+                class="recent press"
+                aria-label={n > 0 ? `${who.name}, ${n === 1 ? '1 chiamata persa' : `${n} chiamate perse`}` : who.name}
+                onClick={() => setOver({ kind: 'who', key: who.key })}
               >
-                <Icon name="call" size={18} />
+                <span class="recent-face">
+                  <Avatar id={who.key} name={who.name} size="row" presence={user?.presence} />
+                  {n > 0 && <b class="recent-missed">{n}</b>}
+                </span>
+                <span class="recent-name">{who.name.split(/\s+/u)[0]}</span>
               </button>
-            </div>
-          );
-        })}
-        {state.calls !== null && calls.length === 0 && !failure && (
-          <p class="nothing">Ancora nessuna chiamata. Tocca il più qui sopra per chiamare qualcuno.</p>
+            );
+          })}
+        </div>
+      )}
+      <div class="segmented calls-filter" role="radiogroup" aria-label="Quali chiamate" data-at={onlyMissed ? 1 : 0}>
+        <span class="thumb" aria-hidden="true" />
+        <button type="button" role="radio" aria-checked={!onlyMissed} onClick={() => setOnlyMissed(false)}>
+          Tutte
+        </button>
+        <button type="button" role="radio" aria-checked={onlyMissed} onClick={() => setOnlyMissed(true)}>
+          Perse
+          {missed > 0 && <b class="missed-count">{missed}</b>}
+        </button>
+      </div>
+      <div class="list fade">
+        {days.map((day) => (
+          <div key={day.label} class="call-day">
+            <h3 class="call-day-head">{day.label}</h3>
+            {day.rows.map(({ call, who }) => {
+              const user = who.user ? state.users.find((u) => u.id === who.user) : undefined;
+              return (
+                <button
+                  key={call.id}
+                  type="button"
+                  class={`chat-row call-row press${failed(call) ? ' failed' : ''}${call.outcome === 'missed' ? ' missed' : ''}`}
+                  onClick={() => setOver({ kind: 'who', key: who.key })}
+                >
+                  <Avatar id={who.key} name={who.name} size="row" presence={user?.presence} />
+                  <span class="chat-row-text">
+                    <span class="chat-row-top">
+                      <b>{who.name}</b>
+                      <time>{clock(call.at)}</time>
+                    </span>
+                    <span class="chat-row-bottom">
+                      <span class="preview call-way">
+                        <Way call={call} me={me} />
+                        {callLine(call, me, who.group)}
+                        {call.video && <Icon name="video" size={13} />}
+                      </span>
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        ))}
+        {state.calls !== null && days.length === 0 && !failure && (
+          <p class="nothing">
+            {onlyMissed ? 'Nessuna chiamata persa.' : 'Ancora nessuna chiamata. Tocca il più qui sopra per chiamare qualcuno.'}
+          </p>
         )}
         {failure && (
           <p class="nothing" role="alert">
             {failure}
           </p>
         )}
-        {calls.length > 0 && <p class="hint tip">Per entrare in una chiamata già iniziata, tocca «Entra» nella sua chat.</p>}
       </div>
 
       {over?.kind === 'pick' && (
@@ -123,6 +234,133 @@ export function CallList({ session, state }: { session: Session; state: State })
           </div>
         </Sheet>
       )}
+      {shown && (
+        <Sheet title={shown.name} close={() => setOver(null)}>
+          <CallPerson
+            who={shown}
+            calls={calls.filter(({ who }) => who.key === shown.key).map(({ call }) => call)}
+            session={session}
+            state={state}
+            call={(video) => start(shown.chat, video)}
+            chat={() => {
+              setOver(null);
+              go({ name: 'chat', id: shown.chat.id });
+            }}
+          />
+        </Sheet>
+      )}
     </section>
+  );
+}
+
+function CallPerson({
+  who,
+  calls,
+  session,
+  state,
+  call,
+  chat,
+}: {
+  who: CallWho;
+  calls: CallRecord[];
+  session: Session;
+  state: State;
+  call: (video: boolean) => void;
+  chat: () => void;
+}) {
+  const [note, setNote] = useState('');
+  const me = state.account?.user_id;
+  const user = who.user ? state.users.find((u) => u.id === who.user) : undefined;
+  const last = calls[0];
+  const lastLine = last ? `ultima chiamata ${dayLabel(last.at).toLowerCase()} alle ${clock(last.at)}` : '';
+  const sub = user
+    ? [user.status || capital(presenceLabel(user.presence)), lastLine].filter(Boolean).join(' · ')
+    : [`Gruppo di ${who.chat.members.length} persone`, lastLine].filter(Boolean).join(' · ');
+  const now = new Date();
+  const month = calls.filter((c) => {
+    const d = new Date(c.at);
+    return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
+  });
+  const monthName = now.toLocaleDateString('it-IT', { month: 'long' });
+  const lost = month.filter((c) => c.outcome === 'missed').length;
+  const stats = [
+    { value: String(month.length), label: `${month.length === 1 ? 'chiamata' : 'chiamate'} a ${monthName}`, alert: false },
+    { value: talkTime(month.reduce((sum, c) => sum + c.duration_ms, 0)), label: 'parlato in tutto', alert: false },
+    { value: String(lost), label: lost === 1 ? 'chiamata persa' : 'chiamate perse', alert: lost > 0 },
+  ];
+  const trillo = () => {
+    setNote('');
+    session
+      .trilloTo(who.chat.id)
+      .then(() => setNote('Trillo mandato.'))
+      .catch((error) => setNote(words(error)));
+  };
+
+  return (
+    <div class="call-person">
+      <div class="call-person-head">
+        <Avatar id={who.key} name={who.name} size="big" presence={user?.presence} />
+        <span class="two-lines">
+          <b>{who.name}</b>
+          <span>{sub}</span>
+        </span>
+      </div>
+      <div class={`call-actions${who.group ? ' three' : ''}`}>
+        <button type="button" class="press main" onClick={() => call(false)}>
+          <Icon name="call" size={19} />
+          Chiama
+        </button>
+        <button type="button" class="press" onClick={() => call(true)}>
+          <Icon name="video" size={20} />
+          Video
+        </button>
+        <button type="button" class="press" onClick={chat}>
+          <Icon name="chat" size={19} />
+          Chat
+        </button>
+        {!who.group && (
+          <button type="button" class="press nudge" onClick={trillo}>
+            <Icon name="bell" size={19} />
+            Trillo
+          </button>
+        )}
+      </div>
+      {note && (
+        <p class="hint" role="status">
+          {note}
+        </p>
+      )}
+      <div class="call-stats">
+        {stats.map((s) => (
+          <div key={s.label} class={s.alert ? 'alert' : ''}>
+            <b>{s.value}</b>
+            <span>{s.label}</span>
+          </div>
+        ))}
+      </div>
+      <div class="call-past">
+        <b>{who.group ? 'Le chiamate del gruppo' : `Tutte le chiamate con ${who.name.split(/\s+/u)[0]}`}</b>
+        {calls.slice(0, 60).map((c) => {
+          const what = c.outcome === 'missed' ? 'Persa' : c.outcome === 'no_answer' ? 'Nessuna risposta' : c.sender === me ? 'In uscita' : 'In arrivo';
+          return (
+            <div key={c.id} class={`call-past-row${failed(c) ? ' failed' : ''}`}>
+              <span class="call-chip" aria-hidden="true">
+                <Way call={c} me={me} />
+              </span>
+              <span class="two-lines">
+                <span>
+                  {who.group ? 'Di gruppo · ' : ''}
+                  {what} · {c.video ? 'Video' : 'Audio'}
+                </span>
+                <span class="when">
+                  {dayLabel(c.at)}, {clock(c.at)}
+                </span>
+              </span>
+              <span class="call-length">{c.duration_ms > 0 ? talkTime(c.duration_ms) : '—'}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }

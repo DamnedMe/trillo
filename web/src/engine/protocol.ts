@@ -125,7 +125,8 @@ export type Body =
   | { type: 'vote'; poll: string; choices: number[] }
   | { type: 'reaction'; target: string; emoji: string }
   | { type: 'edit'; target: string; text: string }
-  | { type: 'delete'; target: string };
+  | { type: 'delete'; target: string }
+  | { type: 'call_left'; joined_ms: number; left_ms: number; call?: string };
 
 export interface Message {
   chat_id: string;
@@ -155,6 +156,9 @@ export interface CalendarEvent {
   answers: { user: string; answer: Rsvp }[];
 }
 
+/** How a call went, for me. */
+export type CallOutcome = 'unknown' | 'answered' | 'missed' | 'no_answer';
+
 /** A call somebody started in a chat. */
 export interface CallRecord {
   chat_id: string;
@@ -163,6 +167,13 @@ export interface CallRecord {
   sender: string;
   at: number;
   video: boolean;
+  /** Who was in it, as their devices told when they left. */
+  people: string[];
+  /** When the last one left (0: nobody told yet). */
+  until: number;
+  duration_ms: number;
+  /** Unknown: going on, or from before devices told. */
+  outcome: CallOutcome;
 }
 
 export type Update =
@@ -171,7 +182,8 @@ export type Update =
   | { type: 'message'; message: Message }
   | { type: 'changed'; chat_id: string }
   | { type: 'trillo'; chat_id: string; from: string }
-  | { type: 'calendar' };
+  | { type: 'calendar' }
+  | { type: 'calls' };
 
 /** Each command with the value its answer carries. */
 export interface Commands {

@@ -33,6 +33,9 @@ use crate::{
     Opz, PaneData, PollOption, PollVoter, Reaction, SoundChoice, Stk, TrilloEntry, WidgetFile,
 };
 
+#[path = "calls.rs"]
+mod calls;
+
 /// Most chats on screen at once.
 const MAX_PANES: usize = 4;
 
@@ -123,6 +126,11 @@ struct Ui {
     drop_timer: slint::Timer,
     /// The chat of the list under the mouse during a drag, and since when.
     drag_chat: Option<(String, std::time::Instant)>,
+    /// The Calls tab.
+    calls: calls::CallHistory,
+    /// The message that announced the call I am in, by chat, when known:
+    /// told with my leaving, for the call history.
+    call_ids: HashMap<String, String>,
 }
 
 /// Whether the main window is open (a call then returns to it when it ends).
@@ -232,6 +240,8 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             link_model,
             drop_timer: slint::Timer::default(),
             drag_chat: None,
+            calls: Default::default(),
+            call_ids: HashMap::new(),
         })
     });
     with_ui(|ui| {
@@ -303,6 +313,32 @@ fn connect() {
 
 fn command(cmd: Command) {
     with_ui(|ui| ui.command(cmd));
+}
+
+/// I left the call of `chat`: the chat is told, for the call history.
+pub fn call_left(chat: &str, joined_ms: i64, left_ms: i64) {
+    let tell = {
+        let chat = chat.to_string();
+        move |ui: &mut Ui| {
+            let call = ui.call_ids.remove(&chat);
+            ui.command(Command::CallLeft {
+                chat,
+                joined_ms,
+                left_ms,
+                call,
+            });
+        }
+    };
+    // Called from inside the window's own work (a new call replacing this
+    // one): told a moment later.
+    let busy = UI.with(|u| u.try_borrow_mut().is_err());
+    if busy {
+        slint::Timer::single_shot(Duration::ZERO, move || {
+            with_ui(tell);
+        });
+    } else {
+        with_ui(tell);
+    }
 }
 
 /// Called by the voice timer.
@@ -444,6 +480,7 @@ fn wire(w: &MainWindow) {
                 .message(pane as usize, id.as_str())
                 .is_some_and(|m| matches!(m.content.body, Body::Call { video: true }));
             if let Some(chat) = ui.pane_chat(pane as usize) {
+                ui.call_ids.insert(chat.clone(), id.to_string());
                 ui.join_call(&chat, video, false);
             }
         });
@@ -472,6 +509,25 @@ fn wire(w: &MainWindow) {
     });
     w.on_call_chat(|chat, video| {
         with_ui(|ui| ui.join_call(chat.as_str(), video, true));
+    });
+    let g = w.global::<crate::Calls>();
+    g.on_pick(|key| {
+        with_ui(|ui| ui.pick_call(key.as_str()));
+    });
+    g.on_filter(|only_missed| {
+        with_ui(|ui| ui.filter_calls(only_missed));
+    });
+    g.on_call(|chat, video| {
+        with_ui(|ui| ui.join_call(chat.as_str(), video, true));
+    });
+    g.on_open_chat(|chat| {
+        with_ui(|ui| {
+            ui.window.set_section(0);
+            ui.open_chat(chat.as_str(), false);
+        });
+    });
+    g.on_trillo(|chat| {
+        with_ui(|ui| ui.send_trillo(chat.as_str()));
     });
     w.on_call_person(|user, video| {
         with_ui(|ui| {
@@ -1039,6 +1095,10 @@ impl Ui {
 
     /// Opens the card of an event (from the calendar or a chat bubble).
     fn open_event(&mut self, chat: &str, id: &str) {
+        if id.starts_with(calendar::CALL_PREFIX) {
+            self.show_call(chat);
+            return;
+        }
         let copy = self
             .panes
             .iter()
@@ -1175,9 +1235,13 @@ impl Ui {
                 self.refresh_colleagues();
                 self.refresh_chats();
                 self.refresh_pane_headers();
+                self.refresh_calls();
+                self.refresh_calendar_calls();
             }
+            Event::Calls(records) => self.set_calls(records),
             Event::Chats(chats) => {
                 self.chats = chats;
+                self.refresh_calls();
                 self.drop_missing_panes();
                 self.refresh_trillo();
                 self.refresh_chats();
@@ -1276,7 +1340,11 @@ impl Ui {
                 chat,
                 video,
                 ticket,
+                call,
             } => {
+                if let Some(call) = call {
+                    self.call_ids.insert(chat.clone(), call);
+                }
                 if self.pending_call.as_deref() == Some(chat.as_str()) {
                     self.pending_call = None;
                     self.start_call(&chat, ticket, video);
@@ -1297,6 +1365,7 @@ impl Ui {
                 self.refresh_chats();
                 self.refresh_pane_headers();
                 self.refresh_pane_messages();
+                self.refresh_calls();
             }
             Event::Calendar { events, upcoming } => {
                 self.with_cal(|c, w, ctx| c.set_events(w, ctx, events, upcoming));

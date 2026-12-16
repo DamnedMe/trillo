@@ -454,7 +454,7 @@ export function Bubble({
   /** Opens a picture on the whole screen. */
   view: (file: FileRef) => void;
   /** Enters the call a message tells of; absent where I cannot. */
-  call?: (video: boolean) => void;
+  call?: (video: boolean, id: string) => void;
   fail: (text: string) => void;
 }) {
   const { message, mine, first, last } = item;
@@ -505,7 +505,7 @@ export function Bubble({
             type="button"
             class="join press"
             aria-label={content.video ? 'Entra nella videochiamata' : 'Entra nella chiamata'}
-            onClick={() => call(content.video === true)}
+            onClick={() => call(content.video === true, content.id)}
           >
             <Icon name={content.video ? 'video' : 'call'} size={15} stroke={2.2} />
             Entra

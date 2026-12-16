@@ -126,6 +126,12 @@ const SHAPES = {
       <path d="M7 8v9h9" />
     </>
   ),
+  missed: (
+    <>
+      <path d="m4 7 6 6 4-4 6 6" />
+      <path d="M4 7v5M4 7h5" />
+    </>
+  ),
   outgoing: (
     <>
       <path d="M7 17 17 7" />

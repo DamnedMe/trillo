@@ -46,7 +46,7 @@ const WEEKDAYS_LONG: [&str; 7] = [
     "sabato",
     "domenica",
 ];
-const MONTHS: [&str; 12] = [
+pub const MONTHS: [&str; 12] = [
     "gennaio",
     "febbraio",
     "marzo",
@@ -125,7 +125,21 @@ pub struct Calendar {
     reminded: HashSet<String>,
     reminded_file: Option<PathBuf>,
     timer: slint::Timer,
+    /// Calls of the call history, drawn among the events (id "call:…"),
+    /// with their kind (1 answered or unknown, 2 missed or no answer) and
+    /// what the block says under the name.
+    calls: Vec<CallBlock>,
 }
+
+/// A call drawn in the calendar.
+pub struct CallBlock {
+    pub event: CalendarEvent,
+    pub kind: i32,
+    pub label: String,
+}
+
+/// The id of the block of a call (the id of the message that announced it).
+pub const CALL_PREFIX: &str = "call:";
 
 impl Calendar {
     pub fn new() -> Self {
@@ -138,6 +152,7 @@ impl Calendar {
             plan: None,
             detail: None,
             detail_copy: None,
+            calls: vec![],
             reminded: HashSet::new(),
             reminded_file: None,
             timer: slint::Timer::default(),
@@ -235,6 +250,12 @@ impl Calendar {
         }
     }
 
+    /// The calls of the call history, to draw among the events.
+    pub fn set_calls(&mut self, w: &MainWindow, ctx: &Ctx, calls: Vec<CallBlock>) {
+        self.calls = calls;
+        self.refresh_view(w, ctx);
+    }
+
     /// Rebuilds everything the calendar shows.
     pub fn refresh(&mut self, w: &MainWindow, ctx: &Ctx) {
         self.refresh_view(w, ctx);
@@ -312,7 +333,7 @@ impl Calendar {
                     let all: Vec<CalEvent> = self
                         .events_on(day)
                         .into_iter()
-                        .map(|e| cal_event(ctx, e, now, 0, 1, day))
+                        .map(|e| self.block(ctx, e, now, 0, 1, day))
                         .collect();
                     let shown = all.len().min(3);
                     MonthCell {
@@ -341,7 +362,7 @@ impl Calendar {
                         list.iter()
                             .zip(lanes)
                             .map(|(e, (lane, n, wide))| {
-                                let mut item = cal_event(ctx, e, now, lane, n, day);
+                                let mut item = self.block(ctx, e, now, lane, n, day);
                                 item.span = wide;
                                 item
                             })
@@ -361,11 +382,32 @@ impl Calendar {
         }
     }
 
+    /// An event, or a call, as drawn.
+    fn block(
+        &self,
+        ctx: &Ctx,
+        e: &CalendarEvent,
+        now: i64,
+        lane: i32,
+        lanes: i32,
+        day: NaiveDate,
+    ) -> CalEvent {
+        let mut item = cal_event(ctx, e, now, lane, lanes, day);
+        if let Some(call) = self.calls.iter().find(|c| c.event.id == e.id) {
+            item.call = call.kind;
+            item.time = call.label.clone().into();
+            item.answer = 1;
+            item.past = false;
+        }
+        item
+    }
+
     fn events_on(&self, day: NaiveDate) -> Vec<&CalendarEvent> {
         let (from, to) = (day_start(day), day_start(day + Duration::days(1)));
         let mut list: Vec<&CalendarEvent> = self
             .events
             .iter()
+            .chain(self.calls.iter().map(|c| &c.event))
             .filter(|e| e.overlaps(from, to))
             .collect();
         list.sort_by_key(|e| (e.info.start_ms, -(e.info.end_ms)));
@@ -984,6 +1026,7 @@ fn cal_event(
         answer: answer_code(e.answer_of(ctx.me)),
         online: e.info.online,
         past: e.info.end_ms <= now,
+        call: 0,
     }
 }
 
