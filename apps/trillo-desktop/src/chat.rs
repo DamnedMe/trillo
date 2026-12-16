@@ -372,12 +372,27 @@ fn command(cmd: Command) {
     with_ui(|ui| ui.command(cmd));
 }
 
+/// I got in the call of `chat`: the chat is told, so it offers to join
+/// while somebody is in it.
+pub fn call_joined(chat: &str, joined_ms: i64) {
+    tell_call(chat, joined_ms, 0);
+}
+
 /// I left the call of `chat`: the chat is told, for the call history.
 pub fn call_left(chat: &str, joined_ms: i64, left_ms: i64) {
+    tell_call(chat, joined_ms, left_ms);
+}
+
+/// Left 0: I am in it.
+fn tell_call(chat: &str, joined_ms: i64, left_ms: i64) {
     let tell = {
         let chat = chat.to_string();
         move |ui: &mut Ui| {
-            let call = ui.call_ids.remove(&chat);
+            let call = if left_ms == 0 {
+                ui.call_ids.get(&chat).cloned()
+            } else {
+                ui.call_ids.remove(&chat)
+            };
             ui.command(Command::CallLeft {
                 chat,
                 joined_ms,
@@ -1264,6 +1279,7 @@ impl Ui {
 
     /// Every 20 seconds: reminders with a notification and the trillo sound.
     fn calendar_tick(&mut self) {
+        self.refresh_call_rows();
         if self.trilli_day != Local::now().date_naive() {
             self.trilli_day = Local::now().date_naive();
             for i in 0..self.panes.len() {
@@ -3760,6 +3776,11 @@ impl Ui {
                 Body::Call { video } => {
                     item.kind = 6;
                     item.video = *video;
+                    let b = self.bubble_of(chat, &m.content.id, m.at, *video);
+                    item.call_live = b.live;
+                    item.call_missed = b.missed;
+                    item.call_title = b.title.into();
+                    item.call_sub = b.sub.into();
                     let what = if *video {
                         "una videochiamata"
                     } else {

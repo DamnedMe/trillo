@@ -129,6 +129,10 @@ export function Conversation({
   // this phone (a browser cannot read other sites), kept by address.
   const [previews, setPreviews] = useState<Record<string, ReadyPreview | 'loading' | 'failed'>>({});
   const [dropped, setDropped] = useState('');
+  // Call messages show how the call went: that comes from the call history.
+  useEffect(() => {
+    if (state.calls === null) session.loadCalls().catch(() => {});
+  }, [session, state.calls]);
   const linkUrl = editing ? null : firstLink(draft);
   const preview = linkUrl && linkUrl !== dropped ? previews[linkUrl] : undefined;
   useEffect(() => {

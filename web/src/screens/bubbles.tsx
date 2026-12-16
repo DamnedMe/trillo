@@ -13,6 +13,7 @@ import { Avatar } from '../ui/avatar';
 import { useLongPress, useSeen, useSwipeReply } from '../ui/hooks';
 import { Icon, PlayIcon, Ticks } from '../ui/icons';
 import { EventCard } from './events';
+import { callIsLive, callOver } from './calls';
 
 // ---- voice ---------------------------------------------------------------------
 
@@ -441,6 +442,67 @@ function LinkTile({ link, session }: { link: LinkPreview; session: Session }) {
   );
 }
 
+/** Re-renders every `ms`, for what changes with time alone. */
+function useNow(ms: number): number {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), ms);
+    return () => clearInterval(timer);
+  }, [ms]);
+  return now;
+}
+
+/**
+ * A call told in the chat: a button to join while somebody is in it, then
+ * how it went ("Chiamata vocale · 12 min"), with nothing to join any more.
+ */
+function CallBody({
+  message,
+  group,
+  state,
+  call,
+}: {
+  message: Message;
+  group: boolean;
+  state: State;
+  call?: (video: boolean, id: string) => void;
+}) {
+  const now = useNow(20_000);
+  const content = message.content;
+  const video = content.video === true;
+  const record = state.calls?.find((c) => c.id === content.id);
+  if (callIsLive(record, message.at, now)) {
+    return (
+      <>
+        <span class="text">{message.preview}</span>
+        {call && (
+          <button
+            type="button"
+            class="join press"
+            aria-label={video ? 'Entra nella videochiamata' : 'Entra nella chiamata'}
+            onClick={() => call(video, content.id)}
+          >
+            <Icon name={video ? 'video' : 'call'} size={15} stroke={2.2} />
+            Entra
+          </button>
+        )}
+      </>
+    );
+  }
+  const over = callOver(record, video, group);
+  return (
+    <span class={over.missed ? 'call-over missed' : 'call-over'}>
+      <span class="call-over-icon" aria-hidden="true">
+        <Icon name={over.missed ? 'missed' : video ? 'video' : 'call'} size={18} stroke={2} />
+      </span>
+      <span class="two-lines">
+        <b>{over.title}</b>
+        <span>{over.sub}</span>
+      </span>
+    </span>
+  );
+}
+
 export function Bubble({
   item,
   group,
@@ -515,21 +577,12 @@ export function Bubble({
     body = <Poll message={message} mine={mine} session={session} state={state} fail={fail} />;
   } else if (content.type === 'event' && message.event) {
     body = <EventCard event={message.event} session={session} me={me} fail={fail} />;
+  } else if (content.type === 'call') {
+    body = <CallBody message={message} group={group} state={state} call={call} />;
   } else {
     body = (
       <>
         <span class="text">{message.preview}</span>
-        {content.type === 'call' && call && (
-          <button
-            type="button"
-            class="join press"
-            aria-label={content.video ? 'Entra nella videochiamata' : 'Entra nella chiamata'}
-            onClick={() => call(content.video === true, content.id)}
-          >
-            <Icon name={content.video ? 'video' : 'call'} size={15} stroke={2.2} />
-            Entra
-          </button>
-        )}
       </>
     );
   }

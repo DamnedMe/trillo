@@ -153,7 +153,8 @@ export class Session {
   /** Grows with each call entered or left: what an older one says is dropped. */
   private callRun = 0;
   /** The chat whose call this phone is in, and since when: told when it leaves. */
-  private joined: { chat: string; at: number; call?: string } | null = null;
+  /** The call this phone is in; `told` is the call id it told on getting in, kept for leaving. */
+  private joined: { chat: string; at: number; call?: string; told?: string } | null = null;
   private ringTimer = 0;
 
   constructor(private readonly engine: EngineClient) {
@@ -383,7 +384,7 @@ export class Session {
           openChanged ||= update.message.chat_id === open;
           if (update.message.content.type === 'call') {
             this.ringFor(update.message);
-            if (this.state.calls) void this.loadCalls().catch(() => {});
+            void this.loadCalls().catch(() => {});
           }
           this.tellOffScreen(update.message);
           break;
@@ -402,7 +403,7 @@ export class Session {
           parts.add('event');
           break;
         case 'calls':
-          if (this.state.calls) void this.loadCalls().catch(() => {});
+          void this.loadCalls().catch(() => {});
           break;
       }
     }
@@ -739,7 +740,8 @@ export class Session {
         return;
       }
       this.live = live;
-      this.joined = { chat, at: Date.now(), call: callId };
+      this.joined = { chat, at: Date.now(), call: callId, told: callId };
+      this.tellJoined();
       const call = this.state.call;
       if (call?.phase === 'opening') this.set({ call: { ...call, phase: 'live' } });
       if (announce) void this.announce(chat, video);
@@ -756,7 +758,7 @@ export class Session {
       if (this.joined?.chat === chat) this.joined.call = id;
       await this.reloadOpen(chat);
       await this.reload('chats');
-      if (this.state.calls) await this.loadCalls();
+      await this.loadCalls();
     } catch {
       // The call is on all the same: the others can enter from the chat
       // once somebody says so.
@@ -818,14 +820,26 @@ export class Session {
   }
 
   /** Tells the chat this phone was in its call, for the call history. */
+  /** The chat learns somebody is in its call: it offers to join until the last one leaves. */
+  private tellJoined(): void {
+    const joined = this.joined;
+    if (!joined) return;
+    const body = { type: 'call_left' as const, joined_ms: joined.at, left_ms: 0, call: joined.told };
+    void this.engine
+      .call('send', { chat: joined.chat, body })
+      .then(() => this.loadCalls())
+      .catch(() => {});
+  }
+
   private tellLeft(): void {
     const joined = this.joined;
     this.joined = null;
     if (!joined) return;
-    const body = { type: 'call_left' as const, joined_ms: joined.at, left_ms: Date.now(), call: joined.call };
+    // The same call id as when getting in, so the two tie up.
+    const body = { type: 'call_left' as const, joined_ms: joined.at, left_ms: Date.now(), call: joined.told };
     void this.engine
       .call('send', { chat: joined.chat, body })
-      .then(() => (this.state.calls ? this.loadCalls() : undefined))
+      .then(() => this.loadCalls())
       .catch(() => {});
   }
 

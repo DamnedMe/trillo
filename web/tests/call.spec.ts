@@ -187,8 +187,10 @@ test('two phones call each other, encrypted, with video', async ({ browser, base
   await brunoCall.getByRole('button', { name: 'Esci dalla chiamata' }).click();
   await expect(brunoCall).toBeHidden();
 
-  // The call is in the list, and can be entered again from the chat.
-  await expect(bruno.locator('.bubble').filter({ hasText: 'Videochiamata avviata' }).getByRole('button', { name: 'Entra nella videochiamata' })).toBeVisible();
+  // Nobody is in it any more: the chat says how long it went, with nothing to join.
+  const over = bruno.locator('.bubble[data-kind="call"]').last();
+  await expect(over.locator('.call-over')).toContainText(/Videochiamata\s*\d+ (s|min)/u, { timeout: 30_000 });
+  await expect(over.getByRole('button', { name: 'Entra nella videochiamata' })).toHaveCount(0);
   await bruno.getByRole('button', { name: 'Torna alle chat' }).click();
   await bruno.getByRole('tab', { name: 'Chiamate' }).click();
   // Both told their devices when they left: the history knows how long it went.

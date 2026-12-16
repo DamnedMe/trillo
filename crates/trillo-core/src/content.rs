@@ -98,6 +98,11 @@ pub enum Body {
     /// device knows it; otherwise the call is the latest one announced
     /// before I joined (a minute of slack for clocks). Shows nothing in
     /// the chat.
+    ///
+    /// Also sent with `left_ms` 0 as soon as I get in: the call is going on
+    /// while somebody is in it, so the chat offers to join only until the
+    /// last one leaves. (Versions before this ignore it: 0 is before
+    /// `joined_ms`.)
     CallLeft {
         joined_ms: i64,
         left_ms: i64,
