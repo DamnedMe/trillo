@@ -1,0 +1,270 @@
+//! Which program opens a file someone sent (Impostazioni > File).
+//!
+//! Three kinds of file, each with its own choice: PDF, text and tables, and
+//! the other documents (Word, Excel, PowerPoint...). A PDF or a text file
+//! opens in Trillo's reader unless the person picks the computer's program
+//! or one of their own; another document asks where to save it unless they
+//! pick a program.
+//!
+//! To be opened by another program the file is decrypted into a folder of
+//! Trillo's own in the temporary files, emptied every time the app starts
+//! (as videos are). Only documents go there, by a short list of endings:
+//! whatever its sender called it, a program, a script or a shortcut is
+//! never handed to the computer to "open", which would run it.
+
+use std::path::{Path, PathBuf};
+
+use trillo_core::content::FileRef;
+use trillo_docs::Kind;
+
+/// The three kinds of file with a choice of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    Pdf,
+    Text,
+    Other,
+}
+
+impl Class {
+    pub fn of(file: &FileRef) -> Self {
+        match trillo_docs::kind(&file.name, &file.mime) {
+            Kind::Pdf => Class::Pdf,
+            Kind::Text => Class::Text,
+            Kind::Other => Class::Other,
+        }
+    }
+
+    /// The id the settings window uses.
+    pub fn id(self) -> &'static str {
+        match self {
+            Class::Pdf => "pdf",
+            Class::Text => "testo",
+            Class::Other => "altri",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "pdf" => Some(Class::Pdf),
+            "testo" => Some(Class::Text),
+            "altri" => Some(Class::Other),
+            _ => None,
+        }
+    }
+}
+
+/// What opens a kind of file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opener {
+    /// Trillo's reader for PDF and text; "save" for the other documents.
+    Trillo,
+    /// The program the computer opens that kind of file with.
+    System,
+    /// A program the person picked.
+    Program(PathBuf),
+}
+
+impl Opener {
+    /// As saved in the settings: "", "sistema" or a program's path.
+    pub fn parse(saved: &str) -> Self {
+        match saved {
+            "" => Opener::Trillo,
+            "sistema" => Opener::System,
+            path => Opener::Program(PathBuf::from(path)),
+        }
+    }
+
+    pub fn saved(&self) -> String {
+        match self {
+            Opener::Trillo => String::new(),
+            Opener::System => "sistema".into(),
+            Opener::Program(p) => p.to_string_lossy().into_owned(),
+        }
+    }
+
+    /// "trillo", "sistema" or "programma", for the settings window.
+    pub fn id(&self) -> &'static str {
+        match self {
+            Opener::Trillo => "trillo",
+            Opener::System => "sistema",
+            Opener::Program(_) => "programma",
+        }
+    }
+
+    /// The program's name as people know it: "LibreOffice", "Acrobat".
+    pub fn program_name(&self) -> String {
+        match self {
+            Opener::Program(p) => program_name(p),
+            _ => String::new(),
+        }
+    }
+}
+
+fn program_name(path: &Path) -> String {
+    path.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// Endings of the documents another program may be handed. No scripts
+/// (js, bat, ps1, sh...), no web pages and no programs, even among the
+/// text files Trillo itself shows.
+const OUTSIDE: &[&str] = &[
+    "pdf", "txt", "text", "md", "csv", "tsv", "log", "json", "xml", "yaml", "yml", "toml", "ini",
+    "srt", "vtt", "doc", "docx", "dot", "dotx", "odt", "ott", "rtf", "xls", "xlsx", "xlsm", "ods",
+    "ppt", "pptx", "odp", "pps", "ppsx", "pages", "numbers", "key", "epub", "vsdx", "mpp", "pub",
+    "dwg", "dxf", "psd", "ai", "indd", "sketch", "fig", "zip", "7z", "rar",
+];
+
+/// The file's ending, if another program may open it.
+pub fn outside_ending(name: &str) -> Option<String> {
+    let ending = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    OUTSIDE.contains(&ending.as_str()).then_some(ending)
+}
+
+/// The folder the copies for other programs go to.
+fn folder() -> PathBuf {
+    std::env::temp_dir().join("trillo-file")
+}
+
+/// Empties the folder (at start: nothing stays decrypted from last time).
+pub fn tidy() {
+    let _ = std::fs::remove_dir_all(folder());
+}
+
+/// Where the decrypted copy of `file` goes for another program: a folder
+/// named by the server's id, the sender's name cleaned of anything that
+/// could lead elsewhere, and an ending from [`OUTSIDE`]. `None` when it
+/// may not go anywhere.
+pub fn copy_path(file: &FileRef) -> Option<PathBuf> {
+    let ending = outside_ending(&file.name)?;
+    let id_ok = (1..=96).contains(&file.blob.len())
+        && file
+            .blob
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if !id_ok {
+        return None;
+    }
+    // Only the last part of a name that looks like a path.
+    let name = file.name.rsplit(['/', '\\']).next().unwrap_or("");
+    let stem = name.rsplit_once('.').map_or("", |(s, _)| s);
+    let mut clean: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || " -_()[],'".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(80)
+        .collect();
+    clean = clean.trim().trim_start_matches('.').to_string();
+    if clean.is_empty() {
+        clean = "documento".into();
+    }
+    Some(folder().join(&file.blob).join(format!("{clean}.{ending}")))
+}
+
+/// Writes the copy (once) and hands it to `opener`.
+pub fn open(path: &Path, bytes: &[u8], opener: &Opener) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    if !path.is_file() {
+        let draft = path.with_extension("parziale");
+        std::fs::write(&draft, bytes)?;
+        std::fs::rename(&draft, path)?;
+    }
+    match opener {
+        Opener::Program(program) => run(program, path),
+        _ => crate::stickers::open_url(&path.to_string_lossy()),
+    }
+}
+
+/// Starts `program` on `path`. On a Mac an application is a folder that
+/// `open -a` starts.
+fn run(program: &Path, path: &Path) -> std::io::Result<()> {
+    let mut command =
+        if cfg!(target_os = "macos") && program.extension().is_some_and(|e| e == "app") {
+            let mut c = std::process::Command::new("open");
+            c.arg("-a").arg(program);
+            c
+        } else {
+            std::process::Command::new(program)
+        };
+    let mut child = command
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+    // Reaped when it ends, so it does not linger in the process table.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(name: &str, blob: &str) -> FileRef {
+        FileRef {
+            blob: blob.into(),
+            key: vec![],
+            name: name.into(),
+            size: 1,
+            mime: String::new(),
+        }
+    }
+
+    #[test]
+    fn only_documents_go_to_other_programs() {
+        assert_eq!(outside_ending("Relazione.DOCX").as_deref(), Some("docx"));
+        assert_eq!(outside_ending("preventivo.pdf").as_deref(), Some("pdf"));
+        for bad in [
+            "setup.exe",
+            "script.js",
+            "avvia.bat",
+            "x.ps1",
+            "link.lnk",
+            "pagina.html",
+            "noend",
+        ] {
+            assert_eq!(outside_ending(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_copy_keeps_a_clean_name_under_its_id() {
+        let p = copy_path(&file("../../Preventivo Rossi v2.pdf", "b_123")).unwrap();
+        assert!(p.ends_with("b_123/Preventivo Rossi v2.pdf"), "{p:?}");
+        let p = copy_path(&file("..\\C:\\x:y.docx", "b1")).unwrap();
+        assert_eq!(p.file_name().unwrap(), "x_y.docx");
+        assert!(copy_path(&file("a.pdf", "../x")).is_none());
+        assert!(copy_path(&file("virus.exe", "b1")).is_none());
+        assert!(
+            copy_path(&file(".pdf", "b1"))
+                .unwrap()
+                .ends_with("b1/documento.pdf")
+        );
+    }
+
+    #[test]
+    fn openers_are_saved_and_read_back() {
+        for o in [
+            Opener::Trillo,
+            Opener::System,
+            Opener::Program("/usr/bin/libreoffice".into()),
+        ] {
+            assert_eq!(Opener::parse(&o.saved()), o);
+        }
+        assert_eq!(
+            Opener::Program("C:/x/AcroRd32.exe".into()).program_name(),
+            "AcroRd32"
+        );
+    }
+}

@@ -1,0 +1,349 @@
+// A document someone sent, read over the window without saving it: a PDF
+// page by page, or a text file. Same dark backdrop and top bar as the photo
+// viewer; the pages are sheets of paper on it.
+
+import { Theme } from "theme.slint";
+import { Icons, Icon } from "widgets.slint";
+
+export struct DocPage {
+    // Empty until it is drawn (and again once it is far off screen).
+    picture: image,
+    // As shown, at the current zoom.
+    width: length,
+    height: length,
+}
+
+export struct DocCell {
+    text: string,
+    // Numbers, amounts and dates: aligned right.
+    right: bool,
+}
+
+export global Doc {
+    in-out property <bool> open: false;
+    // 0 a PDF, 1 text, 2 a table (CSV).
+    in property <int> kind;
+    in property <string> title;
+    // "PDF · 12 pagine · 340 kB".
+    in property <string> info;
+    // "Apertura…", or why it cannot be shown.
+    in property <string> note;
+    in property <[DocPage]> pages;
+    // The widest page as shown, for the side scroll when zoomed in.
+    in property <length> widest;
+    // "Pagina 3 di 12".
+    in property <string> where;
+    // "100%".
+    in property <string> zoom-label;
+    in property <bool> can-zoom-in;
+    in property <bool> can-zoom-out;
+    // The text, in pieces of some lines each.
+    in property <[string]> text;
+    in property <string> text-font;
+    // The table: its header, its rows, and each column's width.
+    in property <[DocCell]> header;
+    in property <[[DocCell]]> rows;
+    in property <[length]> widths;
+    in property <length> table-width;
+    // "Mostro le prime 1.000 righe: …", under the table.
+    in property <string> table-note;
+    // The Flickable's own offset (0 or less); set by the window to keep
+    // the place on zoom.
+    in-out property <length> viewport-y;
+    callback close();
+    callback save();
+    // Hands it to the program chosen in Impostazioni > File (or the computer's).
+    callback open-outside();
+    in property <bool> can-open-outside;
+    // "Apri con LibreOffice", or with the computer's program.
+    in property <string> open-outside-label;
+    // -1 smaller, 1 larger, 0 back to the window's width.
+    callback zoom(int);
+    // The part of the pages on screen (from the top of the first one).
+    callback scrolled(length, length);
+    // The space the pages are shown in changed.
+    callback resized(length);
+}
+
+component RoundButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: ta.has-hover && root.enabled ? #FFFFFF33 : #FFFFFF1A;
+    opacity: root.enabled ? 1 : 0.4;
+    animate background { duration: Theme.quick; }
+    accessible-role: button;
+    accessible-label: root.label;
+    Icon { name: root.icon; width: 18px; height: 18px; stroke: #FFFFFF; }
+    ta := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { if (root.enabled) { root.clicked(); } }
+    }
+}
+
+export component DocumentViewer inherits Rectangle {
+    background: #000000EB;
+    init => { keys.focus(); }
+    TouchArea {}
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                Doc.close();
+                return accept;
+            }
+            if (Doc.kind == 0 && (e.text == "+" || e.text == "=")) {
+                Doc.zoom(1);
+                return accept;
+            }
+            if (Doc.kind == 0 && e.text == "-") {
+                Doc.zoom(-1);
+                return accept;
+            }
+            if (Doc.kind == 0 && e.text == "0") {
+                Doc.zoom(0);
+                return accept;
+            }
+            if (e.text == Key.PageDown || e.text == Key.Space) {
+                Doc.viewport-y = max(min(0px, flick.height - flick.content-height), Doc.viewport-y - flick.height + 60px);
+                return accept;
+            }
+            if (e.text == Key.PageUp) {
+                Doc.viewport-y = min(0px, Doc.viewport-y + flick.height - 60px);
+                return accept;
+            }
+            if (e.text == Key.Home) {
+                Doc.viewport-y = 0;
+                return accept;
+            }
+            if (e.text == Key.End) {
+                Doc.viewport-y = min(0px, flick.height - flick.content-height);
+                return accept;
+            }
+            reject
+        }
+    }
+
+    flick := Flickable {
+        x: 0;
+        y: 64px;
+        width: parent.width;
+        height: parent.height - 64px;
+        content-width: column.width;
+        content-height: column.preferred-height;
+        content-y <=> Doc.viewport-y;
+        changed content-y => { Doc.scrolled(-self.content-y, self.height); }
+        changed width => { Doc.resized(self.width); }
+        init => { Doc.resized(self.width); }
+        column := VerticalLayout {
+            width: max(flick.width, (Doc.kind == 2 ? Doc.table-width : Doc.widest) + 64px);
+            padding-top: 8px;
+            padding-bottom: 88px;
+            padding-left: 32px;
+            padding-right: 32px;
+            spacing: 16px;
+            alignment: start;
+            if Doc.kind == 0: VerticalLayout {
+                spacing: 16px;
+                for page[i] in Doc.pages: HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: page.width;
+                        height: page.height;
+                        background: #FFFFFF;
+                        border-radius: 4px;
+                        drop-shadow-blur: 24px;
+                        drop-shadow-offset-y: 6px;
+                        drop-shadow-color: #00000066;
+                        accessible-role: image;
+                        accessible-label: "Pagina \{i + 1}";
+                        if page.picture.width == 0: Text {
+                            text: "Pagina \{i + 1}";
+                            color: #A1A1AA;
+                            font-size: 13px;
+                        }
+                        Image {
+                            width: 100%;
+                            height: 100%;
+                            source: page.picture;
+                            image-fit: fill;
+                        }
+                    }
+                }
+            }
+            if Doc.kind == 2 && Doc.header.length > 0: HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: Doc.table-width;
+                    border-radius: 18px;
+                    background: Theme.menu;
+                    clip: true;
+                    drop-shadow-blur: 24px;
+                    drop-shadow-offset-y: 6px;
+                    drop-shadow-color: #00000066;
+                    VerticalLayout {
+                        padding-bottom: 6px;
+                        Rectangle {
+                            background: Theme.card2;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                for cell[j] in Doc.header: Rectangle {
+                                    width: Doc.widths[j];
+                                    height: 40px;
+                                    Text {
+                                        x: 8px;
+                                        width: parent.width - 16px;
+                                        text: cell.text;
+                                        color: Theme.text;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        overflow: elide;
+                                        horizontal-alignment: cell.right ? right : left;
+                                    }
+                                }
+                            }
+                        }
+                        for row[i] in Doc.rows: Rectangle {
+                            background: Math.mod(i, 2) == 1 ? Theme.card2 : transparent;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                for cell[j] in row: Rectangle {
+                                    width: Doc.widths[j];
+                                    height: 34px;
+                                    Text {
+                                        x: 8px;
+                                        width: parent.width - 16px;
+                                        text: cell.text;
+                                        color: Theme.text;
+                                        font-size: 13px;
+                                        overflow: elide;
+                                        horizontal-alignment: cell.right ? right : left;
+                                    }
+                                }
+                            }
+                        }
+                        if Doc.table-note != "": HorizontalLayout {
+                            padding-left: 18px;
+                            padding-right: 18px;
+                            height: 40px;
+                            Text {
+                                text: Doc.table-note;
+                                color: Theme.muted;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+            if Doc.kind == 1 && Doc.text.length > 0: HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: min(flick.width - 64px, 860px);
+                    border-radius: 18px;
+                    background: Theme.menu;
+                    drop-shadow-blur: 24px;
+                    drop-shadow-offset-y: 6px;
+                    drop-shadow-color: #00000066;
+                    VerticalLayout {
+                        padding: 28px;
+                        spacing: 0;
+                        for piece in Doc.text: Text {
+                            text: piece;
+                            color: Theme.text;
+                            font-size: 13px;
+                            font-family: Doc.text-font;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Title and buttons
+    HorizontalLayout {
+        y: 12px;
+        height: 40px;
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 12px;
+        Rectangle {
+            width: 40px;
+            height: 40px;
+            border-radius: 12px;
+            background: #FFFFFF1A;
+            Icon { name: Icons.file; width: 18px; height: 18px; stroke: #FFFFFF; }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 1px;
+            Text { text: Doc.title; color: #FFFFFF; font-size: 14px; font-weight: 600; overflow: elide; }
+            if Doc.info != "": Text { text: Doc.info; color: #FFFFFFA6; font-size: 12px; overflow: elide; }
+        }
+        if Doc.can-open-outside: RoundButton { icon: Icons.open; label: Doc.open-outside-label; clicked => { Doc.open-outside(); } }
+        RoundButton { icon: Icons.download; label: "Salva"; clicked => { Doc.save(); } }
+        RoundButton { icon: Icons.close; label: "Chiudi"; clicked => { Doc.close(); } }
+    }
+
+    // Where in the document, and the zoom
+    if Doc.kind == 0 && Doc.pages.length > 0: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - 64px;
+        width: pill.preferred-width;
+        height: 44px;
+        border-radius: 22px;
+        background: #26262BF2;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: #00000080;
+        pill := HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            spacing: 4px;
+            alignment: center;
+            Text {
+                text: Doc.where;
+                color: #FFFFFF;
+                font-size: 13px;
+                font-weight: 500;
+                vertical-alignment: center;
+                min-width: 112px;
+                horizontal-alignment: center;
+            }
+            Rectangle { width: 1px; height: 20px; y: 12px; background: #FFFFFF26; }
+            RoundButton { width: 32px; height: 32px; y: 6px; icon: Icons.minus; label: "Riduci"; enabled: Doc.can-zoom-out; clicked => { Doc.zoom(-1); } }
+            Rectangle {
+                width: 52px;
+                accessible-role: button;
+                accessible-label: "Adatta alla finestra";
+                Text { text: Doc.zoom-label; color: #FFFFFF; font-size: 13px; font-weight: 500; }
+                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Doc.zoom(0); } }
+            }
+            RoundButton { width: 32px; height: 32px; y: 6px; icon: Icons.plus; label: "Ingrandisci"; enabled: Doc.can-zoom-in; clicked => { Doc.zoom(1); } }
+        }
+    }
+
+    if Doc.note != "": Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(parent.width - 48px, vn.preferred-width + 36px);
+        height: vn.preferred-height + 22px;
+        border-radius: 20px;
+        background: #FFFFFF26;
+        vn := Text {
+            width: parent.width - 36px;
+            text: Doc.note;
+            color: #FFFFFF;
+            font-size: 13px;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+    }
+}

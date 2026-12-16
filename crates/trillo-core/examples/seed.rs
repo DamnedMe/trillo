@@ -63,14 +63,28 @@ fn main() {
             "Buongiorno! Ho caricato la bozza del preventivo per il cliente Rossi.",
         )
         .unwrap();
+    // A real PDF to read in the preview, when one is given.
+    let pdf = std::env::var("TRILLO_SEED_PDF")
+        .map(|path| std::fs::read(path).expect("PDF non letto"))
+        .unwrap_or_else(|_| vec![0u8; 1_250_000]);
     let file = people[0]
-        .upload(
-            "Preventivo_Rossi_v2.pdf",
-            "application/pdf",
-            &vec![0u8; 1_250_000],
-        )
+        .upload("Preventivo_Rossi_v2.pdf", "application/pdf", &pdf)
         .unwrap();
     people[0]
+        .send(
+            &group,
+            Body::File {
+                file,
+                caption: String::new(),
+                forwarded_from: None,
+            },
+        )
+        .unwrap();
+    let csv = "Settimana;Persona;Ore;Attività\n49;Giulia Ferri;32;Analisi\n49;Marco Bassi;28;Design\n50;Giulia Ferri;36;Sviluppo area clienti\n50;Luca Moretti;40;Pagamenti\n";
+    let file = people[2]
+        .upload("Ore_progetto.csv", "text/csv", csv.as_bytes())
+        .unwrap();
+    people[2]
         .send(
             &group,
             Body::File {

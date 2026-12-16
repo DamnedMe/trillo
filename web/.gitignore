@@ -1,5 +1,6 @@
 node_modules
 dist
 src/engine/pkg
+src/docs/pkg
 test-results
 playwright-report

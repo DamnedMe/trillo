@@ -15,6 +15,20 @@ export struct SoundChoice {
     desc: string,
 }
 
+// How one kind of file opens (Impostazioni > File).
+export struct OpenerRow {
+    // "pdf", "testo", "altri".
+    id: string,
+    label: string,
+    desc: string,
+    // "trillo", "sistema" or "programma".
+    how: string,
+    // The first choice's name: "Anteprima di Trillo", or "Chiedi dove salvarlo".
+    first: string,
+    // The program picked, by name ("" when none).
+    program: string,
+}
+
 export global Opz {
     in-out property <bool> open: false;
     // profilo, aspetto, suoni, dispositivi, adesivi, team, aggiornamento
@@ -43,6 +57,11 @@ export global Opz {
     // Ten clicks in a row on the logo: a little surprise.
     callback surprise();
 
+    // File: what opens each kind of file. `pick-opener(id, "programma")`
+    // asks for a program, every time.
+    in property <[OpenerRow]> openers;
+    callback pick-opener(string, string);
+
     // Suoni: the built-in sounds, and the chosen ones by id.
     in property <[SoundChoice]> notifications;
     in property <[SoundChoice]> ringtones;
@@ -52,6 +71,41 @@ export global Opz {
     callback pick-ringtone(string);
     callback listen-notification(string);
     callback listen-ringtone(string);
+}
+
+// Three choices side by side, the chosen one raised.
+component Choices inherits Rectangle {
+    in property <[{id: string, label: string}]> options;
+    in property <string> chosen;
+    callback picked(string);
+    height: 40px;
+    border-radius: 20px;
+    background: Theme.button;
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 3px;
+        for o in root.options: Rectangle {
+            horizontal-stretch: 1;
+            border-radius: 17px;
+            background: o.id == root.chosen ? Theme.menu : ta.has-hover ? Theme.button-hover : transparent;
+            drop-shadow-blur: o.id == root.chosen ? 6px : 0px;
+            drop-shadow-color: #0000001F;
+            animate background { duration: Theme.quick; }
+            accessible-role: button;
+            accessible-checked: o.id == root.chosen;
+            accessible-label: o.label;
+            Text {
+                width: parent.width - 20px;
+                text: o.label;
+                color: Theme.text;
+                font-size: 13px;
+                font-weight: o.id == root.chosen ? 600 : 500;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+            ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.picked(o.id); } }
+        }
+    }
 }
 
 // One sound in a list: picking it plays it too; the round button only plays.
@@ -335,6 +389,7 @@ export component SettingsPage inherits Rectangle {
                     NavRow { icon: "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2 M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"; label: "Profilo"; on: Opz.cat == "profilo"; clicked => { Opz.cat = "profilo"; } }
                     NavRow { icon: Theme.dark ? Icons.moon : Icons.sun; label: "Aspetto"; on: Opz.cat == "aspetto"; clicked => { Opz.cat = "aspetto"; } }
                     NavRow { icon: Icons.bell; label: "Suoni"; on: Opz.cat == "suoni"; clicked => { Opz.cat = "suoni"; } }
+                    NavRow { icon: Icons.file; label: "File"; on: Opz.cat == "file"; clicked => { Opz.cat = "file"; } }
                     NavRow { icon: Icons.smartphone; label: "Dispositivi"; on: Opz.cat == "dispositivi"; clicked => { Opz.cat = "dispositivi"; Dev.shown(); } }
                     NavRow { icon: Icons.smile; label: "Adesivi"; on: Opz.cat == "adesivi"; clicked => { Opz.cat = "adesivi"; } }
                     NavRow { icon: Icons.users; label: "Team e server"; on: Opz.cat == "team"; clicked => { Opz.cat = "team"; } }
@@ -371,6 +426,7 @@ export component SettingsPage inherits Rectangle {
                                 text: Opz.cat == "profilo" ? "Profilo"
                                     : Opz.cat == "aspetto" ? "Aspetto"
                                     : Opz.cat == "suoni" ? "Suoni"
+                                    : Opz.cat == "file" ? "File"
                                     : Opz.cat == "dispositivi" ? "Dispositivi"
                                     : Opz.cat == "adesivi" ? "Adesivi"
                                     : Opz.cat == "team" ? "Team e server"
@@ -384,6 +440,7 @@ export component SettingsPage inherits Rectangle {
                                 text: Opz.cat == "profilo" ? "Come ti vedono i colleghi."
                                     : Opz.cat == "aspetto" ? "Le modifiche si vedono subito e si salvano da sole."
                                     : Opz.cat == "suoni" ? "Tocca un suono per sentirlo e sceglierlo. Con «Non disturbare» Trillo resta in silenzio."
+                                    : Opz.cat == "file" ? "Con che cosa si aprono i file che ricevi. Vale solo per questo computer."
                                     : Opz.cat == "dispositivi" ? "Dove hai fatto l'accesso. Ogni dispositivo ha le sue chiavi."
                                     : Opz.cat == "adesivi" ? "Gli adesivi si creano con Google Gemini, con la tua chiave."
                                     : Opz.cat == "team" ? "Il server a cui si collega Trillo. Cambiarlo serve di rado."
@@ -476,6 +533,39 @@ export component SettingsPage inherits Rectangle {
                                 picked => { Opz.ringtone = r.id; Opz.pick-ringtone(r.id); }
                                 listen => { Opz.listen-ringtone(r.id); }
                             }
+                        }
+
+                        // ---- File
+                        if Opz.cat == "file": Group {
+                            title: "APRI I FILE CON";
+                            for o[i] in Opz.openers: VerticalLayout {
+                                if i > 0: Line {}
+                                VerticalLayout {
+                                    padding-top: 14px;
+                                    padding-bottom: 14px;
+                                    spacing: 10px;
+                                    VerticalLayout {
+                                        spacing: 2px;
+                                        Text { text: o.label; color: Theme.text; font-size: 15px; font-weight: 600; wrap: word-wrap; }
+                                        Text { text: o.desc; color: Theme.muted; font-size: 13px; wrap: word-wrap; }
+                                    }
+                                    Choices {
+                                        options: [
+                                            { id: "trillo", label: o.first },
+                                            { id: "sistema", label: "Programma del computer" },
+                                            { id: "programma", label: o.program != "" ? o.program : "Scegli un programma…" },
+                                        ];
+                                        chosen: o.how;
+                                        picked(how) => { Opz.pick-opener(o.id, how); }
+                                    }
+                                }
+                            }
+                        }
+                        if Opz.cat == "file": Text {
+                            text: "Sul telefono i file si aprono sempre in anteprima; «Scarica» li passa alle app del telefono.";
+                            color: Theme.muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
                         }
 
                         // ---- Dispositivi

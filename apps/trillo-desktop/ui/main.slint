@@ -11,6 +11,7 @@ import { Stk, StickerSetup, StickerMaker } from "stickers.slint";
 import { Dev, DevicesDialog } from "devices.slint";
 import { Opz, SettingsPage } from "settings.slint";
 import { CallsTab } from "calls.slint";
+import { Doc, DocumentViewer } from "document.slint";
 
 export { VoiceState }
 
@@ -59,6 +60,14 @@ export struct LinkStrip {
     hue: int,
     has-picture: bool,
     picture: image,
+}
+
+export struct WidgetLink {
+    url: string,
+    title: string,
+    // Site and who sent it: "figma.com · Giulia".
+    info: string,
+    letter: string,
 }
 
 export struct WidgetFile {
@@ -1061,6 +1070,19 @@ export component MainWindow inherits Window {
     in property <MessageItem> widget-poll;
     in property <bool> has-widget-poll;
     in property <[WidgetFile]> widget-files;
+    in property <[WidgetLink]> widget-links;
+    // The widgets chosen on this computer, in order, and the others:
+    // 0 next meeting, 1 poll, 2 files, 3 the team now, 4 links.
+    in property <[int]> widget-order;
+    in property <[int]> widget-hidden;
+    // The widget being taken away (it fades before it goes), or -1.
+    in property <int> widget-leaving: -1;
+    in-out property <bool> widgets-editing: false;
+    out property <[string]> widget-names: ["Prossima riunione", "Sondaggio", "File condivisi", "Il team adesso", "Link condivisi"];
+    out property <[string]> widget-titles: ["PROSSIMA RIUNIONE", "SONDAGGIO", "FILE CONDIVISI", "IL TEAM ADESSO", "LINK CONDIVISI"];
+    in property <string> team-now-title;
+    in property <string> team-now-line;
+    in property <[Colleague]> team-now-faces;
 
     in-out property <int> section: 0;
     in-out property <bool> list-open: true;
@@ -1147,6 +1169,11 @@ export component MainWindow inherits Window {
     callback toggle-colleague(string);
     callback dark-changed(bool);
     callback widget-file(string);
+    callback widget-remove(int);
+    callback widget-add(int);
+    // A widget dropped after dragging it by this many pixels.
+    callback widget-drop(int, float);
+    callback widget-height(int, length);
     callback edit-members(int);
     callback save-members(int);
     callback cancel-members();
@@ -1697,77 +1724,255 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // Widgets
+            // Widgets: the ones chosen on this computer, in their order.
+            // "Modifica widget" lets them be removed, added and dragged.
             Rectangle {
                 width: root.widgets-open ? 320px : 0px;
                 animate width { duration: 320ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
                 clip: true;
-                VerticalLayout {
+                Flickable {
                     width: 320px;
                     x: 0;
-                    spacing: 12px;
-                    alignment: start;
-                    NextMeeting {}
-                    if root.has-widget-poll: Card {
-                        VerticalLayout {
-                            padding: 20px;
-                            spacing: 10px;
-                            WidgetTitle { text: "SONDAGGIO · " + root.widget-poll.sender; }
-                            Text { text: root.widget-poll.text; color: Theme.text; font-size: 16px; font-weight: 600; wrap: word-wrap; }
-                            // Same rule as in the chat: results only once I have voted.
-                            for opt[i] in root.widget-poll.poll-options: wpill := Rectangle {
-                                property <bool> shown: root.widget-poll.poll-revealed;
-                                height: 40px;
-                                border-radius: 20px;
-                                border-width: 1.5px;
-                                border-color: opt.mine ? Theme.text : shown ? transparent : Theme.text.with-alpha(0.2);
-                                background: shown ? Theme.text.with-alpha(0.04) : wtouch.has-hover ? Theme.text.with-alpha(0.05) : transparent;
-                                clip: true;
-                                animate border-color, background { duration: Theme.quick; }
-                                Rectangle {
-                                    x: 0;
-                                    width: wpill.shown ? parent.width * opt.fraction : 0px;
-                                    border-radius: 20px;
-                                    background: Theme.text.with-alpha(opt.mine ? 0.12 : 0.06);
-                                    animate width { duration: 550ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
-                                }
-                                HorizontalLayout {
-                                    padding-left: 14px;
-                                    padding-right: 14px;
-                                    spacing: 8px;
-                                    Text { text: opt.label; color: Theme.text; font-size: 14px; font-weight: opt.mine ? 700 : 500; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                                    if wpill.shown: Text { text: "\{round(opt.fraction * 100)}%"; color: Theme.text; font-size: 12px; font-weight: 700; vertical-alignment: center; }
-                                }
-                                wtouch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.vote(root.focused-pane, root.widget-poll.id, i); } }
-                            }
-                            Text { text: root.widget-poll.poll-info; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
-                        }
-                    }
-                    if root.widget-files.length > 0: Card {
-                        VerticalLayout {
-                            padding: 20px;
-                            spacing: 8px;
-                            WidgetTitle { text: "FILE CONDIVISI"; }
-                            for f in root.widget-files: Rectangle {
-                                height: 48px;
-                                border-radius: 14px;
-                                background: ft.has-hover ? Theme.card2-hover : Theme.card2;
-                                HorizontalLayout {
-                                    padding: 8px;
-                                    spacing: 10px;
-                                    Rectangle {
-                                        width: 32px;
-                                        border-radius: 8px;
-                                        background: Theme.dark ? #FFFFFF14 : #FFFFFF;
-                                        Text { text: f.ext; color: Theme.muted; font-size: 9px; font-weight: 700; }
-                                    }
+                    content-height: wlist.preferred-height;
+                    wlist := VerticalLayout {
+                        width: 320px;
+                        alignment: start;
+                        for w[wi] in root.widget-order: wbox := Rectangle {
+                            // Poll, files and links show only when the chat
+                            // has one; while editing, every chosen one shows.
+                            property <bool> filled: w == 0 || w == 3 || (w == 1 && root.has-widget-poll) || (w == 2 && root.widget-files.length > 0) || (w == 4 && root.widget-links.length > 0);
+                            property <bool> shown: (root.widgets-editing || self.filled) && root.widget-leaving != w;
+                            property <length> drag: 0px;
+                            height: self.shown ? wbody.preferred-height + 12px : 0px;
+                            animate height { duration: 260ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                            opacity: root.widget-leaving == w ? 0 : 1;
+                            animate opacity { duration: 200ms; }
+                            clip: self.drag == 0px;
+                            z: self.drag != 0px ? 1 : 0;
+                            changed height => { root.widget-height(wi, self.height); }
+                            wbody := VerticalLayout {
+                                y: wbox.drag;
+                                height: self.preferred-height;
+                                if w == 0: NextMeeting {}
+                                if w == 1 && root.has-widget-poll: Card {
                                     VerticalLayout {
-                                        alignment: center;
-                                        Text { text: f.name; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
-                                        Text { text: f.info; color: Theme.muted; font-size: 11px; overflow: elide; }
+                                        padding: 20px;
+                                        spacing: 10px;
+                                        WidgetTitle { text: "SONDAGGIO · " + root.widget-poll.sender; }
+                                        Text { text: root.widget-poll.text; color: Theme.text; font-size: 16px; font-weight: 600; wrap: word-wrap; }
+                                        // Same rule as in the chat: results only once I have voted.
+                                        for opt[i] in root.widget-poll.poll-options: wpill := Rectangle {
+                                            property <bool> shown: root.widget-poll.poll-revealed;
+                                            height: 40px;
+                                            border-radius: 20px;
+                                            border-width: 1.5px;
+                                            border-color: opt.mine ? Theme.text : shown ? transparent : Theme.text.with-alpha(0.2);
+                                            background: shown ? Theme.text.with-alpha(0.04) : wtouch.has-hover ? Theme.text.with-alpha(0.05) : transparent;
+                                            clip: true;
+                                            animate border-color, background { duration: Theme.quick; }
+                                            Rectangle {
+                                                x: 0;
+                                                width: wpill.shown ? parent.width * opt.fraction : 0px;
+                                                border-radius: 20px;
+                                                background: Theme.text.with-alpha(opt.mine ? 0.12 : 0.06);
+                                                animate width { duration: 550ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                                            }
+                                            HorizontalLayout {
+                                                padding-left: 14px;
+                                                padding-right: 14px;
+                                                spacing: 8px;
+                                                Text { text: opt.label; color: Theme.text; font-size: 14px; font-weight: opt.mine ? 700 : 500; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                                                if wpill.shown: Text { text: "\{round(opt.fraction * 100)}%"; color: Theme.text; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+                                            }
+                                            wtouch := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.vote(root.focused-pane, root.widget-poll.id, i); } }
+                                        }
+                                        Text { text: root.widget-poll.poll-info; color: Theme.muted; font-size: 11px; wrap: word-wrap; }
                                     }
                                 }
-                                ft := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.widget-file(f.message-id); } }
+                                if w == 2 && root.widget-files.length > 0: Card {
+                                    VerticalLayout {
+                                        padding: 20px;
+                                        spacing: 8px;
+                                        WidgetTitle { text: "FILE CONDIVISI"; }
+                                        for f in root.widget-files: Rectangle {
+                                            height: 48px;
+                                            border-radius: 14px;
+                                            background: ft.has-hover ? Theme.card2-hover : Theme.card2;
+                                            HorizontalLayout {
+                                                padding: 8px;
+                                                spacing: 10px;
+                                                Rectangle {
+                                                    width: 32px;
+                                                    border-radius: 8px;
+                                                    background: Theme.dark ? #FFFFFF14 : #FFFFFF;
+                                                    Text { text: f.ext; color: Theme.muted; font-size: 9px; font-weight: 700; }
+                                                }
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    Text { text: f.name; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
+                                                    Text { text: f.info; color: Theme.muted; font-size: 11px; overflow: elide; }
+                                                }
+                                            }
+                                            ft := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.widget-file(f.message-id); } }
+                                        }
+                                    }
+                                }
+                                if w == 3: Card {
+                                    VerticalLayout {
+                                        padding: 20px;
+                                        spacing: 8px;
+                                        WidgetTitle { text: "IL TEAM ADESSO"; }
+                                        Text { text: root.team-now-title; color: Theme.text; font-size: 17px; font-weight: 700; wrap: word-wrap; }
+                                        if root.team-now-line != "": Text { text: root.team-now-line; color: Theme.muted; font-size: 12px; wrap: word-wrap; }
+                                        if root.team-now-faces.length > 0: HorizontalLayout {
+                                            spacing: 6px;
+                                            alignment: start;
+                                            padding-top: 2px;
+                                            for c in root.team-now-faces: Avatar {
+                                                initials: c.initials;
+                                                hue: c.hue;
+                                                photo: c.photo;
+                                                presence: c.presence;
+                                                size: 32px;
+                                            }
+                                        }
+                                    }
+                                }
+                                if w == 4 && root.widget-links.length > 0: Card {
+                                    VerticalLayout {
+                                        padding: 20px;
+                                        spacing: 8px;
+                                        WidgetTitle { text: "LINK CONDIVISI"; }
+                                        for l in root.widget-links: Rectangle {
+                                            height: 48px;
+                                            border-radius: 14px;
+                                            background: lt.has-hover ? Theme.card2-hover : Theme.card2;
+                                            HorizontalLayout {
+                                                padding: 8px;
+                                                spacing: 10px;
+                                                Rectangle {
+                                                    width: 32px;
+                                                    border-radius: 8px;
+                                                    background: Theme.dark ? #FFFFFF14 : #FFFFFF;
+                                                    Text { text: l.letter; color: Theme.text; font-size: 13px; font-weight: 700; }
+                                                }
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    Text { text: l.title; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
+                                                    Text { text: l.info; color: Theme.muted; font-size: 11px; overflow: elide; }
+                                                }
+                                            }
+                                            lt := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.open-link(l.url); } }
+                                        }
+                                    }
+                                }
+                                // While editing, a chosen widget with nothing
+                                // to show yet says when it will appear.
+                                if !wbox.filled: Card {
+                                    VerticalLayout {
+                                        padding: 20px;
+                                        spacing: 6px;
+                                        WidgetTitle { text: root.widget-titles[w]; }
+                                        Text {
+                                            text: w == 1 ? "Compare quando nella chat c'è un sondaggio." : w == 2 ? "Compare quando nella chat arriva un file." : "Compare quando nella chat arriva un link.";
+                                            color: Theme.muted;
+                                            font-size: 12px;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+                            }
+                            // Editing: the whole card is grabbed to move it.
+                            if root.widgets-editing: TouchArea {
+                                height: wbody.preferred-height;
+                                y: 0;
+                                mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+                                moved => { wbox.drag = self.mouse-y - self.pressed-y; }
+                                pointer-event(e) => {
+                                    if (e.kind == PointerEventKind.up) {
+                                        if (wbox.drag != 0px) { root.widget-drop(wi, wbox.drag / 1px); }
+                                        wbox.drag = 0px;
+                                    }
+                                }
+                            }
+                            if root.widgets-editing: Rectangle {
+                                y: wbox.drag;
+                                height: wbody.preferred-height;
+                                border-radius: Theme.radius-card;
+                                border-width: 1.5px;
+                                border-color: Theme.text.with-alpha(0.3);
+                                // Remove
+                                Rectangle {
+                                    x: parent.width - 38px;
+                                    y: 14px;
+                                    width: 26px;
+                                    height: 26px;
+                                    border-radius: 13px;
+                                    background: wrm.has-hover ? Theme.button-on.mix(Theme.muted, 0.8) : Theme.button-on;
+                                    accessible-role: button;
+                                    accessible-label: "Togli " + root.widget-names[w];
+                                    accessible-action-default => { root.widget-remove(w); }
+                                    Rectangle { width: 11px; height: 2.4px; border-radius: 1.2px; background: Theme.button-on-text; }
+                                    wrm := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.widget-remove(w); } }
+                                }
+                            }
+                        }
+                        if !root.widgets-editing: Rectangle {
+                            height: 52px;
+                            border-radius: Theme.radius-card;
+                            border-width: 1.5px;
+                            border-color: Theme.text.with-alpha(et.has-hover ? 0.32 : 0.18);
+                            background: et.has-hover ? Theme.card2 : transparent;
+                            animate background, border-color { duration: Theme.quick; }
+                            accessible-role: button;
+                            accessible-label: "Modifica widget";
+                            accessible-action-default => { root.widgets-editing = true; }
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Icon { name: Icons.pencil; width: 15px; height: 15px; stroke: Theme.muted; }
+                                }
+                                Text { text: "Modifica widget"; color: Theme.muted; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                            }
+                            et := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.widgets-editing = true; } }
+                        }
+                        if root.widgets-editing: Rectangle {
+                            height: epanel.preferred-height;
+                            border-radius: Theme.radius-card;
+                            border-width: 1.5px;
+                            border-color: Theme.text.with-alpha(0.18);
+                            epanel := VerticalLayout {
+                                padding: 14px;
+                                spacing: 8px;
+                                if root.widget-hidden.length > 0: WidgetTitle { text: "AGGIUNGI"; }
+                                for h in root.widget-hidden: Rectangle {
+                                    height: 38px;
+                                    border-radius: 19px;
+                                    background: wad.has-hover ? Theme.card2-hover : Theme.card2;
+                                    animate background { duration: Theme.quick; }
+                                    accessible-role: button;
+                                    accessible-label: "Aggiungi " + root.widget-names[h];
+                                    accessible-action-default => { root.widget-add(h); }
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        spacing: 8px;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Icon { name: Icons.plus; width: 14px; height: 14px; stroke: Theme.text; stroke-width: 2.4px; }
+                                        }
+                                        Text { text: root.widget-names[h]; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+                                    }
+                                    wad := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.widget-add(h); } }
+                                }
+                                if root.widget-hidden.length == 0: Text { text: "Li stai mostrando tutti."; color: Theme.muted; font-size: 12px; }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    padding-top: 4px;
+                                    Text { text: "Trascina un widget per spostarlo."; color: Theme.muted; font-size: 11px; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+                                    PillButton { text: "Fatto"; primary: true; clicked => { root.widgets-editing = false; } }
+                                }
                             }
                         }
                     }
@@ -2413,6 +2618,9 @@ export component MainWindow inherits Window {
             vn := Text { text: root.viewer-note; color: #FFFFFF; font-size: 13px; }
         }
     }
+
+    // A document, read over the window
+    if Doc.open: DocumentViewer {}
 
     // Short messages at the bottom
     if root.toast != "": Rectangle {
