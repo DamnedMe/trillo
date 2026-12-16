@@ -1396,8 +1396,7 @@ export component MainWindow inherits Window {
                                 clicked => { root.apply-update(); }
                             }
                         }
-                        IconButton { icon: Icons.widgets; label: "Mostra o nascondi i widget"; on: false; tint: Theme.text; clicked => { root.widgets-open = !root.widgets-open; } }
-                        IconButton { icon: Icons.sidebar; label: "Espandi o comprimi l'elenco chat"; clicked => { root.list-open = !root.list-open; } }
+                        IconButton { icon: Icons.sidebar-right; label: "Mostra o nascondi i widget"; on: false; tint: Theme.text; clicked => { root.widgets-open = !root.widgets-open; } }
                         IconButton {
                             icon: Theme.dark ? Icons.sun : Icons.moon;
                             label: Theme.dark ? "Tema chiaro" : "Tema scuro";
@@ -1453,8 +1452,9 @@ export component MainWindow inherits Window {
                         padding-bottom: 10px;
                         spacing: 10px;
                         HorizontalLayout {
-                            padding-left: root.list-open ? 20px : 16px;
-                            padding-right: 12px;
+                            // Collapsed (72px): the 34px button centred over the 40px "+".
+                            padding-left: root.list-open ? 20px : 19px;
+                            padding-right: root.list-open ? 12px : 19px;
                             spacing: 8px;
                             if root.list-open: Text { text: "Chat"; color: Theme.text; font-size: 22px; font-weight: 700; vertical-alignment: center; }
                             if root.list-open: Text {
@@ -1467,7 +1467,7 @@ export component MainWindow inherits Window {
                             }
                             if root.list-open: IconButton { icon: Icons.plus; label: "Nuova chat"; size: 34px; clicked => { root.new-chat-open = true; } }
                             IconButton {
-                                icon: root.list-open ? Icons.chevron-left : Icons.chevron-right;
+                                icon: Icons.sidebar;
                                 label: root.list-open ? "Comprimi l'elenco" : "Espandi l'elenco";
                                 size: 34px;
                                 tint: Theme.muted;
