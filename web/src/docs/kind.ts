@@ -138,3 +138,19 @@ function looksNumeric(cell: string): boolean {
   const core = cell.replace(/^[€$£+\- ]+/, '').replace(/[%€ ]+$/, '');
   return /^[0-9][0-9.,/\-: ]*$/.test(core);
 }
+
+/** Cells copied from a table, as spreadsheets paste them (as `tsv` in
+ *  crates/trillo-docs): a tab between cells, a line per row, a cell holding
+ *  a tab, a line break or a quote quoted, its quotes doubled. */
+export function tsv(rows: string[][]): string {
+  const cell = (c: string) => (/[\t\n"]/.test(c) ? `"${c.replaceAll('"', '""')}"` : c);
+  return rows.map((row) => row.map(cell).join('\t')).join('\n');
+}
+
+/** A page's text as copied: its characters with the spaces and line breaks
+ *  between them (as `Words::copy` in crates/trillo-docs). */
+export function pageText(characters: { text: string; gap: number }[]): string {
+  const joined = characters.map((c, i) => (i === 0 ? '' : c.gap === 1 ? ' ' : c.gap === 2 ? '\n' : '') + c.text).join('');
+  // A line's last glyph is often a space: drop it, as the PC does.
+  return joined.replace(/ +\n/g, '\n').replace(/ +$/, '');
+}

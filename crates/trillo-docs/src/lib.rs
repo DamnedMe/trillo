@@ -17,6 +17,9 @@ use hayro::{PixmapSettings, RenderCache, RenderSettings};
 
 #[cfg(target_arch = "wasm32")]
 pub mod web;
+pub mod words;
+
+pub use words::{Character, Gap, Strip, Words};
 
 /// What a file is shown as when it is opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,6 +304,35 @@ fn looks_numeric(cell: &str) -> bool {
             .all(|c| c.is_ascii_digit() || ".,/-: ".contains(c))
 }
 
+/// Cells copied from a table, as spreadsheets paste them: a tab between
+/// cells, a line per row; a cell holding a tab, a line break or a quote is
+/// quoted, its quotes doubled.
+pub fn tsv<'a, R, C>(rows: R) -> String
+where
+    R: IntoIterator<Item = C>,
+    C: IntoIterator<Item = &'a str>,
+{
+    let mut out = String::new();
+    for (i, row) in rows.into_iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        for (j, cell) in row.into_iter().enumerate() {
+            if j > 0 {
+                out.push('\t');
+            }
+            if cell.contains(['\t', '\n', '"']) {
+                out.push('"');
+                out.push_str(&cell.replace('"', "\"\""));
+                out.push('"');
+            } else {
+                out.push_str(cell);
+            }
+        }
+    }
+    out
+}
+
 // ---- PDF -------------------------------------------------------------------
 
 /// The widest and tallest a drawn page may be, in pixels.
@@ -392,6 +424,12 @@ impl Document {
             rgba: pixmap.data_as_u8_slice().to_vec(),
         })
     }
+
+    /// The text on page `index` (from 0), where it sits, in reading order.
+    pub fn words(&self, index: usize) -> Option<Words> {
+        let pages = self.pdf.pages();
+        Some(words::read(pages.get(index)?, &self.settings))
+    }
 }
 
 #[cfg(test)]
@@ -460,6 +498,18 @@ mod tests {
         let long = format!("a;b\n{}", "1;2\n".repeat(MAX_ROWS + 50));
         let t = table("x.csv", "", &long).unwrap();
         assert!(t.cut && t.rows.len() == MAX_ROWS);
+    }
+
+    #[test]
+    fn cells_copy_as_spreadsheets_paste_them() {
+        assert_eq!(
+            tsv([vec!["Persona", "Ore"], vec!["Giulia", "32"]]),
+            "Persona\tOre\nGiulia\t32"
+        );
+        assert_eq!(
+            tsv([vec!["a\tb", "disse \"ok\"\nfine"]]),
+            "\"a\tb\"\t\"disse \"\"ok\"\"\nfine\""
+        );
     }
 
     #[test]

@@ -2771,6 +2771,60 @@ a.button {
   text-align: left;
 }
 
+.attachment-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.attachment-row > .attachment {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The arrow that downloads a file without opening it. */
+.attachment-save {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(20, 22, 31, 0.06);
+  color: inherit;
+}
+
+:root[data-tema='scuro'] .attachment-save,
+.mine .attachment-save {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.attachment-save.done {
+  background: rgba(34, 197, 94, 0.16);
+  color: #16a34a;
+}
+
+.mine .attachment-save.done {
+  color: #86efac;
+}
+
+.attachment-save .ring {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2.2px solid currentColor;
+  border-right-color: transparent;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .attachment .two-lines > b {
   font-size: 14px;
   white-space: normal;
@@ -3712,6 +3766,51 @@ a.button {
   background: rgba(255, 255, 255, 0.15);
   font-size: 13px;
   text-align: center;
+}
+
+/* The text over a PDF page: invisible, there to be selected and copied. */
+.doc-words {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: transparent;
+  line-height: 1;
+  font-family: system-ui, sans-serif;
+  white-space: pre;
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
+}
+
+.doc-words > span {
+  position: absolute;
+  display: block;
+  white-space: pre;
+}
+
+.doc-words ::selection {
+  background: rgba(37, 99, 235, 0.35);
+  color: transparent;
+}
+
+.doc-text,
+.doc-table {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.doc-copied {
+  position: absolute;
+  left: 50%;
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: #f4f4f5;
+  color: #18181b;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 /* ---- the list of chats: what a long press set ------------------------------------------- */
@@ -4905,4 +5004,8 @@ a.button {
 
 .widget-up svg {
   transform: rotate(180deg);
+}
+
+:root[data-tema='scuro'] .mine .attachment-save {
+  background: rgba(24, 24, 27, 0.1);
 }

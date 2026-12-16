@@ -21,7 +21,7 @@ use trillo_protocol::{Presence, api::ChatKind};
 use crate::attach::{self, Clip, Source, Staged};
 use crate::calendar::{self, Calendar, Ctx};
 use crate::devices;
-use crate::document::Documents;
+use crate::document::{Copied, Documents};
 use crate::engine::{self, Command, Event, LinkJob, LinkStep, TextSink};
 use crate::files;
 use crate::links::{self, Fetched};
@@ -113,6 +113,9 @@ struct Ui {
     viewing: Option<FileRef>,
     /// The document read over the window.
     docs: Documents,
+    /// Files downloaded with the arrow on their bubble: on the way, or
+    /// where they went.
+    saves: HashMap<String, Option<std::path::PathBuf>>,
     /// Asks the engine how the link of a phone is going, once a second
     /// from the moment a code is out to the end.
     link_timer: slint::Timer,
@@ -281,6 +284,7 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             stickers,
             media,
             docs,
+            saves: HashMap::new(),
             viewing: None,
             link_timer: slint::Timer::default(),
             link_expires: 0,
@@ -497,6 +501,9 @@ fn wire(w: &MainWindow) {
     w.on_file(|pane, id| {
         with_ui(|ui| ui.file_clicked(pane as usize, id.as_str()));
     });
+    w.on_file_download(|pane, id| {
+        with_ui(|ui| ui.download(pane as usize, id.as_str()));
+    });
     w.on_widget_file(|id| {
         with_ui(|ui| {
             let pane = ui.window.get_focused_pane().max(0) as usize;
@@ -571,6 +578,41 @@ fn wire(w: &MainWindow) {
         });
         d.on_resized(|width| {
             with_ui(|ui| ui.docs.resized(width));
+        });
+        d.on_page_pressed(|page, x, y| {
+            with_ui(|ui| ui.docs.page_pressed(page.max(0) as usize, x, y));
+        });
+        d.on_page_dragged(|page, x, y| {
+            with_ui(|ui| ui.docs.page_dragged(page.max(0) as usize, x, y));
+        });
+        d.on_page_double_clicked(|page, x, y| {
+            with_ui(|ui| ui.docs.page_double_clicked(page.max(0) as usize, x, y));
+        });
+        d.on_table_pressed(|x, y| {
+            with_ui(|ui| ui.docs.table_pressed(x, y));
+        });
+        d.on_table_dragged(|x, y| {
+            with_ui(|ui| ui.docs.table_dragged(x, y));
+        });
+        d.on_select_all(|| {
+            with_ui(|ui| ui.docs.select_all());
+        });
+        d.on_copy(|| {
+            with_ui(|ui| {
+                let note = match ui.docs.copy() {
+                    Copied::Text(text) => {
+                        match arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
+                            Ok(()) => "Testo copiato",
+                            Err(_) => "Non sono riuscito a copiare il testo",
+                        }
+                    }
+                    Copied::Nothing => {
+                        "Questo documento non ha testo da copiare (forse è una scansione)"
+                    }
+                    Copied::NotYet => "Sto leggendo le pagine: riprova tra un attimo",
+                };
+                ui.toast(note);
+            });
         });
     }
     w.on_viewer_save(|| {
@@ -1513,6 +1555,7 @@ impl Ui {
             Event::Sticker { blob, png } => self.stickers.downloaded(&blob, png),
             Event::ChatPhoto { blob, bytes } => self.media.downloaded(&blob, bytes),
             Event::Document { blob, bytes } => self.docs.downloaded(&blob, bytes),
+            Event::Downloaded { blob, saved } => self.downloaded(&blob, saved),
             Event::Photo { avatar, pixels } => {
                 self.photos.insert(avatar, pixels.map(Image::from_rgba8));
                 self.refresh_me();
@@ -2565,7 +2608,7 @@ impl Ui {
         let keepable = self.message(pane, id).is_some_and(|m| {
             matches!(&m.content.body, Body::Sticker { file, .. } if !self.stickers.has(&file.blob))
         });
-        let saveable = item.kind == 1 && item.media > 0;
+        let saveable = item.kind == 1;
         self.window.set_msg_menu(MessageMenu {
             pane: pane as i32,
             id: item.id.clone(),
@@ -2624,6 +2667,7 @@ impl Ui {
                 id: id.to_string(),
             }),
             "save" => self.save_file(pane, id),
+            "download" => self.download(pane, id),
             "keep-sticker" => {
                 let Body::Sticker { file, label } = &m.content.body else {
                     return;
@@ -2805,6 +2849,83 @@ impl Ui {
                         }
                     }
                     (_, other) => self.open_outside(file, other),
+                }
+            }
+        }
+    }
+
+    /// The arrow on a file's bubble: the file goes straight into the
+    /// Download folder; once there, the arrow shows the folder.
+    fn download(&mut self, pane: usize, id: &str) {
+        let Some(Body::File { file, .. }) = self.message(pane, id).map(|m| m.content.body.clone())
+        else {
+            return;
+        };
+        match self.saves.get(&file.blob) {
+            Some(None) => {}
+            Some(Some(path)) => {
+                if let Err(e) = opener::reveal(path) {
+                    self.toast(&format!("Cartella non aperta: {e}"));
+                }
+            }
+            None => {
+                self.saves.insert(file.blob.clone(), None);
+                self.refresh_save(&file.blob);
+                self.command(Command::Download(file));
+            }
+        }
+    }
+
+    /// A download into the Download folder ended.
+    fn downloaded(&mut self, blob: &str, saved: Result<std::path::PathBuf, String>) {
+        match saved {
+            Ok(path) => {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let folder = path
+                    .parent()
+                    .and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                self.toast(&format!("{name} salvato nella cartella {folder}"));
+                self.saves.insert(blob.to_string(), Some(path));
+            }
+            Err(e) => {
+                self.saves.remove(blob);
+                self.toast(&e);
+            }
+        }
+        self.refresh_save(blob);
+    }
+
+    fn fill_save(&self, item: &mut MessageItem, file: &FileRef) {
+        (item.file_save, item.file_where) = match self.saves.get(&file.blob) {
+            None => (0, SharedString::new()),
+            Some(None) => (1, SharedString::new()),
+            Some(Some(path)) => (
+                2,
+                match path.parent().and_then(|p| p.file_name()) {
+                    Some(dir) => format!("Salvato in {}", dir.to_string_lossy()).into(),
+                    None => "Salvato".into(),
+                },
+            ),
+        };
+    }
+
+    /// Shows the state of a download on every bubble of that file.
+    fn refresh_save(&self, blob: &str) {
+        for p in &self.panes {
+            for (i, m) in p.raw.iter().enumerate() {
+                if let Body::File { file, .. } = &m.content.body
+                    && file.blob == blob
+                    && !m.deleted
+                    && let Some(mut row) = p.model.row_data(i)
+                    && row.kind == 1
+                {
+                    self.fill_save(&mut row, file);
+                    p.model.set_row_data(i, row);
                 }
             }
         }
@@ -3666,6 +3787,7 @@ impl Ui {
                     item.forwarded = forwarded_from.clone().unwrap_or_default().into();
                     fill_file(&mut item, file);
                     self.fill_media(&mut item, file);
+                    self.fill_save(&mut item, file);
                 }
                 Body::Voice {
                     file,

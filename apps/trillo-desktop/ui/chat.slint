@@ -81,6 +81,10 @@ export struct MessageItem {
     file-name: string,
     file-info: string,
     file-ext: string,
+    // The arrow that downloads it: 0 not yet, 1 on the way, 2 done, and
+    // then where it went ("Salvato in Download").
+    file-save: int,
+    file-where: string,
     // A file shown as what it is: 0 a file, 1 a photo (in the bubble),
     // 2 a video (a tile that opens the player).
     media: int,
@@ -574,6 +578,8 @@ export component Bubble inherits Rectangle {
     in property <bool> group-chat;
     callback vote(int);
     callback file-clicked();
+    // The arrow: download the file into the Download folder.
+    callback file-download();
     callback react(string);
     // Open the quick reactions above a point in window coordinates.
     callback reactions(Point);
@@ -924,8 +930,49 @@ export component Bubble inherits Rectangle {
                             VerticalLayout {
                                 alignment: center;
                                 spacing: 2px;
+                                horizontal-stretch: 1;
                                 Text { text: root.m.file-name; color: bubble.ink; font-weight: 600; font-size: 14px; overflow: elide; }
-                                Text { text: root.m.file-info; color: bubble.soft; font-size: 11px; }
+                                Text { text: root.m.file-save == 2 ? root.m.file-where + " · Mostra nella cartella" : root.m.file-save == 1 ? "Scarico…" : root.m.file-info; color: bubble.soft; font-size: 11px; overflow: elide; }
+                            }
+                            // Download without opening it: an arrow, a turning
+                            // ring while it comes, a tick once it is there (a
+                            // click then shows it in its folder).
+                            Rectangle {
+                                width: 36px;
+                                height: 36px;
+                                y: 2px;
+                                border-radius: 18px;
+                                property <bool> done: root.m.file-save == 2;
+                                background: done ? (root.m.mine ? #22C55E40 : #22C55E26)
+                                    : down.has-hover ? (root.m.mine ? #FFFFFF40 : (Theme.dark ? #FFFFFF26 : #18181B1F))
+                                    : (root.m.mine ? #FFFFFF26 : (Theme.dark ? #FFFFFF14 : #18181B0F));
+                                animate background { duration: Theme.quick; }
+                                accessible-role: button;
+                                accessible-label: done ? "Mostra " + root.m.file-name + " nella cartella" : "Scarica " + root.m.file-name + " senza aprirlo";
+                                accessible-action-default => { root.file-download(); }
+                                if root.m.file-save == 0: Icon { name: Icons.download; width: 17px; height: 17px; stroke: bubble.ink; }
+                                if root.m.file-save == 2: Icon { name: Icons.check; width: 17px; height: 17px; stroke: root.m.mine && !Theme.dark ? #86EFAC : #16A34A; }
+                                if root.m.file-save == 1: Rectangle {
+                                    width: 20px;
+                                    height: 20px;
+                                    transform-origin: { x: 10px, y: 10px };
+                                    transform-rotation: Math.mod(animation-tick() / 2.4ms, 360) * 1deg;
+                                    Path {
+                                        width: 20px;
+                                        height: 20px;
+                                        viewbox-width: 24;
+                                        viewbox-height: 24;
+                                        commands: "M12 3a9 9 0 0 1 9 9";
+                                        stroke: bubble.ink;
+                                        stroke-width: 2.4px;
+                                        stroke-line-cap: round;
+                                        fill: transparent;
+                                    }
+                                }
+                                down := TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { root.file-download(); }
+                                }
                             }
                         }
                         if root.m.kind == 1 && root.m.text != "": HorizontalLayout {
