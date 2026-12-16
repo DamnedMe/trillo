@@ -205,12 +205,13 @@ fn local_camera(sink: &EventSink) -> Option<LocalVideo> {
             rgba,
         }))
     });
-    if video.is_none() {
-        sink(CallEvent::Warning(
-            "Nessuna webcam trovata: gli altri vedono le tue iniziali".into(),
-        ));
+    match video {
+        Ok(video) => Some(video),
+        Err(why) => {
+            sink(CallEvent::Warning(why));
+            None
+        }
     }
-    video
 }
 
 /// Pretends that colleagues take turns talking.
