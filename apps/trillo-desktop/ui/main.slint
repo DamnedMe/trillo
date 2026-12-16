@@ -1394,8 +1394,7 @@ export component MainWindow inherits Window {
                                 clicked => { root.apply-update(); }
                             }
                         }
-                        IconButton { icon: Icons.widgets; label: "Mostra o nascondi i widget"; on: false; tint: Theme.text; clicked => { root.widgets-open = !root.widgets-open; } }
-                        IconButton { icon: Icons.sidebar; label: "Espandi o comprimi l'elenco chat"; clicked => { root.list-open = !root.list-open; } }
+                        IconButton { icon: Icons.sidebar-right; label: "Mostra o nascondi i widget"; on: false; tint: Theme.text; clicked => { root.widgets-open = !root.widgets-open; } }
                         IconButton {
                             icon: Theme.dark ? Icons.sun : Icons.moon;
                             label: Theme.dark ? "Tema chiaro" : "Tema scuro";
@@ -1465,7 +1464,7 @@ export component MainWindow inherits Window {
                             }
                             if root.list-open: IconButton { icon: Icons.plus; label: "Nuova chat"; size: 34px; clicked => { root.new-chat-open = true; } }
                             IconButton {
-                                icon: root.list-open ? Icons.chevron-left : Icons.chevron-right;
+                                icon: Icons.sidebar;
                                 label: root.list-open ? "Comprimi l'elenco" : "Espandi l'elenco";
                                 size: 34px;
                                 tint: Theme.muted;
