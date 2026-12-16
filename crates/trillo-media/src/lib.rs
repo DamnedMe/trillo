@@ -219,7 +219,8 @@ pub enum MediaError {
 
 /// Starts the local camera: the webcam when there is one.
 ///
-/// Without a webcam it returns `None` and the tile shows the initials. Set
+/// Without a webcam it returns a short sentence for the person (why there
+/// is no video) and the tile shows the initials. Set
 /// `TRILLO_FAKE_CAMERA=1` to send a generated picture instead (handy to test
 /// calls on machines without a camera).
 ///
@@ -227,11 +228,11 @@ pub enum MediaError {
 /// value stops the capture.
 pub fn start_local_video(
     on_frame: impl Fn(u32, u32, Vec<u8>) + Send + 'static,
-) -> Option<LocalVideo> {
+) -> Result<LocalVideo, String> {
     let on_frame: FrameFn = Box::new(on_frame);
     let fake = std::env::var("TRILLO_FAKE_CAMERA").is_ok_and(|v| v == "1");
     if fake {
-        return Some(LocalVideo::Synthetic(synth::Generator::start(
+        return Ok(LocalVideo::Synthetic(synth::Generator::start(
             synth::Pattern::Person { hue: 28.0, seed: 7 },
             on_frame,
         )));
@@ -239,17 +240,17 @@ pub fn start_local_video(
     #[cfg(feature = "camera")]
     {
         match camera::Webcam::start(on_frame) {
-            Ok(cam) => Some(LocalVideo::Webcam(cam)),
+            Ok(cam) => Ok(LocalVideo::Webcam(cam)),
             Err((err, _)) => {
                 tracing::warn!("webcam non disponibile: {err}");
-                None
+                Err(err)
             }
         }
     }
     #[cfg(not(feature = "camera"))]
     {
         drop(on_frame);
-        None
+        Err("Questa versione di Trillo non usa la webcam".into())
     }
 }
 

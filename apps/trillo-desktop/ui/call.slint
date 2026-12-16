@@ -534,9 +534,12 @@ export component CallWindow inherits Window {
         x: (root.width - self.width) / 2;
         y: dock.y - self.height - 14px - (share-bar ? 56px : 0px);
         height: 40px;
-        width: status-text.preferred-width + 36px;
+        width: min(status-text.preferred-width + 36px, root.width - 32px);
         status-text := Text {
+            width: parent.width - 36px;
             text: root.toast != "" ? root.toast : root.status;
+            horizontal-alignment: center;
+            overflow: elide;
             color: Theme.text;
             font-weight: 500;
             font-size: 13px;

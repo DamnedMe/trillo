@@ -400,7 +400,7 @@ async fn publish_camera(room: &Room, sink: &EventSink) -> Option<CameraPublicati
     let track =
         LocalVideoTrack::create_video_track("camera", RtcVideoSource::Native(source.clone()));
     let preview = sink.clone();
-    let Some(capture) = crate::start_local_video(move |w, h, rgba| {
+    let capture = match crate::start_local_video(move |w, h, rgba| {
         push_rgba(&source, w, h, &rgba);
         preview(CallEvent::Video(VideoFrame {
             participant: LOCAL_ID.into(),
@@ -409,11 +409,12 @@ async fn publish_camera(room: &Room, sink: &EventSink) -> Option<CameraPublicati
             height: h,
             rgba,
         }));
-    }) else {
-        sink(CallEvent::Warning(
-            "Nessuna webcam trovata: gli altri vedono le tue iniziali".into(),
-        ));
-        return None;
+    }) {
+        Ok(capture) => capture,
+        Err(why) => {
+            sink(CallEvent::Warning(why));
+            return None;
+        }
     };
     let options = TrackPublishOptions {
         source: TrackSource::Camera,
