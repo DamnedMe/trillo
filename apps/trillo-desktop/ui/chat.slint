@@ -440,31 +440,47 @@ export component ChatRow inherits Rectangle {
     }
 }
 
-// Reply and react, shown while the pointer is on a bubble (or on them).
-component Actions inherits HorizontalLayout {
+// Reply, react and more: a small pill over the top edge of the bubble,
+// shown while the pointer is on the bubble or on the pill. It takes no room
+// beside the bubble, so a narrow chat keeps its width for the text.
+component Actions inherits Rectangle {
     in property <bool> show;
     callback reply();
     // The quick reactions, above this point.
     callback reactions(Point);
     callback more(Point);
-    alignment: center;
-    spacing: 4px;
-    opacity: show || reply-btn.hovered || like-btn.hovered || more-btn.hovered ? 1 : 0;
+    width: row.preferred-width;
+    height: 36px;
+    border-radius: 18px;
+    background: Theme.menu;
+    border-width: 1px;
+    border-color: Theme.line;
+    drop-shadow-blur: 12px;
+    drop-shadow-offset-y: 3px;
+    drop-shadow-color: Theme.glass-shadow;
+    opacity: show || pill.has-hover || reply-btn.hovered || like-btn.hovered || more-btn.hovered ? 1 : 0;
+    // Hidden, it must not catch clicks meant for the message above.
+    visible: self.opacity > 0.01;
     animate opacity { duration: Theme.quick; }
-    reply-btn := IconButton { icon: Icons.reply; label: "Rispondi"; size: 28px; tint: Theme.muted; clicked => { root.reply(); } }
-    like-btn := IconButton {
-        icon: Icons.smile;
-        label: "Reagisci";
-        size: 28px;
-        tint: Theme.muted;
-        clicked => { root.reactions({ x: self.absolute-position.x + self.width / 2, y: self.absolute-position.y }); }
-    }
-    more-btn := IconButton {
-        icon: Icons.more;
-        label: "Altro";
-        size: 28px;
-        tint: Theme.muted;
-        clicked => { root.more({ x: self.absolute-position.x, y: self.absolute-position.y + self.height }); }
+    pill := TouchArea {}
+    row := HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        reply-btn := IconButton { icon: Icons.reply; label: "Rispondi"; size: 28px; tint: Theme.muted; clicked => { root.reply(); } }
+        like-btn := IconButton {
+            icon: Icons.smile;
+            label: "Reagisci";
+            size: 28px;
+            tint: Theme.muted;
+            clicked => { root.reactions({ x: self.absolute-position.x + self.width / 2, y: self.absolute-position.y }); }
+        }
+        more-btn := IconButton {
+            icon: Icons.more;
+            label: "Altro";
+            size: 28px;
+            tint: Theme.muted;
+            clicked => { root.more({ x: self.absolute-position.x, y: self.absolute-position.y + self.height }); }
+        }
     }
 }
 
@@ -619,20 +635,25 @@ export component Bubble inherits Rectangle {
         if root.m.kind == 4 || root.m.kind == 5: HorizontalLayout {
             alignment: center;
             Rectangle {
-                height: 26px;
+                min-height: 26px;
                 border-radius: 13px;
                 background: root.m.kind == 5 ? Theme.trillo-soft : Theme.card2;
                 HorizontalLayout {
                     padding-left: 12px;
                     padding-right: 12px;
+                    padding-top: 5px;
+                    padding-bottom: 5px;
                     spacing: 6px;
-                    if root.m.kind == 5: Icon { y: 6px; name: Icons.bell; width: 14px; height: 14px; stroke: Theme.trillo-text; }
+                    if root.m.kind == 5: Icon { y: 1px; name: Icons.bell; width: 14px; height: 14px; stroke: Theme.trillo-text; }
                     Text {
                         text: root.m.text + "  ·  " + root.m.time;
                         color: root.m.kind == 5 ? Theme.trillo-text : Theme.muted;
                         font-size: 12px;
                         font-weight: root.m.kind == 5 ? 600 : 400;
                         vertical-alignment: center;
+                        // A narrow chat wraps the line instead of cutting it.
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
                     }
                 }
             }
@@ -809,15 +830,10 @@ export component Bubble inherits Rectangle {
                     size: 28px;
                 }
             }
-            if !root.m.deleted && root.m.mine: Actions {
-                show: hover.has-hover;
-                reply => { root.reply(); }
-                reactions(p) => { root.reactions(p); }
-                more(p) => { root.menu(p); }
-            }
             VerticalLayout {
                 spacing: 3px;
-                max-width: 520px;
+                // Up to about three quarters of the chat, and never past 520.
+                max-width: min(520px, root.width * 0.78);
                 if root.m.first && !root.m.mine && root.group-chat: Text {
                     text: root.m.sender;
                     color: Theme.muted;
@@ -1182,6 +1198,16 @@ export component Bubble inherits Rectangle {
                             }
                         }
                     }
+                    // Over the top edge, on the side away from the sender; a
+                    // short bubble lets it run past its far edge instead.
+                    if !root.m.deleted: Actions {
+                        x: root.m.mine ? min(8px, parent.width - self.width - 8px) : max(8px, parent.width - self.width - 8px);
+                        y: -20px;
+                        show: hover.has-hover;
+                        reply => { root.reply(); }
+                        reactions(p) => { root.reactions(p); }
+                        more(p) => { root.menu(p); }
+                    }
                 }
                 if !root.m.mine && !root.m.last: Text {
                     text: root.m.time;
@@ -1248,12 +1274,6 @@ export component Bubble inherits Rectangle {
                         font-size: 10px;
                     }
                 }
-            }
-            if !root.m.deleted && !root.m.mine: Actions {
-                show: hover.has-hover;
-                reply => { root.reply(); }
-                reactions(p) => { root.reactions(p); }
-                more(p) => { root.menu(p); }
             }
         }
     }
