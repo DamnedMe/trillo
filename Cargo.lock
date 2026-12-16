@@ -8801,7 +8801,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "getrandom 0.3.4",
  "js-sys",
@@ -8823,7 +8823,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-crypto"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
@@ -8847,7 +8847,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-desktop"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -8882,7 +8882,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-docs"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "hayro",
  "wasm-bindgen",
@@ -8890,7 +8890,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-installer"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "dirs",
@@ -8906,7 +8906,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-media"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "cpal",
  "futures-util",
@@ -8923,7 +8923,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-protocol"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -8932,7 +8932,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-push"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -8946,7 +8946,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-server"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -8963,7 +8963,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-stickers"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -8974,7 +8974,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-tokens"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
  "hmac 0.13.0",
@@ -8987,7 +8987,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-update"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -9003,7 +9003,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-web"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "console_error_panic_hook",
  "getrandom 0.3.4",
@@ -9022,7 +9022,7 @@ dependencies = [
 
 [[package]]
 name = "trillo-worker"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "ed25519-dalek",
  "futures-util",
