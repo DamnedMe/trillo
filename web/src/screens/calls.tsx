@@ -41,6 +41,37 @@ export function talkTime(ms: number): string {
   return `${Math.floor(mins / 60)} h ${String(mins % 60).padStart(2, '0')} min`;
 }
 
+/** A call nobody has left after this long is taken as over (a device that crashed never tells). */
+const STALE_MS = 4 * 3600 * 1000;
+/** A call nobody has told about yet is going on for this long: the time to get in. */
+const NEW_MS = 2 * 60 * 1000;
+
+/**
+ * Whether somebody is still in the call a message tells of, so it can be
+ * joined. `call` is its record, when the history has it.
+ */
+export function callIsLive(call: CallRecord | undefined, at: number, now: number): boolean {
+  if (!call) return now - at < NEW_MS;
+  if (call.open_since > 0) return now - call.open_since < STALE_MS;
+  return call.people.length === 0 && now - call.at < NEW_MS;
+}
+
+/** How a call that is over shows in its chat: "Chiamata vocale · 12 min", "Chiamata persa · Non hai risposto". */
+export function callOver(
+  call: CallRecord | undefined,
+  video: boolean,
+  group: boolean,
+): { title: string; sub: string; missed: boolean } {
+  const missed = call?.outcome === 'missed';
+  const title = missed ? (video ? 'Videochiamata persa' : 'Chiamata persa') : video ? 'Videochiamata' : 'Chiamata vocale';
+  let sub = 'Terminata';
+  if (call?.outcome === 'missed') sub = group ? 'Non c’eri' : 'Non hai risposto';
+  else if (call?.outcome === 'no_answer') sub = 'Nessuna risposta';
+  else if (call?.outcome === 'answered')
+    sub = group && call.people.length > 2 ? `${talkTime(call.duration_ms)} · ${call.people.length} persone` : talkTime(call.duration_ms);
+  return { title, sub, missed };
+}
+
 /** What a call says in one line: "Persa", "Nessuna risposta", "12 min". */
 export function callLine(call: CallRecord, me: string | undefined, group: boolean): string {
   switch (call.outcome) {

@@ -3,9 +3,9 @@
 //! colleagues it reads.
 
 use chrono::{Datelike, Local, NaiveDate};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use trillo_core::calendar::CalendarEvent;
-use trillo_core::content::EventInfo;
+use trillo_core::content::{Body, EventInfo};
 use trillo_core::store::{CallOutcome, CallRecord, ChatSummary};
 use trillo_protocol::api::ChatKind;
 
@@ -88,7 +88,99 @@ pub fn short_line(c: &CallRecord, me: &str, group: bool) -> String {
     }
 }
 
+/// How a call message shows in its chat.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CallBubble {
+    /// Somebody is in it: offer to join.
+    pub live: bool,
+    pub missed: bool,
+    /// "Chiamata vocale", "Videochiamata persa"...
+    pub title: String,
+    /// "12 min", "Non hai risposto"...
+    pub sub: String,
+}
+
+/// `record` is the call's, when the history has it (a very old call may
+/// not be in it).
+pub fn call_bubble(
+    record: Option<&CallRecord>,
+    at: i64,
+    video: bool,
+    me: &str,
+    group: bool,
+    now_ms: i64,
+) -> CallBubble {
+    let live = match record {
+        Some(c) => c.is_live(now_ms),
+        None => now_ms - at < 2 * 60 * 1000,
+    };
+    let outcome = record.map_or(CallOutcome::Unknown, |c| c.outcome(me));
+    let missed = outcome == CallOutcome::Missed;
+    let kind = if video {
+        "Videochiamata"
+    } else {
+        "Chiamata vocale"
+    };
+    let title = match (missed, video) {
+        (true, true) => "Videochiamata persa".to_string(),
+        (true, false) => "Chiamata persa".to_string(),
+        _ => kind.to_string(),
+    };
+    let sub = match (outcome, record) {
+        (CallOutcome::Missed, _) if group => "Non c’eri".to_string(),
+        (CallOutcome::Missed, _) => "Non hai risposto".to_string(),
+        (CallOutcome::NoAnswer, _) => "Nessuna risposta".to_string(),
+        (CallOutcome::Answered, Some(c)) if group && c.people.len() > 2 => {
+            format!("{} · {} persone", duration(c.duration_ms()), c.people.len())
+        }
+        (CallOutcome::Answered, Some(c)) => duration(c.duration_ms()),
+        _ => "Terminata".to_string(),
+    };
+    CallBubble {
+        live,
+        missed,
+        title,
+        sub,
+    }
+}
+
 impl Ui {
+    /// The call message `id` of `chat`, as its bubble shows it now.
+    pub(super) fn bubble_of(&self, chat: &str, id: &str, at: i64, video: bool) -> CallBubble {
+        let record = self.calls.records.iter().find(|c| c.id == id);
+        let group = self
+            .chats
+            .iter()
+            .find(|c| c.id == chat)
+            .is_some_and(|c| c.kind != ChatKind::Direct);
+        call_bubble(record, at, video, &self.me, group, crate::engine::now_ms())
+    }
+
+    /// Call messages turn from "join" to what happened when the last one
+    /// leaves (or after a while, for one nobody got in).
+    pub(super) fn refresh_call_rows(&self) {
+        for p in &self.panes {
+            for (i, m) in p.raw.iter().enumerate() {
+                let Body::Call { video } = m.content.body else {
+                    continue;
+                };
+                let b = self.bubble_of(&m.chat_id, &m.content.id, m.at, video);
+                if let Some(mut row) = p.model.row_data(i)
+                    && row.kind == 6
+                    && (row.call_live != b.live
+                        || row.call_sub.as_str() != b.sub
+                        || row.call_title.as_str() != b.title)
+                {
+                    row.call_live = b.live;
+                    row.call_missed = b.missed;
+                    row.call_title = b.title.into();
+                    row.call_sub = b.sub.into();
+                    p.model.set_row_data(i, row);
+                }
+            }
+        }
+    }
+
     fn call_who(&self, chat: &ChatSummary) -> Who {
         let group = chat.kind != ChatKind::Direct;
         let user = (!group)
@@ -119,6 +211,7 @@ impl Ui {
         self.calls.records = records;
         self.refresh_calls();
         self.refresh_calendar_calls();
+        self.refresh_call_rows();
     }
 
     /// The calls drawn among the events of the calendar.
@@ -438,6 +531,42 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn record(sender: &str, people: &[&str], until: i64, open_since: i64) -> CallRecord {
+        CallRecord {
+            chat_id: "c".into(),
+            id: "m".into(),
+            sender: sender.into(),
+            at: 0,
+            video: false,
+            people: people.iter().map(|p| p.to_string()).collect(),
+            until,
+            open_since,
+        }
+    }
+
+    #[test]
+    fn a_call_bubble_offers_to_join_only_while_live() {
+        let live = record("anna", &["anna"], 0, 1_000);
+        assert!(call_bubble(Some(&live), 0, false, "me", false, 60_000).live);
+        let over = record("anna", &["anna", "me"], 720_000, 0);
+        let b = call_bubble(Some(&over), 0, false, "me", false, 800_000);
+        assert_eq!((b.live, b.missed), (false, false));
+        assert_eq!(
+            (b.title.as_str(), b.sub.as_str()),
+            ("Chiamata vocale", "12 min")
+        );
+        let missed = record("anna", &["anna"], 30_000, 0);
+        let b = call_bubble(Some(&missed), 0, true, "me", false, 800_000);
+        assert!(b.missed);
+        assert_eq!(
+            (b.title.as_str(), b.sub.as_str()),
+            ("Videochiamata persa", "Non hai risposto")
+        );
+        // An old call the history does not have: over, without a length.
+        let b = call_bubble(None, 0, false, "me", false, 10 * 60_000);
+        assert_eq!((b.live, b.sub.as_str()), (false, "Terminata"));
+    }
 
     #[test]
     fn durations_read_well() {
