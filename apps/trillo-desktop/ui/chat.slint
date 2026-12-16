@@ -605,7 +605,9 @@ export component Bubble inherits Rectangle {
     body := VerticalLayout {
         y: root.shown ? 0 : 8px;
         animate y { duration: 220ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
-        padding-top: root.m.first ? 10px : 2px;
+        // A run of messages by one person reads as one block: more room
+        // before it, almost none inside it.
+        padding-top: root.m.first ? 14px : 2px;
 
         // System lines and trilli sit in the middle.
         if root.m.kind == 4 || root.m.kind == 5: HorizontalLayout {
@@ -820,6 +822,17 @@ export component Bubble inherits Rectangle {
                 // stretch it.
                 HorizontalLayout {
                 alignment: root.m.mine ? end : start;
+                spacing: 8px;
+                // Inside a run only the last message shows its time below;
+                // the others show it beside the bubble under the pointer.
+                if root.m.mine && !root.m.last: Text {
+                    text: root.m.time;
+                    color: Theme.muted;
+                    font-size: 10px;
+                    vertical-alignment: center;
+                    opacity: hover.has-hover ? 1 : 0;
+                    animate opacity { duration: Theme.quick; }
+                }
                 bubble := Rectangle {
                     // Only emoji: large, on the background, without a bubble.
                     property <bool> jumbo: root.m.kind == 0 && root.m.jumbo > 0;
@@ -827,7 +840,13 @@ export component Bubble inherits Rectangle {
                     property <bool> bare: jumbo || root.m.kind == 8;
                     // A photo or a video fills the bubble almost to its edge.
                     property <bool> media: root.m.kind == 1 && root.m.media > 0;
-                    border-radius: 18px;
+                    // Joined to the bubbles of the same run: the corners on the
+                    // sender's side close up where a neighbour touches them.
+                    property <length> joined: 5px;
+                    border-top-left-radius: !root.m.mine && !root.m.first ? joined : 18px;
+                    border-bottom-left-radius: !root.m.mine && !root.m.last ? joined : 18px;
+                    border-top-right-radius: root.m.mine && !root.m.first ? joined : 18px;
+                    border-bottom-right-radius: root.m.mine && !root.m.last ? joined : 18px;
                     background: bare ? transparent : root.m.mine ? Theme.bubble-mine : Theme.bubble-other;
                     property <color> ink: bare ? Theme.text : root.m.mine ? Theme.bubble-mine-text : Theme.text;
                     property <color> soft: root.m.mine ? (Theme.dark ? #18181B99 : #FFFFFFA6) : Theme.muted;
@@ -1117,6 +1136,14 @@ export component Bubble inherits Rectangle {
                         }
                     }
                 }
+                if !root.m.mine && !root.m.last: Text {
+                    text: root.m.time;
+                    color: Theme.muted;
+                    font-size: 10px;
+                    vertical-alignment: center;
+                    opacity: hover.has-hover ? 1 : 0;
+                    animate opacity { duration: Theme.quick; }
+                }
                 }
                 if root.m.link && !root.m.deleted: HorizontalLayout {
                     alignment: root.m.mine ? end : start;
@@ -1162,12 +1189,14 @@ export component Bubble inherits Rectangle {
                         }
                     }
                 }
-                HorizontalLayout {
+                // The time once per run, under its last message; an edit
+                // inside the run still says so.
+                if root.m.last || (root.m.edited && !root.m.deleted): HorizontalLayout {
                     alignment: root.m.mine ? end : start;
                     spacing: 6px;
                     if root.m.status != "": Text { text: root.m.status; color: Theme.muted; font-size: 10px; }
                     Text {
-                        text: root.m.time + (root.m.edited && !root.m.deleted ? " · modificato" : "");
+                        text: !root.m.last ? "modificato" : root.m.time + (root.m.edited && !root.m.deleted ? " · modificato" : "");
                         color: Theme.muted;
                         font-size: 10px;
                     }

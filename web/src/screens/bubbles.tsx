@@ -589,7 +589,7 @@ export function Bubble({
 
   const forwarded = !message.deleted && typeof content.forwarded_from === 'string' ? content.forwarded_from : '';
   return (
-    <div class={`turn msg${mine ? ' mine' : ''}${last ? ' last' : ''}`} {...swipe}>
+    <div class={`turn msg${mine ? ' mine' : ''}${first ? ' lead' : ''}${last ? ' last' : ''}`} {...swipe}>
       {reply && !message.deleted && (
         <span class="swipe-reply" data-stay aria-hidden="true">
           <Icon name="reply" size={17} stroke={2.2} />

@@ -949,7 +949,7 @@ function Recording({ recorder, end }: { recorder: Recorder; end: (keep: boolean)
 
 function Pending({ out, retry, drop }: { out: Outgoing; retry: () => void; drop: () => void }) {
   return (
-    <div class={`turn mine last msg${out.failed ? ' failed' : ' sending'}`}>
+    <div class={`turn mine lead last msg${out.failed ? ' failed' : ' sending'}`}>
       <div class="turn-body">
         <div class="bubble">
           <span class="text">{out.text}</span>
