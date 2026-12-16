@@ -93,6 +93,8 @@ struct Ui {
     /// they start again from zero.
     trilli_day: chrono::NaiveDate,
     toast_timer: slint::Timer,
+    /// Hides the pill with the window's size.
+    zoom_timer: slint::Timer,
     /// Chat whose call is being prepared (token and key).
     pending_call: Option<String>,
     /// A newer version, downloaded and ready to install.
@@ -166,6 +168,8 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
     window
         .global::<Opz>()
         .set_archived_row(settings.archived_row);
+    let zoom = crate::zoom::clamp(settings.zoom);
+    window.global::<Opz>().set_zoom(zoom);
     // macOS keeps its own frame and traffic lights; elsewhere the window
     // buttons are part of the top bar.
     window.set_own_frame(!cfg!(target_os = "macos"));
@@ -207,6 +211,15 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
     let docs = Documents::new(&window, |ready| post(move |ui| ui.docs.ready(ready)));
     let voice = Voice::new(&window);
     window.show()?;
+    if zoom != 100 {
+        let w = window.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(50), move || {
+            if let Some(w) = w.upgrade() {
+                let used = crate::zoom::apply(w.window(), zoom);
+                w.global::<Opz>().set_zoom(used);
+            }
+        });
+    }
 
     UI.with(|u| {
         *u.borrow_mut() = Some(Ui {
@@ -233,6 +246,7 @@ pub fn open(settings: Settings) -> anyhow::Result<()> {
             calendar: Calendar::new()
                 .remember_reminders(settings::data_dir().join("promemoria.txt")),
             toast_timer: slint::Timer::default(),
+            zoom_timer: slint::Timer::default(),
             pending_call: None,
             update: None,
             pending_direct_call: None,
@@ -334,6 +348,8 @@ pub fn voice_tick() {
 
 /// Files dragged from a folder or the desktop onto the window. Slint does
 /// not pass these on, so they are taken from the window system's events.
+/// The same events carry Ctrl + wheel and Ctrl +/−/0 (see `zoom.rs`),
+/// taken before a list under the mouse can scroll with them.
 fn wire_drop(w: &MainWindow) {
     use slint::winit_030::{EventResult, WinitWindowAccessor, winit::event::WindowEvent};
     // Run after the event, outside Slint's own handling of it.
@@ -343,6 +359,15 @@ fn wire_drop(w: &MainWindow) {
         });
     }
     w.window().on_winit_window_event(|_, event| {
+        match crate::zoom::look(event) {
+            crate::zoom::Asked::Step(dir) => {
+                later(move |ui| ui.zoom_step(dir, true));
+                return EventResult::PreventDefault;
+            }
+            crate::zoom::Asked::Swallow => return EventResult::PreventDefault,
+            crate::zoom::Asked::Again => later(|ui| ui.zoom_again()),
+            crate::zoom::Asked::Nothing => {}
+        }
         match event {
             WindowEvent::HoveredFile(_) => later(|ui| ui.drag_over(true)),
             WindowEvent::HoveredFileCancelled => later(|ui| ui.drag_over(false)),
@@ -777,6 +802,9 @@ fn wire_settings(w: &MainWindow) {
             ui.save_settings();
             ui.command(Command::SetName(name));
         });
+    });
+    g.on_zoom_step(|dir| {
+        with_ui(|ui| ui.zoom_step(dir, false));
     });
     g.on_archived_row_changed(|on| {
         with_ui(|ui| {
@@ -1448,6 +1476,52 @@ impl Ui {
         };
         g.set_update_state(state);
         g.set_update_text(text.into());
+    }
+
+    /// One step of the window's size (see `zoom.rs`): applied, saved, and
+    /// shown for a moment in a pill at the top when it came from the
+    /// keyboard or the wheel (the settings page shows it already).
+    /// Over an open PDF the step goes to the PDF's own zoom instead.
+    fn zoom_step(&mut self, dir: i32, pill: bool) {
+        // Over an open PDF, Ctrl + wheel enlarges the pages, as in a reader.
+        let d = self.window.global::<Doc>();
+        if pill && d.get_open() && d.get_kind() == 0 {
+            self.docs.zoom(dir);
+            return;
+        }
+        let g = self.window.global::<Opz>();
+        // From the size on screen, which can be less than the one chosen
+        // when the window is small.
+        let pct = crate::zoom::next(g.get_zoom(), dir);
+        let used = crate::zoom::apply(self.window.window(), pct);
+        g.set_zoom(used);
+        // Larger than the window holds: the size stays, and the pill says why.
+        g.set_zoom_full(used < pct);
+        if pill {
+            g.set_zoom_pill(true);
+            let w = self.window.as_weak();
+            self.zoom_timer.start(
+                slint::TimerMode::SingleShot,
+                Duration::from_millis(2200),
+                move || {
+                    if let Some(w) = w.upgrade() {
+                        w.global::<Opz>().set_zoom_pill(false);
+                        w.global::<Opz>().set_zoom_full(false);
+                    }
+                },
+            );
+        }
+        if used != self.settings.zoom {
+            self.settings.zoom = used;
+            self.save_settings();
+        }
+    }
+
+    /// The window was resized or moved to a screen with another scale: the
+    /// chosen size again, as much of it as the window holds now.
+    fn zoom_again(&mut self) {
+        let used = crate::zoom::apply(self.window.window(), self.settings.zoom);
+        self.window.global::<Opz>().set_zoom(used);
     }
 
     fn toast(&mut self, text: &str) {

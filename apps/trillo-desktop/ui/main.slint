@@ -2,7 +2,7 @@
 // then the bento: chat list, up to four conversations side by side, widgets.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Logo, Island } from "widgets.slint";
+import { Icons, Icon, Logo, Island, RoundButton } from "widgets.slint";
 import { ChatItem, MessageItem, Reaction, PaneData, TrilloEntry, Colleague, PollOption, PollVoter, Palette, Avatar, IconButton, Card, ChatRow, Bubble, VoiceState } from "chat.slint";
 import { WidgetTitle, Dialog, MenuRow, MenuLine, PillButton, DangerButton, LineInput } from "kit.slint";
 import { Cal, CalendarTab, EventDialog, PlanDialog, NextMeeting } from "calendar.slint";
@@ -2683,6 +2683,42 @@ export component MainWindow inherits Window {
 
     // A document, read over the window
     if Doc.open: DocumentViewer {}
+
+    // The window's size, for a moment after Ctrl + wheel or Ctrl +/−/0
+    if Opz.zoom-pill: Rectangle {
+        x: (root.width - self.width) / 2;
+        // Just under the top islands, over the top of the chat.
+        y: 88px;
+        width: zl.preferred-width + 154px;
+        height: 40px;
+        border-radius: 20px;
+        background: Theme.dark ? #1D1E25 : #FFFFFF;
+        border-width: 1px;
+        border-color: Theme.line;
+        drop-shadow-blur: 24px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.dark ? #000000B0 : #282E5A38;
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 5px;
+            padding-top: 5px;
+            padding-bottom: 5px;
+            spacing: 4px;
+            alignment: start;
+            zl := Text { text: Opz.zoom-full ? "Dimensione " + Opz.zoom + "% · di più non ci sta" : "Dimensione " + Opz.zoom + "%"; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
+            Rectangle { width: 6px; }
+            RoundButton { width: 30px; height: 30px; icon: Icons.minus; tooltip: "Più piccola"; clicked => { Opz.zoom-step(-1); } }
+            RoundButton { width: 30px; height: 30px; icon: Icons.plus; tooltip: "Più grande"; clicked => { Opz.zoom-step(1); } }
+            Rectangle {
+                width: 50px;
+                height: 30px;
+                border-radius: 15px;
+                background: Theme.button-on;
+                Text { text: "100%"; color: Theme.button-on-text; font-size: 12px; font-weight: 600; }
+                TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Opz.zoom-step(0); } }
+            }
+        }
+    }
 
     // Short messages at the bottom
     if root.toast != "": Rectangle {
