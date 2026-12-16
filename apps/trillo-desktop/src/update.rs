@@ -16,7 +16,17 @@ use trillo_update::{Signed, is_newer, parse_public_key, sha256_hex, this_platfor
 
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const FIRST_CHECK: Duration = Duration::from_secs(30);
-const EVERY: Duration = Duration::from_secs(6 * 3600);
+/// How often the server is asked while Trillo runs (also beside the clock,
+/// where it can stay for days): one small request, so a release shows up
+/// within minutes and not hours.
+const EVERY: Duration = Duration::from_secs(15 * 60);
+/// After a failed check (no network, server busy), sooner.
+const RETRY: Duration = Duration::from_secs(5 * 60);
+/// A window brought back from the clock checks again, at most this often.
+const SOON: Duration = Duration::from_secs(2 * 60);
+/// The thread looks at the wall clock this often, so that time spent
+/// asleep (a laptop's lid closed) counts: a monotonic wait would not.
+const TICK: Duration = Duration::from_secs(60);
 /// After this many failed attempts at start, wait for a click instead.
 const MAX_ATTEMPTS: u32 = 2;
 
@@ -119,12 +129,42 @@ pub enum Status {
     Failed(String, String),
 }
 
-static WAKE: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>> = std::sync::Mutex::new(None);
+/// Why the update thread was woken before its time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wake {
+    /// "Verifica aggiornamenti": always checks.
+    Now,
+    /// The window came back: checks unless it did a moment ago.
+    Soon,
+}
+
+static WAKE: std::sync::Mutex<Option<std::sync::mpsc::Sender<Wake>>> = std::sync::Mutex::new(None);
+
+fn wake(why: Wake) {
+    if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
+        let _ = tx.send(why);
+    }
+}
 
 /// Asks the update thread to check right away ("Verifica aggiornamenti").
 pub fn check_now() {
-    if let Some(tx) = WAKE.lock().ok().and_then(|w| w.clone()) {
-        let _ = tx.send(());
+    wake(Wake::Now);
+}
+
+/// Asks for a check unless one ran in the last couple of minutes (the
+/// window was brought back from the clock).
+pub fn check_soon() {
+    wake(Wake::Soon);
+}
+
+/// Whether a check is due: `since` is the wall-clock time since the last
+/// one (`None` when the clock went backwards, which counts as due).
+fn due(why: Option<Wake>, since: Option<Duration>, failed: bool) -> bool {
+    let Some(since) = since else { return true };
+    match why {
+        Some(Wake::Now) => true,
+        Some(Wake::Soon) => since >= SOON,
+        None => since >= if failed { RETRY } else { EVERY },
     }
 }
 
@@ -132,10 +172,12 @@ fn clock() -> String {
     chrono::Local::now().format("%H:%M").to_string()
 }
 
-/// Checks for releases in the background: soon after start, then every six
-/// hours, or at once when [`check_now`] asks. `report` runs (on that
+/// Checks for releases in the background: soon after start, then every
+/// quarter of an hour (by the wall clock, so sleep counts), sooner after a
+/// failure, or at once when [`check_now`] asks. `report` runs (on that
 /// thread) each time the status changes; a downloaded release is
-/// [`Status::Ready`].
+/// [`Status::Ready`]. With a release already downloaded it keeps asking,
+/// so an even newer one replaces it.
 pub fn start(api: Api, report: impl Fn(Status) + Send + 'static) {
     let (Some(key), Some(platform)) = (public_key(), this_platform()) else {
         report(Status::Off(
@@ -151,38 +193,58 @@ pub fn start(api: Api, report: impl Fn(Status) + Send + 'static) {
         ));
         return;
     }
-    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let (tx, rx) = std::sync::mpsc::channel::<Wake>();
     if let Ok(mut wake) = WAKE.lock() {
         *wake = Some(tx);
     }
     let spawned = std::thread::Builder::new()
         .name("trillo-update".into())
         .spawn(move || {
-            let mut wait = FIRST_CHECK;
+            use std::sync::mpsc::RecvTimeoutError;
+            use std::time::SystemTime;
+            // The first check: shortly after start, whatever wakes it.
+            if let Err(RecvTimeoutError::Disconnected) = rx.recv_timeout(FIRST_CHECK) {
+                return;
+            }
             let mut ready: Option<Ready> = None;
+            let mut why = Some(Wake::Now);
+            let mut last = SystemTime::UNIX_EPOCH;
+            let mut failed = false;
             loop {
-                // A click on "Verifica aggiornamenti" ends the wait early.
-                if let Err(std::sync::mpsc::RecvTimeoutError::Disconnected) = rx.recv_timeout(wait)
-                {
-                    return;
-                }
-                wait = EVERY;
-                if let Some(r) = &ready {
-                    report(Status::Ready(r.clone()));
-                    continue;
-                }
-                report(Status::Checking);
-                match check(&api, &key, platform, &report) {
-                    Ok(Some(r)) => {
-                        ready = Some(r.clone());
-                        report(Status::Ready(r));
+                if due(why, SystemTime::now().duration_since(last).ok(), failed) {
+                    last = SystemTime::now();
+                    // A downloaded release stays shown while it checks.
+                    if ready.is_none() {
+                        report(Status::Checking);
                     }
-                    Ok(None) => report(Status::UpToDate(clock())),
-                    Err(e) => {
-                        tracing::info!("aggiornamenti: {e}");
-                        report(Status::Failed(clock(), e));
+                    match check(&api, &key, platform, &report) {
+                        Ok(Some(r)) => {
+                            failed = false;
+                            ready = Some(r.clone());
+                            report(Status::Ready(r));
+                        }
+                        Ok(None) => {
+                            failed = false;
+                            match &ready {
+                                Some(r) => report(Status::Ready(r.clone())),
+                                None => report(Status::UpToDate(clock())),
+                            }
+                        }
+                        Err(e) => {
+                            failed = true;
+                            tracing::info!("aggiornamenti: {e}");
+                            match &ready {
+                                Some(r) => report(Status::Ready(r.clone())),
+                                None => report(Status::Failed(clock(), e)),
+                            }
+                        }
                     }
                 }
+                why = match rx.recv_timeout(TICK) {
+                    Ok(w) => Some(w),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                };
             }
         });
     if let Err(e) = spawned {
@@ -273,4 +335,37 @@ fn check(
     let text = serde_json::to_string(&ready).map_err(|e| e.to_string())?;
     std::fs::write(ready_file(), text).map_err(|e| e.to_string())?;
     Ok(Some(ready))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MIN: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn regular_checks_every_quarter_hour() {
+        assert!(!due(None, Some(14 * MIN), false));
+        assert!(due(None, Some(15 * MIN), false));
+        // A night asleep counts as time passed.
+        assert!(due(None, Some(8 * 60 * MIN), false));
+    }
+
+    #[test]
+    fn retries_sooner_after_failure() {
+        assert!(!due(None, Some(4 * MIN), true));
+        assert!(due(None, Some(5 * MIN), true));
+    }
+
+    #[test]
+    fn button_always_checks_window_not_twice_in_a_row() {
+        assert!(due(Some(Wake::Now), Some(Duration::ZERO), false));
+        assert!(!due(Some(Wake::Soon), Some(MIN), false));
+        assert!(due(Some(Wake::Soon), Some(3 * MIN), false));
+    }
+
+    #[test]
+    fn clock_going_backwards_checks() {
+        assert!(due(None, None, false));
+    }
 }
