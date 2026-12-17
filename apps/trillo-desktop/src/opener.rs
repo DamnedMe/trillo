@@ -12,6 +12,7 @@
 //! whatever its sender called it, a program, a script or a shortcut is
 //! never handed to the computer to "open", which would run it.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use trillo_core::content::FileRef;
@@ -240,8 +241,76 @@ pub fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> std::io::Result<PathBu
     Err(std::io::Error::other("troppi file con lo stesso nome"))
 }
 
+/// The files of the chats saved on this computer (the arrow on a file's
+/// bubble, or «Salva con nome»): blob → where. Kept in the data folder so
+/// that after a restart a saved file still shows its folder instead of
+/// asking where to save it again. A file moved or deleted since counts as
+/// not saved.
+pub struct Saved {
+    file: PathBuf,
+    /// None: on its way.
+    map: HashMap<String, Option<PathBuf>>,
+}
+
+impl Saved {
+    pub fn load(file: PathBuf) -> Self {
+        let map = std::fs::read(&file)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<HashMap<String, PathBuf>>(&b).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(blob, path)| (blob, Some(path)))
+            .collect();
+        Saved { file, map }
+    }
+
+    /// Where a file is: Some(None) while it downloads, None if not saved.
+    pub fn get(&self, blob: &str) -> Option<Option<PathBuf>> {
+        match self.map.get(blob)? {
+            None => Some(None),
+            Some(path) if path.is_file() => Some(Some(path.clone())),
+            Some(_) => None,
+        }
+    }
+
+    pub fn pending(&mut self, blob: &str) {
+        self.map.insert(blob.to_string(), None);
+    }
+
+    pub fn done(&mut self, blob: &str, path: PathBuf) {
+        self.map.insert(blob.to_string(), Some(path));
+        self.store();
+    }
+
+    pub fn forget(&mut self, blob: &str) {
+        if self.map.remove(blob).flatten().is_some() {
+            self.store();
+        }
+    }
+
+    fn store(&mut self) {
+        // Files deleted since are not worth keeping.
+        self.map
+            .retain(|_, p| p.as_ref().is_none_or(|p| p.is_file()));
+        let saved: HashMap<&String, &PathBuf> = self
+            .map
+            .iter()
+            .filter_map(|(b, p)| Some((b, p.as_ref()?)))
+            .collect();
+        let Ok(bytes) = serde_json::to_vec(&saved) else {
+            return;
+        };
+        let tmp = self.file.with_extension("tmp");
+        if std::fs::write(&tmp, bytes).is_ok() {
+            let _ = std::fs::rename(&tmp, &self.file);
+        }
+    }
+}
+
 /// Opens the folder holding `path`, with the file selected where the
-/// computer allows it (Windows, Mac; elsewhere the folder opens).
+/// computer allows it (Windows, Mac, and Linux file managers that answer
+/// the common request for it: Files, Dolphin, Nemo, Caja, Thunar; with
+/// any other the folder opens).
 pub fn reveal(path: &Path) -> std::io::Result<()> {
     let mut command = if cfg!(windows) {
         let mut c = std::process::Command::new("explorer");
@@ -254,7 +323,16 @@ pub fn reveal(path: &Path) -> std::io::Result<()> {
         c.arg("-R").arg(path);
         c
     } else {
-        return crate::stickers::open_url(&path.parent().unwrap_or(path).to_string_lossy());
+        let (path, folder) = (
+            path.to_path_buf(),
+            path.parent().unwrap_or(path).to_path_buf(),
+        );
+        std::thread::spawn(move || {
+            if !show_items(&path) {
+                let _ = crate::stickers::open_url(&folder.to_string_lossy());
+            }
+        });
+        return Ok(());
     };
     let mut child = command
         .stdin(std::process::Stdio::null())
@@ -265,6 +343,70 @@ pub fn reveal(path: &Path) -> std::io::Result<()> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+#[cfg(unix)]
+/// Asks the file manager to show the file selected, over D-Bus
+/// (org.freedesktop.FileManager1.ShowItems), with the `dbus-send` or
+/// `gdbus` that desktops come with. False: nobody answered.
+fn show_items(path: &Path) -> bool {
+    let uri = file_uri(path);
+    let tries: [(&str, Vec<String>); 2] = [
+        (
+            "dbus-send",
+            vec![
+                "--session".into(),
+                "--print-reply".into(),
+                "--reply-timeout=3000".into(),
+                "--dest=org.freedesktop.FileManager1".into(),
+                "/org/freedesktop/FileManager1".into(),
+                "org.freedesktop.FileManager1.ShowItems".into(),
+                format!("array:string:{uri}"),
+                "string:".into(),
+            ],
+        ),
+        (
+            "gdbus",
+            vec![
+                "call".into(),
+                "--session".into(),
+                "--timeout=3".into(),
+                "--dest".into(),
+                "org.freedesktop.FileManager1".into(),
+                "--object-path".into(),
+                "/org/freedesktop/FileManager1".into(),
+                "--method".into(),
+                "org.freedesktop.FileManager1.ShowItems".into(),
+                format!("['{uri}']"),
+                "''".into(),
+            ],
+        ),
+    ];
+    tries.into_iter().any(|(program, args)| {
+        std::process::Command::new(program)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    })
+}
+
+/// `file:///…` with every byte that is not plainly safe written as %XX
+/// (spaces, accents, quotes, commas: none can break the request above).
+#[cfg(unix)]
+fn file_uri(path: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut uri = String::from("file://");
+    for &b in path.as_os_str().as_bytes() {
+        if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
+            uri.push(b as char);
+        } else {
+            uri.push_str(&format!("%{b:02X}"));
+        }
+    }
+    uri
 }
 
 /// Starts `program` on `path`. On a Mac an application is a folder that

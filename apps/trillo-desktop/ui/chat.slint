@@ -1015,7 +1015,19 @@ export component Bubble inherits Rectangle {
                                 spacing: 2px;
                                 horizontal-stretch: 1;
                                 Text { text: root.m.file-name; color: bubble.ink; font-weight: 600; font-size: 14px; overflow: elide; }
-                                Text { text: root.m.file-save == 2 ? root.m.file-where + " · Mostra nella cartella" : root.m.file-save == 1 ? "Scarico…" : root.m.file-info; color: bubble.soft; font-size: 11px; overflow: elide; }
+                                // Once saved, the line shows its folder like the
+                                // tick does (a click elsewhere on the bubble
+                                // would open or save it).
+                                Text {
+                                    text: root.m.file-save == 2 ? root.m.file-where + " · Mostra nella cartella" : root.m.file-save == 1 ? "Scarico…" : root.m.file-info;
+                                    color: bubble.soft;
+                                    font-size: 11px;
+                                    overflow: elide;
+                                    if root.m.file-save == 2: TouchArea {
+                                        mouse-cursor: MouseCursor.pointer;
+                                        clicked => { root.file-download(); }
+                                    }
+                                }
                             }
                             // Download without opening it: an arrow, a turning
                             // ring while it comes, a tick once it is there (a

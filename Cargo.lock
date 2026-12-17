@@ -9091,6 +9091,7 @@ dependencies = [
  "notify-rust",
  "pdf-extract",
  "qrcode",
+ "raw-window-handle",
  "rfd",
  "rustls",
  "serde",
@@ -9110,6 +9111,8 @@ dependencies = [
  "trillo-stickers",
  "trillo-update",
  "ureq",
+ "wayland-backend",
+ "wayland-client",
  "windows-sys 0.61.2",
  "winresource",
 ]

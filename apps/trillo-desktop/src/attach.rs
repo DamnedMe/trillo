@@ -160,8 +160,9 @@ pub fn detail(name: &str, size: u64) -> String {
 
 /// Where the mouse is over the window, in logical pixels. A drag from a
 /// folder does not move the mouse inside the window as far as the window
-/// can tell, so it is asked of the system (Windows only; elsewhere the
-/// selected chat gets the file).
+/// can tell, so it is asked of the system: Windows says where the cursor
+/// is, Wayland where the drag is (see `wayland_drop.rs`). Elsewhere (X11)
+/// it is not known and the selected chat gets the file.
 #[cfg(windows)]
 pub fn pointer(window: &slint::Window) -> Option<(f32, f32)> {
     use slint::winit_030::WinitWindowAccessor;
@@ -172,10 +173,12 @@ pub fn pointer(window: &slint::Window) -> Option<(f32, f32)> {
     if unsafe { GetCursorPos(&mut p) } == 0 {
         return None;
     }
+    // Slint's scale, not the system's: with the zoom (Ctrl + wheel) a
+    // logical pixel takes more physical ones.
+    let scale = window.scale_factor();
     window
         .with_winit_window(|w| {
             let origin = w.inner_position().ok()?;
-            let scale = w.scale_factor() as f32;
             Some((
                 (p.x - origin.x) as f32 / scale,
                 (p.y - origin.y) as f32 / scale,
@@ -184,7 +187,18 @@ pub fn pointer(window: &slint::Window) -> Option<(f32, f32)> {
         .flatten()
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub fn pointer(window: &slint::Window) -> Option<(f32, f32)> {
+    use slint::winit_030::WinitWindowAccessor;
+    let (x, y) = crate::wayland_drop::pointer()?;
+    // The surface counts in the system's logical pixels; Slint's are larger
+    // or smaller by the zoom.
+    let system = window.with_winit_window(|w| w.scale_factor())? as f32;
+    let zoom = system / window.scale_factor();
+    Some((x as f32 * zoom, y as f32 * zoom))
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub fn pointer(_window: &slint::Window) -> Option<(f32, f32)> {
     None
 }
