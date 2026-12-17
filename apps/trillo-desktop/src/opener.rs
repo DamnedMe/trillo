@@ -167,8 +167,26 @@ pub fn copy_path(file: &FileRef) -> Option<PathBuf> {
     Some(folder().join(&file.blob).join(format!("{clean}.{ending}")))
 }
 
-/// Writes the copy (once) and hands it to `opener`.
-pub fn open(path: &Path, bytes: &[u8], opener: &Opener) -> std::io::Result<()> {
+/// Where the decrypted copy of `file` goes when it is copied to the
+/// clipboard ("Copia" on a photo, video or file): a folder named by the
+/// server's id, holding the file under the name it was sent with, so that
+/// it is pasted with that name. `None` when the id could lead elsewhere.
+pub fn clip_path(file: &FileRef) -> Option<PathBuf> {
+    let id_ok = (1..=96).contains(&file.blob.len())
+        && file
+            .blob
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    id_ok.then(|| {
+        folder()
+            .join("copiati")
+            .join(&file.blob)
+            .join(safe_name(&file.name))
+    })
+}
+
+/// Writes `bytes` at `path` once: a file already there stays as it is.
+pub fn write_once(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -177,6 +195,12 @@ pub fn open(path: &Path, bytes: &[u8], opener: &Opener) -> std::io::Result<()> {
         std::fs::write(&draft, bytes)?;
         std::fs::rename(&draft, path)?;
     }
+    Ok(())
+}
+
+/// Writes the copy (once) and hands it to `opener`.
+pub fn open(path: &Path, bytes: &[u8], opener: &Opener) -> std::io::Result<()> {
+    write_once(path, bytes)?;
     match opener {
         Opener::Program(program) => run(program, path),
         _ => crate::stickers::open_url(&path.to_string_lossy()),
@@ -358,6 +382,22 @@ mod tests {
                 .unwrap()
                 .ends_with("b1/documento.pdf")
         );
+    }
+
+    #[test]
+    fn the_copied_file_keeps_its_name_inside_its_own_folder() {
+        let p = clip_path(&file("Foto del 12.jpg", "b_123")).unwrap();
+        assert_eq!(
+            p,
+            folder()
+                .join("copiati")
+                .join("b_123")
+                .join("Foto del 12.jpg")
+        );
+        let p = clip_path(&file("../../x:y.mp4", "b1")).unwrap();
+        assert_eq!(p, folder().join("copiati").join("b1").join("x_y.mp4"));
+        assert!(clip_path(&file("a.png", "../x")).is_none());
+        assert!(clip_path(&file("a.png", "")).is_none());
     }
 
     #[test]

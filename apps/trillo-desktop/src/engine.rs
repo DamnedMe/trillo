@@ -130,6 +130,9 @@ pub enum Command {
         path: PathBuf,
         opener: crate::opener::Opener,
     },
+    /// Downloads a file, writes it where [`crate::opener::clip_path`] says
+    /// and puts it on the clipboard, as if copied from a folder.
+    CopyFile(trillo_core::content::FileRef),
     /// Downloads a video and opens it in the computer's player.
     PlayVideo(trillo_core::content::FileRef),
     /// Every file shared in a chat (answered with [`Event::Files`]).
@@ -713,6 +716,31 @@ impl Engine<'_> {
         }
     }
 
+    /// Puts a shared file on the clipboard (see [`Command::CopyFile`]).
+    fn copy_file(&mut self, file: &trillo_core::content::FileRef) -> Result<(), String> {
+        let path = crate::opener::clip_path(file)
+            .ok_or_else(|| format!("«{}» non si può copiare: salvalo", file.name))?;
+        if !path.is_file() {
+            let bytes = self
+                .client
+                .download(file)
+                .map_err(|e| format!("«{}» non scaricato: {e}", file.name))?;
+            crate::opener::write_once(&path, &bytes)
+                .map_err(|e| format!("«{}» non copiato: {e}", file.name))?;
+        }
+        arboard::Clipboard::new()
+            .and_then(|mut c| {
+                let _ = c.clear();
+                c.set().file_list(&[&path])
+            })
+            .map_err(|e| format!("Appunti non disponibili: {e}"))?;
+        (self.emit)(Event::Notice(format!(
+            "«{}» copiato: incollalo dove vuoi",
+            file.name
+        )));
+        Ok(())
+    }
+
     fn handle(&mut self, cmd: Command) {
         // A download changes nothing in the chats: no need to send them again.
         let changes = !matches!(
@@ -726,6 +754,7 @@ impl Engine<'_> {
                 | Command::LoadDocument(_)
                 | Command::Download(_)
                 | Command::OpenOutside { .. }
+                | Command::CopyFile(_)
                 | Command::PlayVideo(_)
                 | Command::Devices
                 | Command::LinkStart
@@ -868,6 +897,7 @@ impl Engine<'_> {
                         })
                     })
             }
+            Command::CopyFile(file) => self.copy_file(&file),
             Command::PlayVideo(file) => match crate::media::video_path(&file) {
                 None => Err("questo video non si può aprire qui: salvalo".into()),
                 Some(path) if path.is_file() => crate::media::play(&path, &[]).map_err(no_player),

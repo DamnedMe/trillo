@@ -28,7 +28,7 @@ export struct MessageMenu {
     forwardable: bool,
     // A sticker that is not among mine yet.
     keepable: bool,
-    // A file: "Scarica" and "Salva con nome".
+    // A file (photo, video, any file): "Copia", "Scarica", "Salva con nome".
     saveable: bool,
 }
 
@@ -1177,6 +1177,7 @@ export component MainWindow inherits Window {
     in property <image> viewer-picture;
     in property <string> viewer-note;
     callback viewer-close();
+    callback viewer-copy();
     callback viewer-save();
 
     callback search(string);
@@ -2255,7 +2256,8 @@ export component MainWindow inherits Window {
                     padding: 6px;
                     MenuRow { icon: Icons.reply; label: "Rispondi"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "reply"); root.msg-menu.id = ""; } }
                     if root.msg-menu.forwardable: MenuRow { icon: Icons.forward; label: "Inoltra"; clicked => { root.forwarding = root.msg-menu; root.msg-menu.id = ""; } }
-                    if root.msg-menu.copyable: MenuRow { icon: Icons.copy; label: "Copia il testo"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "copy"); root.msg-menu.id = ""; } }
+                    if root.msg-menu.saveable: MenuRow { icon: Icons.copy; label: "Copia"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "copy-file"); root.msg-menu.id = ""; } }
+                    if root.msg-menu.copyable: MenuRow { icon: Icons.copy; label: root.msg-menu.saveable ? "Copia la didascalia" : "Copia il testo"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "copy"); root.msg-menu.id = ""; } }
                     if root.msg-menu.editable: MenuRow { icon: Icons.pencil; label: "Modifica"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "edit"); root.msg-menu.id = ""; } }
                     if root.msg-menu.saveable: MenuRow { icon: Icons.download; label: "Scarica"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "download"); root.msg-menu.id = ""; } }
                     if root.msg-menu.saveable: MenuRow { icon: Icons.download; label: "Salva con nome…"; clicked => { root.message-action(root.msg-menu.pane, root.msg-menu.id, "save"); root.msg-menu.id = ""; } }
@@ -2789,6 +2791,7 @@ export component MainWindow inherits Window {
                 spacing: 8px;
                 Text { text: root.viewer-title; color: #FFFFFF; font-size: 14px; font-weight: 600; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                 for b in [
+                    { id: "copy", icon: Icons.copy, label: "Copia" },
                     { id: "save", icon: Icons.download, label: "Salva" },
                     { id: "close", icon: Icons.close, label: "Chiudi" },
                 ]: Rectangle {
@@ -2803,7 +2806,7 @@ export component MainWindow inherits Window {
                     vb := TouchArea {
                         mouse-cursor: MouseCursor.pointer;
                         clicked => {
-                            if (b.id == "save") { root.viewer-save(); } else { root.viewer-close(); }
+                            if (b.id == "copy") { root.viewer-copy(); } else if (b.id == "save") { root.viewer-save(); } else { root.viewer-close(); }
                         }
                     }
                 }
