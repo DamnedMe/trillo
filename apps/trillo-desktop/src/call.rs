@@ -471,6 +471,10 @@ fn make_sink(generation: u64) -> EventSink {
                 });
             }
         }
+        CallEvent::Traffic { bytes, seconds } => {
+            let _ =
+                slint::invoke_from_event_loop(move || crate::chat::call_traffic(bytes, seconds));
+        }
         other => {
             let _ = slint::invoke_from_event_loop(move || {
                 with_current_call(generation, |call| call.apply(other));
@@ -612,7 +616,8 @@ impl UiCall {
                 window.set_end_reason(reason.into());
                 window.set_ended(true);
             }
-            CallEvent::Video(_) => {}
+            // Handled in `make_sink`, even after the window is gone.
+            CallEvent::Traffic { .. } | CallEvent::Video(_) => {}
         }
         self.refresh();
     }

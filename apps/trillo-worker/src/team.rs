@@ -12,6 +12,7 @@
 mod preview;
 mod push;
 mod updates;
+mod usage;
 
 use sha2::{Digest, Sha256};
 use trillo_protocol::Presence;
@@ -112,7 +113,7 @@ impl Team {
 
     fn migrate(&self) -> Result<()> {
         let sql = self.sql();
-        let all = [SCHEMA, updates::SCHEMA, push::SCHEMA].concat();
+        let all = [SCHEMA, updates::SCHEMA, push::SCHEMA, usage::SCHEMA].concat();
         for stmt in all.split(';').map(str::trim).filter(|s| !s.is_empty()) {
             sql.exec(stmt, None)?;
         }
@@ -159,6 +160,14 @@ impl Team {
             // of this server, and a phone downloads it before it has an account.
             (Method::Get, ["api", "v1", "app"]) => return self.app_info(),
             (Method::Get, ["api", "v1", "app", "android"]) => return self.android_app(),
+            // Read by CI with the team code: no device of its own.
+            (Method::Get, ["api", "v1", "usage"]) => {
+                let secret = req
+                    .headers()
+                    .get(trillo_protocol::TEAM_SECRET_HEADER)?
+                    .unwrap_or_default();
+                return self.usage_totals(&secret);
+            }
             _ => {}
         }
 
@@ -212,6 +221,10 @@ impl Team {
             }
             (Method::Get, ["api", "v1", "chats"]) => ok_json(&self.my_chats(&caller)?),
             (Method::Post, ["api", "v1", "chats", chat, "call"]) => self.call_token(&caller, chat),
+            (Method::Post, ["api", "v1", "calls", "usage"]) => {
+                let report = json_body(&mut req).await?;
+                self.add_call_usage(report)
+            }
             (Method::Post, ["api", "v1", "chats", chat, "leave"]) => self.leave_chat(&caller, chat),
             (Method::Delete, ["api", "v1", "chats", chat]) => self.delete_chat(&caller, chat),
             (Method::Post, ["api", "v1", "me", "chats", chat]) => {

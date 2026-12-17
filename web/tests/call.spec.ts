@@ -115,11 +115,18 @@ test('a call that cannot reach the media server says so and rings nobody', async
   expect(broken).toEqual([]);
 });
 
-test('two phones call each other, encrypted, with video', async ({ browser, baseURL }) => {
+test('two phones call each other, encrypted, with video', async ({ browser, baseURL, request }) => {
   test.skip(!secret, 'TRILLO_TEST_SECRET non impostato');
   test.skip(!mediaServer, 'TRILLO_TEST_LIVEKIT non impostato: nessun server delle chiamate');
   test.setTimeout(300_000);
   const { anna, bruno, annaName, brunoName } = await pair(browser, baseURL!);
+  // The month's call traffic, as the daily check reads it.
+  const usage = async () => {
+    const res = await request.get('/api/v1/usage', { headers: { 'x-trillo-team-secret': secret! } });
+    expect(res.ok()).toBe(true);
+    return (await res.json()) as { call_bytes: number; call_seconds: number };
+  };
+  const before = await usage();
   const errors: string[] = [];
   for (const page of [anna, bruno]) {
     page.on('pageerror', (e) => errors.push(String(e)));
@@ -186,6 +193,14 @@ test('two phones call each other, encrypted, with video', async ({ browser, base
   await expect(brunoCall.getByText('Per ora ci sei solo tu')).toBeVisible({ timeout: 30_000 });
   await brunoCall.getByRole('button', { name: 'Esci dalla chiamata' }).click();
   await expect(brunoCall).toBeHidden();
+
+  // Both phones told the server what they received. The test camera and
+  // microphone send little in a short call (tens of kB): the check is that
+  // the count grows, not how much.
+  await expect
+    .poll(async () => (await usage()).call_bytes - before.call_bytes, { timeout: 30_000 })
+    .toBeGreaterThan(10_000);
+  expect((await usage()).call_seconds - before.call_seconds).toBeGreaterThan(0);
 
   // Nobody is in it any more: the chat says how long it went, with nothing to join.
   const over = bruno.locator('.bubble[data-kind="call"]').last();

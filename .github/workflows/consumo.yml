@@ -1,0 +1,43 @@
+# Once a day: how much of the free plans the team has used this month
+# (LiveKit Cloud's 50 GB and 5,000 minutes, Cloudflare's storage). Over a
+# threshold it opens an issue for the owner, once a month.
+name: Consumo dei piani gratuiti
+
+on:
+  schedule:
+    - cron: "17 6 * * *" # 07:17 in Italy in winter
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  controlla:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Leggi il consumo del mese
+        id: leggi
+        env:
+          TRILLO_SERVER: ${{ vars.TRILLO_SERVER_URL || 'https://trillo.damiantateo.workers.dev' }}
+          TRILLO_TEAM_SECRET: ${{ secrets.TRILLO_TEAM_SECRET }}
+          AVVISO: ${{ runner.temp }}/avviso.md
+        run: python3 tools/consumo/controlla.py
+      - name: Avvisa con una issue (una al mese)
+        if: steps.leggi.outputs.avviso == 'si'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AVVISO: ${{ runner.temp }}/avviso.md
+        run: |
+          month=$(date -u +%Y-%m)
+          title="Consumo $month: vicini al limite dei piani gratuiti"
+          open=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=all&per_page=100" \
+            --jq "[.[] | select(.title == \"$title\")] | length")
+          if [ "$open" = "0" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -F body=@"$AVVISO" \
+              -f "assignees[]=$GITHUB_REPOSITORY_OWNER"
+          else
+            echo "Issue di $month già aperta."
+          fi

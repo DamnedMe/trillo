@@ -237,6 +237,8 @@ export interface Commands {
   answer_event: { args: { chat: string; event: string; answer: Rsvp }; value: null };
   /** What it takes to enter the call of a chat (see `call/types.ts`). */
   join_call: { args: { chat: string }; value: { url: string; token: string; key: string } };
+  /** What this phone received in a call since the last report: added to the month's total. */
+  call_traffic: { args: { bytes: number; seconds: number }; value: null };
   /** Tells the chat that a call has started; answers the message's id. */
   announce_call: { args: { chat: string; video: boolean }; value: string };
   calls: { args: { limit?: number }; value: CallRecord[] };

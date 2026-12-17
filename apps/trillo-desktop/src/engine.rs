@@ -206,6 +206,11 @@ pub enum Command {
         /// The message that announced the call, when known.
         call: Option<String>,
     },
+    /// What this device received in a call (see `trillo_media::CallEvent::Traffic`).
+    CallTraffic {
+        bytes: u64,
+        seconds: u64,
+    },
     /// The days the calendar needs (answered with [`Event::Calendar`],
     /// again after every change).
     Calendar {
@@ -933,6 +938,12 @@ impl Engine<'_> {
                 };
                 if let Err(e) = self.client.send(&chat, left) {
                     tracing::warn!("uscita dalla chiamata non registrata: {e}");
+                }
+                Ok(())
+            }
+            Command::CallTraffic { bytes, seconds } => {
+                if let Err(e) = self.client.report_call_usage(bytes, seconds) {
+                    tracing::warn!("traffico della chiamata non registrato: {e}");
                 }
                 Ok(())
             }

@@ -259,6 +259,30 @@ impl Api {
         self.post(&chat_call_path(chat), &serde_json::json!({}))
     }
 
+    /// Adds what this device received in a call to the month's total.
+    pub fn report_call_usage(&self, report: &CallUsageReport) -> ApiResult<()> {
+        let body = encode(report)?;
+        self.authed(
+            Method::Post,
+            CALL_USAGE_PATH,
+            Some((JSON, &body)),
+            JSON_LIMIT,
+        )?;
+        Ok(())
+    }
+
+    /// This month's totals (proved with the team code, like [`Self::register`]).
+    pub fn usage_totals(&self, team_secret: &str) -> ApiResult<UsageTotals> {
+        let res = self.call(
+            Method::Get,
+            USAGE_PATH,
+            &[(TEAM_SECRET_HEADER, team_secret)],
+            None,
+            JSON_LIMIT,
+        )?;
+        decode(&res)
+    }
+
     /// Leaves a group (see [`chat_leave_path`]).
     pub fn leave_chat(&self, chat: &str) -> ApiResult<()> {
         self.authed(

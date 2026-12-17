@@ -950,3 +950,40 @@ fn chats_are_archived_left_and_deleted() {
     hugo.delete_for_me(&alfa).unwrap();
     assert!(find(&hugo, &alfa).is_none());
 }
+
+#[test]
+fn call_traffic_adds_up_for_the_month() {
+    let Some((url, secret)) = server() else {
+        eprintln!("TRILLO_TEST_SERVER non impostato: salto");
+        return;
+    };
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let anna = Client::register(dir.path(), &url, &secret, "Anna", "PC").unwrap();
+    let ci = trillo_core::api::Api::new(&url, None);
+    assert!(
+        ci.usage_totals("sbagliato").is_err(),
+        "the totals need the team code"
+    );
+    let before = ci.usage_totals(&secret).unwrap();
+    assert_eq!(before.month, trillo_protocol::api::usage_month(now_ms()));
+    assert!(before.storage_bytes > 0);
+
+    anna.report_call_usage(12_345_678, 60).unwrap();
+    anna.report_call_usage(1_000, 30).unwrap();
+    // A broken device cannot add more than the cap in one report.
+    let cap = trillo_protocol::api::MAX_USAGE_BYTES;
+    anna.report_call_usage(cap * 3, 0).unwrap();
+    let after = ci.usage_totals(&secret).unwrap();
+    assert_eq!(after.call_bytes - before.call_bytes, 12_346_678 + cap);
+    assert_eq!(after.call_seconds - before.call_seconds, 90);
+    // Only a device of the team may report.
+    assert!(
+        trillo_core::api::Api::new(&url, Some("nessuno".into()))
+            .report_call_usage(&trillo_protocol::api::CallUsageReport {
+                bytes: 1,
+                seconds: 1
+            })
+            .is_err()
+    );
+}
