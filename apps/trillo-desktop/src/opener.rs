@@ -302,6 +302,7 @@ mod tests {
             name: name.into(),
             size: 1,
             mime: String::new(),
+            deflate: false,
         }
     }
 

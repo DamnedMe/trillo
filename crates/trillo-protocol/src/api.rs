@@ -43,6 +43,16 @@ pub const SOCKET_TICKET_PATH: &str = "/api/v1/socket/ticket";
 pub const SOCKET_TICKET_LIFETIME_MS: i64 = 60 * 1000;
 /// `POST` raw encrypted bytes, `GET /api/v1/blobs/{id}` to download.
 pub const BLOBS_PATH: &str = "/api/v1/blobs";
+/// `POST` (signed in, no body): this device keeps a copy of every file it
+/// receives, so the server may let a file go once such devices have it.
+pub const FILES_KEEPER_PATH: &str = "/api/v1/files/keeper";
+/// How long a file sent in a chat stays on the server at most: `POST
+/// /api/v1/blobs?chat={id}`. Sooner, once every computer of the chat's
+/// members downloaded it. Without `chat` a file stays (photos, stickers).
+pub const FILE_LIFETIME_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+/// How long a file uploaded again for one device stays at most: `POST
+/// /api/v1/blobs?chat={id}&for={device}`.
+pub const RESENT_FILE_LIFETIME_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// A page read by the server for a phone: `?url=` the address (see [`PagePreview`]).
 pub const PREVIEW_PATH: &str = "/api/v1/preview";
 
@@ -143,6 +153,12 @@ pub const EVENTS_VERSION: u32 = 2;
 
 pub fn blob_path(blob: &str) -> String {
     format!("{BLOBS_PATH}/{blob}")
+}
+
+/// `POST` (signed in, `?chat={id}`): a file on the server is sent to one
+/// more chat (a forward). 404 when it is gone: upload it again.
+pub fn blob_share_path(blob: &str) -> String {
+    format!("{BLOBS_PATH}/{blob}/share")
 }
 
 /// `GET` (signed in, the account that opened it): a [`LinkState`].

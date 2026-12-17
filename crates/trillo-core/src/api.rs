@@ -332,6 +332,45 @@ impl Api {
         decode(&res)
     }
 
+    /// Uploads a file for the members of `chat`: the server lets it go
+    /// once their computers have it (see `FILE_LIFETIME_MS`). With `device`,
+    /// for that one device that asked for it again.
+    pub fn upload_blob_to(
+        &self,
+        bytes: &[u8],
+        chat: &str,
+        device: Option<&str>,
+    ) -> ApiResult<BlobUploaded> {
+        let mut path = format!("{BLOBS_PATH}?chat={}", query_value(chat));
+        if let Some(device) = device {
+            path.push_str(&format!("&for={}", query_value(device)));
+        }
+        let res = self.authed(
+            Method::Post,
+            &path,
+            Some(("application/octet-stream", bytes)),
+            JSON_LIMIT,
+        )?;
+        decode(&res)
+    }
+
+    /// A file already on the server goes to one more chat (a forward).
+    pub fn share_blob(&self, blob: &str, chat: &str) -> ApiResult<()> {
+        self.authed(
+            Method::Post,
+            &format!("{}?chat={}", blob_share_path(blob), query_value(chat)),
+            None,
+            JSON_LIMIT,
+        )?;
+        Ok(())
+    }
+
+    /// This device keeps a copy of every file it receives.
+    pub fn keep_files(&self) -> ApiResult<()> {
+        self.authed(Method::Post, FILES_KEEPER_PATH, None, JSON_LIMIT)?;
+        Ok(())
+    }
+
     pub fn download_blob(&self, blob: &str) -> ApiResult<Vec<u8>> {
         self.authed(Method::Get, &blob_path(blob), None, MAX_BLOB_SIZE + 1024)
     }
@@ -405,6 +444,18 @@ impl Api {
             message,
         })
     }
+}
+
+/// A value for a query string: ids are letters, digits, `_` and `-`, and
+/// anything else is escaped.
+fn query_value(value: &str) -> String {
+    value
+        .bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'-' | b'.' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 fn encode<B: Serialize>(body: &B) -> ApiResult<Vec<u8>> {

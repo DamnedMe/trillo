@@ -74,6 +74,11 @@ pub struct Settings {
     /// Agenti), with the secret they connect with.
     #[serde(default)]
     pub agenti: trillo_mcp::Policy,
+    /// The folder where Trillo writes, each month, an archive of the files
+    /// of this person's chats, still encrypted (empty: no backup). A
+    /// folder of Google Drive, OneDrive or MEGA puts it in the cloud too.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub backup_dir: String,
 }
 
 fn hundred() -> i32 {
@@ -89,6 +94,11 @@ fn default_room() -> String {
 }
 
 impl Settings {
+    /// The folder of the monthly backup of files, if one was chosen.
+    pub fn backup_folder(&self) -> Option<PathBuf> {
+        (!self.backup_dir.trim().is_empty()).then(|| self.backup_dir.trim().into())
+    }
+
     /// Empty fields, with the name taken from the operating system.
     pub fn first_start(dark: bool) -> Self {
         Self {
@@ -111,6 +121,7 @@ impl Settings {
             keep_running: true,
             tray_told: false,
             agenti: trillo_mcp::Policy::default(),
+            backup_dir: String::new(),
         }
     }
 
@@ -257,6 +268,7 @@ mod tests {
                 chosen: vec!["c1".into()],
                 ..trillo_mcp::Policy::default()
             },
+            backup_dir: "/home/luca/Google Drive/Trillo".into(),
         }
     }
 

@@ -987,3 +987,114 @@ fn call_traffic_adds_up_for_the_month() {
             .is_err()
     );
 }
+
+/// "Consegna e cancella": a file goes from the server once the computers
+/// of the chat downloaded it; who then lacks it asks the chat, and the
+/// sender's computer uploads it again. Needs the server started with
+/// `TRILLO_FILE_GRACE_MS=1000` (a second instead of an hour).
+#[test]
+fn files_go_once_delivered_and_come_back_when_asked() {
+    let Some((url, secret)) = server() else {
+        eprintln!("TRILLO_TEST_SERVER non impostato: salto");
+        return;
+    };
+    if std::env::var("TRILLO_TEST_FILE_GRACE").is_err() {
+        eprintln!("TRILLO_TEST_FILE_GRACE non impostato: salto");
+        return;
+    }
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    use trillo_core::files::Keep;
+    let dirs: Vec<_> = (0..3).map(|_| tempfile::tempdir().unwrap()).collect();
+    let mut anna = Client::register(dirs[0].path(), &url, &secret, "Anna", "PC").unwrap();
+    let mut bruno = Client::register(dirs[1].path(), &url, &secret, "Bruno", "PC").unwrap();
+    let mut carla = Client::register(dirs[2].path(), &url, &secret, "Carla", "PC").unwrap();
+    let keeps: Vec<Keep> = dirs
+        .iter()
+        .map(|d| Keep::new(d.path().join("file")).unwrap())
+        .collect();
+    anna.keep_files(keeps[0].clone()).unwrap();
+    bruno.keep_files(keeps[1].clone()).unwrap();
+    carla.keep_files(keeps[2].clone()).unwrap();
+    for c in [&mut anna, &mut bruno, &mut carla] {
+        c.sync().unwrap();
+    }
+
+    let direct = anna.open_direct(bruno.me()).unwrap();
+    let csv = "data;cliente;ore\n2026-12-17;Rossi;3\n".repeat(2000);
+    let file = anna
+        .upload_to(&direct, "ore.csv", "text/csv", csv.as_bytes())
+        .unwrap();
+    assert!(file.deflate, "a table is squeezed");
+    anna.send(
+        &direct,
+        Body::File {
+            file: file.clone(),
+            caption: String::new(),
+            forwarded_from: None,
+        },
+    )
+    .unwrap();
+    assert!(keeps[0].has(&file.blob), "the sender keeps its copy");
+
+    // Bruno's computer downloads it in the background.
+    bruno.sync().unwrap();
+    assert_eq!(
+        bruno.missing_files(10).unwrap(),
+        vec![(file.blob.clone(), file.blob.clone())]
+    );
+    assert_eq!(bruno.download(&file).unwrap(), csv.as_bytes());
+    assert!(keeps[1].has(&file.blob));
+    assert!(bruno.missing_files(10).unwrap().is_empty());
+
+    // Delivered to every computer: after the grace it is gone.
+    std::thread::sleep(Duration::from_millis(2500));
+    anna.upload_to(&direct, "altro.txt", "text/plain", b"spazzino")
+        .unwrap();
+    let status = carla.api().download_blob(&file.blob).unwrap_err().status();
+    assert_eq!(status, Some(404));
+
+    // Bruno loses his copy; asking, Anna's computer sends it again.
+    std::fs::remove_file(dirs[1].path().join("file").join(&file.blob)).unwrap();
+    let err = bruno.download(&file).unwrap_err().to_string();
+    assert!(err.contains("non è più sul server"), "{err}");
+    anna.sync().unwrap();
+    bruno.sync().unwrap();
+    assert_eq!(bruno.download(&file).unwrap(), csv.as_bytes());
+    // Asked once: not again at once.
+    assert!(!bruno.ask_for_file(&file.blob).unwrap());
+
+    // A forward of the gone file goes up again from Anna's copy.
+    let to_carla = anna.open_direct(carla.me()).unwrap();
+    anna.send(
+        &to_carla,
+        Body::File {
+            file: file.clone(),
+            caption: String::new(),
+            forwarded_from: Some("Anna".into()),
+        },
+    )
+    .unwrap();
+    carla.sync().unwrap();
+    let got = carla
+        .messages(&to_carla, None, 10)
+        .unwrap()
+        .into_iter()
+        .find_map(|m| match m.content.body {
+            Body::File { file, .. } => Some(file),
+            _ => None,
+        })
+        .unwrap();
+    assert_ne!(got.blob, file.blob, "uploaded again");
+    assert_eq!(carla.download(&got).unwrap(), csv.as_bytes());
+
+    // Nothing about asking shows in the chats.
+    for m in bruno.messages(&direct, None, 50).unwrap() {
+        assert!(
+            !matches!(
+                m.content.body,
+                Body::FileWanted { .. } | Body::FileAgain { .. }
+            ),
+            "{m:?}"
+        );
+    }
+}

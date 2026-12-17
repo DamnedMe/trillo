@@ -70,6 +70,14 @@ CREATE TABLE IF NOT EXISTS call_legs (
   joined INTEGER NOT NULL, left_at INTEGER NOT NULL,
   PRIMARY KEY (chat_id, call_id, user_id, joined)
 );
+CREATE TABLE IF NOT EXISTS files (
+  blob TEXT PRIMARY KEY, chat_id TEXT NOT NULL, sender TEXT NOT NULL,
+  at INTEGER NOT NULL, file TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS file_moves (blob TEXT PRIMARY KEY, again TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS file_asks (
+  blob TEXT PRIMARY KEY, at INTEGER NOT NULL, times INTEGER NOT NULL
+);
 ";
 
 /// The note that remembers someone's last trillo in a chat.
@@ -948,6 +956,15 @@ impl Store {
                         ],
                     )?;
                 }
+                Ok(false)
+            }
+            // Between devices, about files: never a bubble.
+            Body::FileWanted { .. } => Ok(false),
+            Body::FileAgain { blob, again } => {
+                self.db.execute(
+                    "INSERT OR REPLACE INTO file_moves (blob, again) VALUES (?1, ?2)",
+                    [blob, again],
+                )?;
                 Ok(false)
             }
             Body::Read { up_to } => {
@@ -1841,6 +1858,7 @@ mod tests {
                     name: name.into(),
                     size: 10,
                     mime: String::new(),
+                    deflate: false,
                 },
                 caption: String::new(),
                 forwarded_from: None,

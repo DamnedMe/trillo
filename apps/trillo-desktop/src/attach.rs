@@ -61,6 +61,14 @@ pub fn refusal(path: &Path) -> Result<u64, String> {
     }
 }
 
+/// Whether a file is refused only for being over what Trillo sends.
+pub fn too_big(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > MAX_SIZE)
+}
+
+/// Where files too big for Trillo go (free, no account, up to 50 GB).
+pub const SWISS_TRANSFER: &str = "https://www.swisstransfer.com/";
+
 pub fn display_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())

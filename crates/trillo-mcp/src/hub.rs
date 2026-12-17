@@ -120,7 +120,7 @@ impl Draft {
                 }
                 for p in pictures {
                     let file = client
-                        .upload(&p.name, &p.mime, &p.bytes)
+                        .upload_to(chat, &p.name, &p.mime, &p.bytes)
                         .map_err(|e| format!("immagine non inviata: {e}"))?;
                     let id = sent(client.send(
                         chat,

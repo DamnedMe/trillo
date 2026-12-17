@@ -682,7 +682,7 @@ impl Engine {
                 } else {
                     name
                 };
-                let file = client.upload(&name, &mime, data)?;
+                let file = client.upload_to(&chat, &name, &mime, data)?;
                 let body = Body::File {
                     file,
                     caption,
@@ -703,7 +703,9 @@ impl Engine {
                 let image = if data.is_empty() {
                     None
                 } else {
-                    client.upload("anteprima.jpg", "image/jpeg", data).ok()
+                    client
+                        .upload_to(&chat, "anteprima.jpg", "image/jpeg", data)
+                        .ok()
                 };
                 let body = Body::Text {
                     text,
@@ -739,8 +741,12 @@ impl Engine {
                 }
                 let waveform = voice::waveform(&pcm, voice::WAVEFORM_BARS);
                 // The same name and kind the desktop gives its own.
-                let file =
-                    client.upload("vocale.trv", "audio/x-trillo-voice", &voice::encode(&pcm))?;
+                let file = client.upload_to(
+                    &chat,
+                    "vocale.trv",
+                    "audio/x-trillo-voice",
+                    &voice::encode(&pcm),
+                )?;
                 let body = Body::Voice {
                     file,
                     duration_ms,

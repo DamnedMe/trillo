@@ -194,12 +194,13 @@ jobs:
           export TRILLO_UPDATE_SECRET=prova-ci-aggiornamenti-0123456789
           npx --yes wrangler@4 dev --port 8787 --var "TRILLO_UPDATE_PUBKEY:$(release pubkey)" \
             --var "TRILLO_APK_FINGERPRINT:$(release apk-fingerprint)" \
-            --var "LIVEKIT_URL:ws://127.0.0.1:7880" --var "TRILLO_PUSH_LOCAL:1" > wrangler.log 2>&1 &
+            --var "LIVEKIT_URL:ws://127.0.0.1:7880" --var "TRILLO_PUSH_LOCAL:1" \
+            --var "TRILLO_FILE_GRACE_MS:1000" > wrangler.log 2>&1 &
           for i in $(seq 1 90); do curl -sf http://127.0.0.1:8787/health && break; sleep 2; done
           # The server vouches for the Android app, and has none to hand out yet.
           curl -sf http://127.0.0.1:8787/.well-known/assetlinks.json | grep -q '"app.trillo.android"'
           curl -sf http://127.0.0.1:8787/api/v1/app | grep -q '"android":null'
-          TRILLO_TEST_SERVER=http://127.0.0.1:8787 TRILLO_TEST_SECRET=prova-ci \
+          TRILLO_TEST_SERVER=http://127.0.0.1:8787 TRILLO_TEST_SECRET=prova-ci TRILLO_TEST_FILE_GRACE=1 \
             cargo test -p trillo-core --test server -- --nocapture || { cat wrangler.log; exit 1; }
           # An AI agent through the MCP server: reads, searches, writes with review.
           TRILLO_TEST_SERVER=http://127.0.0.1:8787 TRILLO_TEST_SECRET=prova-ci \

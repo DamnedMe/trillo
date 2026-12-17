@@ -6,6 +6,8 @@ import type { FileRef } from './engine/protocol';
 
 /** The largest file the server takes (`MAX_BLOB_SIZE` in trillo-protocol). */
 export const LARGEST_FILE = 50 * 1024 * 1024 - 64;
+/** Where files too big for Trillo go (free, no account, up to 50 GB). */
+export const SWISS_TRANSFER = 'https://www.swisstransfer.com/';
 /** Pictures up to this size show by themselves; larger ones wait for a tap. */
 export const LARGEST_SHOWN = 12 * 1024 * 1024;
 

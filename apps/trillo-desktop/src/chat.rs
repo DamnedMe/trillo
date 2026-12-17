@@ -426,6 +426,7 @@ fn connect() {
             name: ui.settings.name.clone(),
             device_name: settings::device_name(),
             agent: Some(ui.agents.hub.clone()),
+            backup: ui.settings.backup_folder(),
         }
     }) else {
         return;
@@ -570,6 +571,12 @@ fn wire(w: &MainWindow) {
     });
     w.on_open_chat(|id, side| {
         with_ui(|ui| ui.open_chat(id.as_str(), side));
+    });
+    w.on_swiss_transfer(|| {
+        if let Err(e) = crate::stickers::open_url(attach::SWISS_TRANSFER) {
+            tracing::warn!("SwissTransfer non aperto: {e}");
+            with_ui(|ui| ui.toast("Il browser non si è aperto: vai su swisstransfer.com"));
+        }
     });
     w.on_chat_menu(|id, action| {
         with_ui(|ui| ui.chat_menu(id.as_str(), action.as_str()));
@@ -1102,6 +1109,20 @@ fn wire_settings(w: &MainWindow) {
     };
     g.set_notifications(choices(&trillo_media::tones::NOTIFICATIONS));
     g.set_ringtones(choices(&trillo_media::tones::RINGTONES));
+    g.on_pick_backup(|| {
+        let start = with_ui(|ui| ui.settings.backup_folder()).flatten();
+        let dialog = rfd::FileDialog::new().set_title("Cartella del backup dei file");
+        let dialog = match start.or_else(dirs::home_dir) {
+            Some(dir) => dialog.set_directory(dir),
+            None => dialog,
+        };
+        if let Some(folder) = dialog.pick_folder() {
+            with_ui(|ui| ui.set_backup(Some(folder)));
+        }
+    });
+    g.on_stop_backup(|| {
+        with_ui(|ui| ui.set_backup(None));
+    });
     g.on_pick_opener(|id, how| {
         let Some(class) = opener::Class::from_id(&id) else {
             return;
@@ -2277,9 +2298,14 @@ impl Ui {
     fn stage_paths(&mut self, chat: &str, paths: Vec<std::path::PathBuf>) {
         let scale = self.window.window().scale_factor();
         let mut refused = vec![];
+        let mut too_big = None;
         for path in paths {
             let size = match attach::refusal(&path) {
                 Ok(size) => size,
+                Err(_) if attach::too_big(&path) => {
+                    too_big.get_or_insert_with(|| attach::display_name(&path));
+                    continue;
+                }
                 Err(why) => {
                     refused.push(why);
                     continue;
@@ -2295,6 +2321,10 @@ impl Ui {
                     }
                 });
             }
+        }
+        if let Some(name) = too_big {
+            // Offered SwissTransfer instead (see main.slint).
+            self.window.set_too_big(name.into());
         }
         if let Some(first) = refused.first() {
             self.toast(&match refused.len() {
@@ -3769,6 +3799,9 @@ impl Ui {
         self.window
             .global::<Opz>()
             .set_openers(ModelRc::new(VecModel::from(rows)));
+        self.window
+            .global::<Opz>()
+            .set_backup_folder(self.settings.backup_dir.clone().into());
     }
 
     /// Hands `file` to another program, or says why it cannot be.
@@ -3788,6 +3821,22 @@ impl Ui {
                 );
                 save_dialog(file);
             }
+        }
+    }
+
+    /// The folder of the monthly backup of files, chosen or taken away.
+    fn set_backup(&mut self, folder: Option<std::path::PathBuf>) {
+        self.settings.backup_dir = folder
+            .as_ref()
+            .map(|f| f.display().to_string())
+            .unwrap_or_default();
+        self.save_settings();
+        self.window
+            .global::<Opz>()
+            .set_backup_folder(self.settings.backup_dir.clone().into());
+        self.command(Command::Backup(folder));
+        if !self.settings.backup_dir.is_empty() {
+            self.toast("Backup attivo: i mesi finiti arrivano tra poco, gli altri a fine mese.");
         }
     }
 

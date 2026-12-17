@@ -54,6 +54,8 @@ export interface Chat {
 /** Where a file is and how to open it: given back to the engine as it came. */
 export interface FileRef {
   blob: string;
+  /** Squeezed before encryption: the engine undoes it. */
+  deflate?: boolean;
   key: string;
   name: string;
   size: number;
