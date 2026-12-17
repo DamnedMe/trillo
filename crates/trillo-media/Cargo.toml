@@ -14,8 +14,9 @@ camera = ["dep:nokhwa", "dep:zune-jpeg", "dep:zune-core", "dep:windows"]
 # Real calls through a LiveKit server. Needs the prebuilt libwebrtc, which is
 # downloaded by the build script; on Linux it needs clang 21 or newer.
 livekit = ["dep:livekit", "dep:tokio", "dep:futures-util"]
-# Microphone and speakers outside calls: voice messages, the trillo sound.
-sound = ["dep:cpal"]
+# Microphone and speakers outside calls: voice messages, the trillo sound,
+# videos played inside Trillo (Media Foundation on Windows, ffmpeg on Linux).
+sound = ["dep:cpal", "dep:windows"]
 
 [build-dependencies]
 pkg-config = "0.3"
@@ -38,4 +39,6 @@ windows = { version = "0.62", optional = true, features = [
     "Win32_Foundation",
     "Win32_Media_MediaFoundation",
     "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
 ] }

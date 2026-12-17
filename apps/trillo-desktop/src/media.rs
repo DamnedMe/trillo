@@ -9,13 +9,14 @@
 //! rest stays a file. A photo that cannot be read goes back to being a file
 //! too.
 //!
-//! A video cannot be played inside the window without a video decoder,
-//! which would weigh more than the whole app: it shows as a tile with a
-//! play button and opens in the computer's own player. Its decrypted copy
-//! goes to a folder of Trillo's own in the temporary files, emptied every
-//! time the app starts, and it is always named by the server's id with an
-//! extension from a short list of video formats: whatever its sender called
-//! it, nothing but a video player is ever asked to open it.
+//! A video shows as a tile with a play button; a click plays it in the
+//! same large view, inside Trillo (`trillo_media::video`: the computer's
+//! own decoders, nothing added to the app). Only a video the computer
+//! cannot read there goes to its own player. Its decrypted copy goes to a
+//! folder of Trillo's own in the temporary files, emptied every time the
+//! app starts, and it is always named by the server's id with an extension
+//! from a short list of video formats: whatever its sender called it,
+//! nothing but a video reader is ever asked to open it.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Cursor;
@@ -479,8 +480,8 @@ impl Media {
     }
 }
 
-/// Writes a downloaded video where the player can open it, and opens it.
-pub fn play(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+/// Writes a downloaded video where the player can read it.
+pub fn write_video(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -489,6 +490,12 @@ pub fn play(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
         std::fs::write(&draft, bytes)?;
         std::fs::rename(&draft, path)?;
     }
+    Ok(())
+}
+
+/// Opens a video already written in the computer's own player (for the
+/// videos Trillo cannot read itself).
+pub fn play_outside(path: &std::path::Path) -> std::io::Result<()> {
     crate::stickers::open_url(&path.to_string_lossy())
 }
 

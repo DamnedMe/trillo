@@ -111,8 +111,13 @@ struct Ui {
     stickers: Stickers,
     /// Photos and videos shown in the chats.
     media: Media,
-    /// The photo open large over the window.
+    /// The photo or video open large over the window.
     viewing: Option<FileRef>,
+    /// The video playing in that view.
+    watch: crate::video::Watch,
+    /// When that view opened: the clicks of a quick double or triple click
+    /// that opened it land on it, and must not close it at once.
+    viewer_since: std::time::Instant,
     /// The document read over the window.
     docs: Documents,
     /// Files downloaded with the arrow on their bubble: on the way, or
@@ -269,6 +274,9 @@ pub fn open(settings: Settings, visible: bool) -> anyhow::Result<()> {
         |loaded| post(move |ui| ui.sticker_loaded(loaded)),
     );
     let media = Media::new(&window, |loaded| post(move |ui| ui.photo_loaded(loaded)));
+    let watch = crate::video::Watch::new(window.as_weak(), || {
+        with_ui(Ui::video_tick);
+    });
     let docs = Documents::new(&window, |ready| post(move |ui| ui.docs.ready(ready)));
     let voice = Voice::new(&window);
     let agents = agents::Agents::new(&window, settings.agenti.clone());
@@ -325,6 +333,8 @@ pub fn open(settings: Settings, visible: bool) -> anyhow::Result<()> {
             docs,
             saves: opener::Saved::load(settings::data_dir().join("scaricati.json")),
             viewing: None,
+            watch,
+            viewer_since: std::time::Instant::now(),
             link_timer: slint::Timer::default(),
             link_expires: 0,
             link_address: String::new(),
@@ -700,9 +710,25 @@ fn wire(w: &MainWindow) {
     });
     w.on_viewer_close(|| {
         with_ui(|ui| {
+            if ui.viewer_since.elapsed() < crate::video::SETTLE {
+                return;
+            }
             ui.viewing = None;
+            ui.watch.closed();
             ui.media.closed();
         });
+    });
+    w.on_viewer_toggle(|| {
+        with_ui(|ui| ui.watch.toggle());
+    });
+    w.on_viewer_seek(|at| {
+        with_ui(|ui| ui.watch.seek(at));
+    });
+    w.on_viewer_skip(|by| {
+        with_ui(|ui| ui.watch.skip(by));
+    });
+    w.on_viewer_mute(|| {
+        with_ui(|ui| ui.watch.mute());
     });
     {
         let d = w.global::<Doc>();
@@ -1772,6 +1798,12 @@ impl Ui {
             Event::Sticker { blob, png } => self.stickers.downloaded(&blob, png),
             Event::ChatPhoto { blob, bytes } => self.media.downloaded(&blob, bytes),
             Event::Document { blob, bytes } => self.docs.downloaded(&blob, bytes),
+            Event::Video { blob, path } => {
+                if let Some(note) = self.watch.ready(&blob, path) {
+                    self.viewing = None;
+                    self.toast(&note);
+                }
+            }
             Event::Downloaded { blob, saved } => self.downloaded(&blob, saved),
             Event::Photo { avatar, pixels } => {
                 self.photos.insert(avatar, pixels.map(Image::from_rgba8));
@@ -1894,6 +1926,14 @@ impl Ui {
     fn zoom_again(&mut self) {
         let used = crate::zoom::apply(self.window.window(), self.settings.zoom);
         self.window.global::<Opz>().set_zoom(used);
+    }
+
+    /// Every few milliseconds while a video is open.
+    fn video_tick(&mut self) {
+        if let Some(note) = self.watch.tick() {
+            self.viewing = None;
+            self.toast(&note);
+        }
     }
 
     fn toast(&mut self, text: &str) {
@@ -3120,7 +3160,7 @@ impl Ui {
         });
     }
 
-    /// A click on a file: a photo opens large, a video in the player, a
+    /// A click on a file: a photo opens large, a video plays there, a
     /// PDF or a text file in the reader, any other file asks where to save
     /// it.
     fn file_clicked(&mut self, pane: usize, id: &str) {
@@ -3131,9 +3171,12 @@ impl Ui {
         self.open_file(file);
     }
 
-    /// A shared file clicked: a photo opens large, a video in the player, a
+    /// A shared file clicked: a photo opens large, a video plays there, a
     /// document in Trillo or in the program chosen for it.
     fn open_file(&mut self, file: FileRef) {
+        if self.viewing.is_none() {
+            self.viewer_since = std::time::Instant::now();
+        }
         match media::kind(&file) {
             media::Kind::Photo if !self.media.unreadable(&file.blob) => {
                 let title = format!("{} · {}", file.name, human_size(file.size));
@@ -3143,8 +3186,11 @@ impl Ui {
                 self.viewing = Some(file);
             }
             media::Kind::Video => {
-                self.toast("Apro il video…");
-                self.command(Command::PlayVideo(file));
+                let title = format!("{} · {}", file.name, human_size(file.size));
+                if self.watch.open(&file, &title) {
+                    self.command(Command::PlayVideo(file.clone()));
+                }
+                self.viewing = Some(file);
             }
             _ => {
                 let class = opener::Class::of(&file);

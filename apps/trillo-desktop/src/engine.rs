@@ -146,7 +146,8 @@ pub enum Command {
         file: trillo_core::content::FileRef,
         reply: std::sync::mpsc::Sender<Result<PathBuf, String>>,
     },
-    /// Downloads a video and opens it in the computer's player.
+    /// Downloads a video and writes its decrypted copy for the player
+    /// (answered by [`Event::Video`]).
     PlayVideo(trillo_core::content::FileRef),
     /// Every file shared in a chat (answered with [`Event::Files`]).
     Files(String),
@@ -359,6 +360,11 @@ pub enum Event {
     Downloaded {
         blob: String,
         saved: Result<PathBuf, String>,
+    },
+    /// A video ready to play: where its decrypted copy is, or why not.
+    Video {
+        blob: String,
+        path: Result<PathBuf, String>,
     },
     /// A document to read, downloaded and decrypted; `None` when it could
     /// not be had.
@@ -997,15 +1003,29 @@ impl Engine<'_> {
                 let _ = reply.send(self.clip_copy(&file));
                 Ok(())
             }
-            Command::PlayVideo(file) => match crate::media::video_path(&file) {
-                None => Err("questo video non si può aprire qui: salvalo".into()),
-                Some(path) if path.is_file() => crate::media::play(&path, &[]).map_err(no_player),
-                Some(path) => self
-                    .client
-                    .download(&file)
-                    .map_err(|e| format!("video non scaricato: {e}"))
-                    .and_then(|bytes| crate::media::play(&path, &bytes).map_err(no_player)),
-            },
+            Command::PlayVideo(file) => {
+                let path = match crate::media::video_path(&file) {
+                    None => Err("Questo video non si può aprire qui: salvalo".into()),
+                    Some(path) if path.is_file() => Ok(path),
+                    Some(path) => self
+                        .client
+                        .download(&file)
+                        .map_err(|e| format!("Video non scaricato: {e}"))
+                        .and_then(|bytes| {
+                            crate::media::write_video(&path, &bytes)
+                                .map(|()| path)
+                                .map_err(|e| {
+                                    tracing::warn!("video non scritto: {e}");
+                                    "Video non scritto sul disco".to_string()
+                                })
+                        }),
+                };
+                (self.emit)(Event::Video {
+                    blob: file.blob,
+                    path,
+                });
+                Ok(())
+            }
             Command::Files(chat) => self
                 .client
                 .files(&chat)
@@ -1561,12 +1581,6 @@ impl Engine<'_> {
             agent.scan(self.client);
         }
     }
-}
-
-/// Why a video did not open, for the person.
-fn no_player(e: std::io::Error) -> String {
-    tracing::warn!("video non aperto: {e}");
-    "Nessun programma ha aperto il video: salvalo con il clic destro".into()
 }
 
 /// A MIME type from the file name, for previews on the other side.
