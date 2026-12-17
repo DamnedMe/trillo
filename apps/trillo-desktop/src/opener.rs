@@ -345,7 +345,6 @@ pub fn reveal(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 /// Asks the file manager to show the file selected, over D-Bus
 /// (org.freedesktop.FileManager1.ShowItems), with the `dbus-send` or
 /// `gdbus` that desktops come with. False: nobody answered.
@@ -395,11 +394,17 @@ fn show_items(path: &Path) -> bool {
 
 /// `file:///…` with every byte that is not plainly safe written as %XX
 /// (spaces, accents, quotes, commas: none can break the request above).
-#[cfg(unix)]
 fn file_uri(path: &Path) -> String {
-    use std::os::unix::ffi::OsStrExt;
+    #[cfg(unix)]
+    let bytes = {
+        use std::os::unix::ffi::OsStrExt;
+        path.as_os_str().as_bytes().to_vec()
+    };
+    // Only Linux asks for it; elsewhere it just has to compile.
+    #[cfg(not(unix))]
+    let bytes = path.to_string_lossy().into_owned().into_bytes();
     let mut uri = String::from("file://");
-    for &b in path.as_os_str().as_bytes() {
+    for b in bytes {
         if b.is_ascii_alphanumeric() || b"/-._~".contains(&b) {
             uri.push(b as char);
         } else {
