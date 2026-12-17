@@ -503,6 +503,7 @@ mod tests {
             name: "x.exe".into(),
             size: 3,
             mime: mime.into(),
+            deflate: false,
         }
     }
 

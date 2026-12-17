@@ -62,6 +62,14 @@ impl std::fmt::Debug for AgentJob {
 /// What the window asks for.
 #[derive(Debug)]
 pub enum Command {
+    /// The folder of the monthly backup of files (`None`: no backup).
+    Backup(Option<PathBuf>),
+    /// A round of background downloads ended (see [`Engine::keep_files`]):
+    /// the files gone from the server, and whether more wait.
+    FilesKept {
+        gone: Vec<String>,
+        more: bool,
+    },
     /// The set of chats on screen changed (up to four side by side).
     Show(Vec<String>),
     /// Mark a chat read (it is on screen and the window has focus).
@@ -410,7 +418,14 @@ pub struct Start {
     pub device_name: String,
     /// The agents' server, told of news after every change.
     pub agent: Option<std::sync::Arc<trillo_mcp::Hub>>,
+    /// The folder of the monthly backup of files, if one was chosen.
+    pub backup: Option<PathBuf>,
 }
+
+/// Files downloaded in the background per round.
+const KEEP_BATCH: usize = 25;
+/// How often the backup folder is brought up to date, at most.
+const BACKUP_EVERY: Duration = Duration::from_secs(3600);
 
 /// Starts the engine. `emit` is called on the engine thread.
 pub fn spawn(start: Start, emit: impl Fn(Event) + Send + 'static) -> Sender<Command> {
@@ -461,6 +476,19 @@ fn run(start: Start, rx: Receiver<Command>, tx: Sender<Command>, emit: &dyn Fn(E
         let _ = update_tx.send(Command::UpdateStatus(status));
     });
 
+    // Every file sent or received is kept here too: the server lets it
+    // go once the computers of the chat have it.
+    match trillo_core::files::Keep::new(start.data_dir.join("file")) {
+        Ok(keep) => {
+            keep.set_backup(start.backup.clone());
+            if let Err(e) = client.keep_files(keep) {
+                tracing::warn!("copia dei file non attivata: {e}");
+            }
+        }
+        Err(e) => tracing::warn!("cartella dei file non creata: {e}"),
+    }
+    let files_tx = tx.clone();
+
     let _live = Live::start(
         client.api().socket_url(),
         client.account().token.clone(),
@@ -484,6 +512,9 @@ fn run(start: Start, rx: Receiver<Command>, tx: Sender<Command>, emit: &dyn Fn(E
         },
         calls: true,
         agent: start.agent.clone(),
+        files_tx,
+        keeping: false,
+        backed_up: None,
     };
     // Start from the local archive, then catch up.
     if let Err(e) = engine.client.refresh_users() {
@@ -493,6 +524,7 @@ fn run(start: Start, rx: Receiver<Command>, tx: Sender<Command>, emit: &dyn Fn(E
     engine.publish(true);
     engine.sync();
     engine.team();
+    engine.keep_files();
 
     while let Ok(cmd) = rx.recv() {
         if matches!(cmd, Command::Quit) {
@@ -529,6 +561,12 @@ struct Engine<'a> {
     /// The call history changed since it was last sent.
     calls: bool,
     agent: Option<std::sync::Arc<trillo_mcp::Hub>>,
+    /// Brings back the end of each round of background downloads.
+    files_tx: Sender<Command>,
+    /// A round of background downloads is going on.
+    keeping: bool,
+    /// When the backup folder was last brought up to date.
+    backed_up: Option<Instant>,
 }
 
 const DAY_MS: i64 = 24 * 3600 * 1000;
@@ -582,6 +620,7 @@ impl Engine<'_> {
                 if users {
                     self.team();
                 }
+                self.keep_files();
             }
             Err(e) => {
                 tracing::warn!("sincronizzazione non riuscita: {e}");
@@ -591,6 +630,78 @@ impl Engine<'_> {
                 }
             }
         }
+    }
+
+    /// Downloads, on a thread of its own, the files this computer does
+    /// not keep yet, then brings the backup folder up to date (at most
+    /// once an hour). One round at a time; the next one starts when it
+    /// ends with more to do, or after the next sync.
+    fn keep_files(&mut self) {
+        if self.keeping {
+            return;
+        }
+        let Some(keep) = self.client.kept().cloned() else {
+            return;
+        };
+        let todo = match self.client.missing_files(KEEP_BATCH) {
+            Ok(todo) => todo,
+            Err(e) => {
+                tracing::warn!("file da scaricare non letti: {e}");
+                return;
+            }
+        };
+        let backup_due = todo.is_empty()
+            && keep.backup().is_some()
+            && self.backed_up.is_none_or(|at| at.elapsed() >= BACKUP_EVERY);
+        if todo.is_empty() && !backup_due {
+            return;
+        }
+        let backup = if backup_due {
+            self.backed_up = Some(Instant::now());
+            match self.client.backup_list() {
+                Ok(list) => Some(list),
+                Err(e) => {
+                    tracing::warn!("elenco del backup non letto: {e}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        self.keeping = true;
+        let api = self.client.api().clone();
+        let tx = self.files_tx.clone();
+        std::thread::spawn(move || {
+            let full = todo.len() >= KEEP_BATCH;
+            let mut gone = vec![];
+            let mut stopped = false;
+            for (blob, from) in todo {
+                // Maybe in the backup folder already.
+                if keep.get(&blob).is_some() {
+                    continue;
+                }
+                match api.download_blob(&from) {
+                    Ok(sealed) => keep.put(&blob, &sealed),
+                    Err(e) if e.status() == Some(404) => gone.push(blob),
+                    Err(e) => {
+                        tracing::debug!("file non scaricato ora: {e}");
+                        stopped = true;
+                        break;
+                    }
+                }
+            }
+            if let Some(list) = backup {
+                match keep.back_up(&list) {
+                    Ok(0) => {}
+                    Ok(n) => tracing::info!("backup dei file: {n} archivi aggiornati"),
+                    Err(e) => tracing::warn!("backup dei file non riuscito: {e}"),
+                }
+            }
+            let _ = tx.send(Command::FilesKept {
+                gone,
+                more: full && !stopped,
+            });
+        });
     }
 
     /// Creates the team chat on a new server, or adds newcomers to it.
@@ -606,7 +717,9 @@ impl Engine<'_> {
         // A download changes nothing in the chats: no need to send them again.
         let changes = !matches!(
             cmd,
-            Command::LoadSticker(_)
+            Command::Backup(_)
+                | Command::FilesKept { .. }
+                | Command::LoadSticker(_)
                 | Command::LoadPhoto(_)
                 | Command::LoadVoice(_)
                 | Command::LoadChatPhoto(_)
@@ -621,6 +734,26 @@ impl Engine<'_> {
                 | Command::Agent(AgentJob { writes: false, .. })
         );
         let result: Result<(), String> = match cmd {
+            Command::Backup(folder) => {
+                if let Some(keep) = self.client.kept() {
+                    keep.set_backup(folder);
+                }
+                self.backed_up = None;
+                self.keep_files();
+                Ok(())
+            }
+            Command::FilesKept { gone, more } => {
+                self.keeping = false;
+                for blob in gone {
+                    if let Err(e) = self.client.ask_for_file(&blob) {
+                        tracing::warn!("file non richiesto ai colleghi: {e}");
+                    }
+                }
+                if more {
+                    self.keep_files();
+                }
+                Ok(())
+            }
             Command::Show(chats) => {
                 self.depth.retain(|c, _| chats.contains(c));
                 self.shown = chats;
@@ -651,7 +784,7 @@ impl Engine<'_> {
                 waveform,
             } => self
                 .client
-                .upload("vocale.trv", "audio/x-trillo-voice", &data)
+                .upload_to(&chat, "vocale.trv", "audio/x-trillo-voice", &data)
                 .and_then(|file| {
                     self.client.send(
                         &chat,
@@ -1151,7 +1284,7 @@ impl Engine<'_> {
             let image = f.image.as_ref().and_then(|bytes| {
                 let file = self
                     .client
-                    .upload("anteprima.jpg", "image/jpeg", bytes)
+                    .upload_to(chat, "anteprima.jpg", "image/jpeg", bytes)
                     .ok()?;
                 // My own copy shows at once, without downloading it back.
                 (self.emit)(Event::ChatPhoto {
@@ -1198,7 +1331,7 @@ impl Engine<'_> {
         let mime = mime_for(&name);
         let file = self
             .client
-            .upload(&name, mime, &bytes)
+            .upload_to(chat, &name, mime, &bytes)
             .map_err(|e| format!("file non inviato: {e}"))?;
         // My own photo shows at once, without downloading it back.
         if crate::media::kind(&file) == crate::media::Kind::Photo {

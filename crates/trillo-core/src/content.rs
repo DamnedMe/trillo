@@ -121,6 +121,19 @@ pub enum Body {
     },
     /// Read up to this message (read receipts).
     Read { up_to: MessageId },
+    /// A file of this chat is no longer on the server and this device
+    /// has no copy: whoever has one, upload it again for me (the event
+    /// tells which device asks). First only the devices of who sent the
+    /// file answer; asked again (`anyone`), every computer that has it.
+    /// Shows nothing in the chat.
+    FileWanted {
+        blob: BlobId,
+        #[serde(default)]
+        anyone: bool,
+    },
+    /// Answer to [`Body::FileWanted`]: the same file (same key) is on the
+    /// server again as `again`, for a while. Shows nothing in the chat.
+    FileAgain { blob: BlobId, again: BlobId },
     /// A kind this version does not know.
     #[serde(other)]
     Unsupported,
@@ -177,6 +190,34 @@ pub struct FileRef {
     pub size: u64,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub mime: String,
+    /// The bytes were squeezed (deflate) before they were encrypted: text,
+    /// tables and the like shrink a lot, photos and videos not at all, so
+    /// only what shrinks is squeezed. Versions before this do not know it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deflate: bool,
+}
+
+impl FileRef {
+    /// Every file a message points at (the file itself, a group photo, the
+    /// picture of a link preview).
+    pub fn all_in(body: &Body) -> Vec<&FileRef> {
+        match body {
+            Body::File { file, .. } | Body::Voice { file, .. } | Body::Sticker { file, .. } => {
+                vec![file]
+            }
+            Body::ChatMeta {
+                avatar: Some(file), ..
+            } => vec![file],
+            Body::Text {
+                link:
+                    Some(LinkPreview {
+                        image: Some(file), ..
+                    }),
+                ..
+            } => vec![file],
+            _ => vec![],
+        }
+    }
 }
 
 impl Content {
@@ -220,6 +261,8 @@ impl Content {
             | Body::Edit { .. }
             | Body::Delete { .. }
             | Body::CallLeft { .. }
+            | Body::FileWanted { .. }
+            | Body::FileAgain { .. }
             | Body::Read { .. } => String::new(),
         }
     }
@@ -248,6 +291,8 @@ impl Content {
             | Body::ChatMeta { .. }
             | Body::Read { .. }
             | Body::CallLeft { .. }
+            | Body::FileWanted { .. }
+            | Body::FileAgain { .. }
             | Body::Unsupported => None,
         }
     }
@@ -342,6 +387,7 @@ mod tests {
                 name: "v.ogg".into(),
                 size: 3,
                 mime: String::new(),
+                deflate: false,
             },
             duration_ms: 75_000,
             waveform: vec![],

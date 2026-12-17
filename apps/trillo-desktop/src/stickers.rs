@@ -994,6 +994,7 @@ mod tests {
             name: "adesivo.png".into(),
             size: 3,
             mime: "image/png".into(),
+            deflate: false,
         }
     }
 

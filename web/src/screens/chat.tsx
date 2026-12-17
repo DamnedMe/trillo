@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Chat, FileRef, Message } from '../engine/protocol';
 import { clock, dayLabel, daysAgo, isOnline, presenceDot, presenceLabel } from '../format';
 import { documentKind } from '../docs/kind';
-import { durationLabel, isPicture } from '../media';
+import { LARGEST_FILE, SWISS_TRANSFER, durationLabel, isPicture } from '../media';
 import { domainOf, firstLink } from '../links';
 import { type Outgoing, type ReadyPreview, type Session, type State, words } from '../session';
 import { Avatar } from '../ui/avatar';
@@ -243,6 +243,16 @@ export function Conversation({
     const input = e.currentTarget as HTMLInputElement;
     setFailure('');
     for (const file of input.files ?? []) {
+      if (file.size > LARGEST_FILE) {
+        // Too big for Trillo: SwissTransfer takes it, and its link comes
+        // back here with a preview.
+        const go = window.confirm(
+          `«${file.name}» supera i 50 MB che Trillo invia. Vuoi aprire SwissTransfer? ` +
+            'È gratuito, senza account, fino a 50 GB: carica lì il file e incolla qui il link.',
+        );
+        if (go) window.open(SWISS_TRANSFER, '_blank', 'noopener');
+        continue;
+      }
       try {
         session.sendFile(file);
       } catch (error) {

@@ -1182,6 +1182,10 @@ export component MainWindow inherits Window {
     callback search(string);
     callback open-chat(string, bool);
     callback chat-menu(string, string);
+    // A file over the 50 MB Trillo takes: its name, while the dialog that
+    // offers SwissTransfer is open.
+    in-out property <string> too-big;
+    callback swiss-transfer();
     // Chats set aside: how many (0 while searching), and whether the list
     // shows them instead of the others.
     in property <int> archived-count;
@@ -2370,6 +2374,32 @@ export component MainWindow inherits Window {
                     clicked => {
                         root.message-action(root.deleting.pane, root.deleting.id, "delete");
                         root.deleting.id = "";
+                    }
+                }
+            }
+        }
+
+        // A file too big for Trillo: SwissTransfer takes it
+        if root.too-big != "": Dialog {
+            title: "«" + root.too-big + "» supera i 50 MB";
+            card-width: 440px;
+            dismiss => { root.too-big = ""; }
+            Text {
+                text: "Trillo invia file fino a 50 MB. Per quelli più grandi c'è SwissTransfer: è gratuito, senza account, fino a 50 GB, e il link resta valido per giorni. Carica lì il file, copia il link e incollalo in questa chat: arriva con l'anteprima.";
+                color: Theme.muted;
+                font-size: 13px;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                alignment: end;
+                spacing: 10px;
+                PillButton { text: "Annulla"; clicked => { root.too-big = ""; } }
+                PillButton {
+                    text: "Apri SwissTransfer";
+                    primary: true;
+                    clicked => {
+                        root.swiss-transfer();
+                        root.too-big = "";
                     }
                 }
             }

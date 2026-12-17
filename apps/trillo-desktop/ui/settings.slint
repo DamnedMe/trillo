@@ -80,6 +80,10 @@ export global Opz {
     // asks for a program, every time.
     in property <[OpenerRow]> openers;
     callback pick-opener(string, string);
+    // File: the folder of the monthly backup ("" none).
+    in property <string> backup-folder;
+    callback pick-backup();
+    callback stop-backup();
 
     // Suoni: the built-in sounds, and the chosen ones by id.
     in property <[SoundChoice]> notifications;
@@ -640,6 +644,20 @@ export component SettingsPage inherits Rectangle {
                             color: Theme.muted;
                             font-size: 12px;
                             wrap: word-wrap;
+                        }
+                        if Opz.cat == "file": Group {
+                            title: "BACKUP DEI FILE";
+                            Row {
+                                label: Opz.backup-folder == "" ? "Nessuna cartella" : Opz.backup-folder;
+                                desc: Opz.backup-folder == ""
+                                    ? "Il server tiene i file finché i PC del team li hanno scaricati, al massimo 30 giorni. Scegli una cartella e Trillo ci salva, a ogni fine mese, l'archivio dei file delle tue chat; se è una cartella di Google Drive, OneDrive o MEGA, finisce anche nel cloud."
+                                    : "A ogni fine mese Trillo salva qui l'archivio dei file delle tue chat, ancora cifrati: chi apre la cartella non legge nulla. Se un file manca, Trillo lo ritrova qui.";
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    if Opz.backup-folder != "": PillButton { text: "Togli"; clicked => { Opz.stop-backup(); } }
+                                    PillButton { text: Opz.backup-folder == "" ? "Scegli…" : "Cambia…"; clicked => { Opz.pick-backup(); } }
+                                }
+                            }
                         }
 
                         // ---- Dispositivi

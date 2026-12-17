@@ -6,6 +6,8 @@
 //! - [`store`]: the local archive.
 //! - [`api`]: the server's HTTP API; `live`: its WebSocket notifications.
 //! - [`calendar`]: events and meetings, kept in the local archive.
+//! - [`files`]: shared files besides the server: squeezing, the copy each
+//!   computer keeps, the monthly backup.
 //! - [`history`]: the copy of the archive handed to a newly linked device.
 //! - [`links`]: links in a text and what a page says about itself.
 //! - [`trillo`]: the nudge rules.
@@ -19,6 +21,7 @@ pub mod api;
 pub mod calendar;
 pub mod client;
 pub mod content;
+pub mod files;
 pub mod history;
 mod http;
 pub use trillo_protocol::links;

@@ -9,6 +9,7 @@
 //! Every SQL read-check-write below runs without an `.await` in between, so
 //! the Workers runtime never interleaves two requests inside it.
 
+mod files;
 mod preview;
 mod push;
 mod updates;
@@ -113,7 +114,14 @@ impl Team {
 
     fn migrate(&self) -> Result<()> {
         let sql = self.sql();
-        let all = [SCHEMA, updates::SCHEMA, push::SCHEMA, usage::SCHEMA].concat();
+        let all = [
+            SCHEMA,
+            updates::SCHEMA,
+            push::SCHEMA,
+            usage::SCHEMA,
+            files::SCHEMA,
+        ]
+        .concat();
         for stmt in all.split(';').map(str::trim).filter(|s| !s.is_empty()) {
             sql.exec(stmt, None)?;
         }
@@ -268,10 +276,28 @@ impl Team {
                 }
             }
             (Method::Post, ["api", "v1", "blobs"]) => {
+                let url = req.url()?;
+                let param = |name: &str| {
+                    url.query_pairs()
+                        .find(|(k, _)| k == name)
+                        .map(|(_, v)| v.into_owned())
+                };
+                let (chat, device) = (param("chat"), param("for"));
+                let audience = self.audience_of(&caller, chat.as_deref(), device.as_deref())?;
                 let bytes = req.bytes().await?;
-                self.store_blob(&caller, bytes)
+                self.store_blob(&caller, bytes, &audience)
             }
-            (Method::Get, ["api", "v1", "blobs", id]) => self.load_blob(id),
+            (Method::Post, ["api", "v1", "blobs", id, "share"]) => {
+                let url = req.url()?;
+                let chat = url
+                    .query_pairs()
+                    .find(|(k, _)| k == "chat")
+                    .map(|(_, v)| v.into_owned())
+                    .ok_or_else(|| bad("chat mancante"))?;
+                self.share_blob(&caller, id, &chat)
+            }
+            (Method::Post, ["api", "v1", "files", "keeper"]) => self.keep_files(&caller),
+            (Method::Get, ["api", "v1", "blobs", id]) => self.load_blob(&caller, id),
             (Method::Get, ["api", "v1", "push"]) => self.push_key(),
             (Method::Put, ["api", "v1", "push"]) => {
                 // Where its notifications open: the address this device
@@ -659,6 +685,7 @@ impl Team {
         sql.exec("DELETE FROM devices WHERE id = ?", vec![device.into()])?;
         self.drop_history(device)?;
         self.unsubscribe_push(device)?;
+        self.forget_keeper(device)?;
         for ws in self.state.get_websockets_with_tag(&format!("d:{device}")) {
             let _ = ws.close(Some(4001), Some("dispositivo scollegato"));
         }
@@ -1359,10 +1386,17 @@ impl Team {
 
     // ---- encrypted files -------------------------------------------------
 
-    fn store_blob(&self, caller: &Caller, bytes: Vec<u8>) -> ApiResult<Response> {
+    fn store_blob(
+        &self,
+        caller: &Caller,
+        bytes: Vec<u8>,
+        audience: &files::Audience,
+    ) -> ApiResult<Response> {
         if bytes.is_empty() || bytes.len() > MAX_BLOB_SIZE {
             return Err(ApiError(413, "file vuoto o troppo grande (massimo 50 MB)"));
         }
+        // Room first: what was delivered goes before what comes.
+        self.sweep_files()?;
         let id = format!("b_{}", hex(&random_bytes(12)));
         let sql = self.sql();
         sql.exec(
@@ -1380,6 +1414,7 @@ impl Team {
                 vec![id.clone().into(), (i as i64).into(), chunk.to_vec().into()],
             )?;
         }
+        self.start_life(caller, &id, audience)?;
         ok_json(&BlobUploaded {
             blob_id: id,
             size: bytes.len() as u64,
@@ -1480,10 +1515,12 @@ impl Team {
         Ok(Some(Response::from_stream(parts)?))
     }
 
-    fn load_blob(&self, id: &str) -> ApiResult<Response> {
+    fn load_blob(&self, caller: &Caller, id: &str) -> ApiResult<Response> {
+        self.sweep_files()?;
         let Some(mut res) = self.stream_chunks(Chunks::Blob, id)? else {
             return Err(ApiError(404, "file inesistente"));
         };
+        self.fetched(caller, id)?;
         res.headers_mut()
             .set("content-type", "application/octet-stream")?;
         // Encrypted and never changed: cache freely.

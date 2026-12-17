@@ -101,7 +101,30 @@ pub struct Client {
     /// Colleagues who left a group: as one who stays, this device takes
     /// their devices out of its MLS group (see [`Client::sync`]).
     leaving: Vec<(ChatId, UserId)>,
+    /// Files colleagues asked for again, to answer after the sync.
+    asks: Vec<FileAsk>,
+    /// Files uploaded for a chat and not sent yet: the message that
+    /// carries them needs no new share (see [`Client::send`]).
+    fresh: std::collections::HashSet<String>,
+    /// The copy of every file this computer keeps (none on a phone).
+    #[cfg(not(target_arch = "wasm32"))]
+    keep: Option<crate::files::Keep>,
 }
+
+/// A colleague's device asking for a file gone from the server.
+struct FileAsk {
+    chat: ChatId,
+    blob: String,
+    device: DeviceId,
+    anyone: bool,
+}
+
+/// What a file no longer on the server says, while it is asked for.
+pub const FILE_GONE: &str = "il file non è più sul server: l'ho chiesto ai colleghi che lo hanno, riprova tra qualche minuto";
+
+/// How long before asking for the same file again, then the times asked.
+const ASK_AGAIN_MS: i64 = 60 * 60 * 1000;
+const ASK_TIMES: u32 = 5;
 
 /// Where a newly linked device keeps the key of the history it waits for.
 const HISTORY_KEY_NOTE: &str = "history_key";
@@ -265,6 +288,10 @@ impl Client {
             history_through,
             chats_stale: true,
             leaving: vec![],
+            asks: vec![],
+            fresh: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            keep: None,
         }))
     }
 
@@ -329,6 +356,10 @@ impl Client {
             history_through: 0,
             chats_stale: true,
             leaving: vec![],
+            asks: vec![],
+            fresh: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            keep: None,
         };
         client.upload_key_packages(KEY_PACKAGE_TARGET, true)?;
         Ok(client)
@@ -502,6 +533,9 @@ impl Client {
             }
             updates.append(&mut self.deferred);
         }
+        if !self.asks.is_empty() {
+            self.answer_asks();
+        }
         updates.dedup();
         Ok(updates)
     }
@@ -619,6 +653,16 @@ impl Client {
                             event.at,
                             mine,
                         )?;
+                        self.store
+                            .register_files(chat_id, &content, &sender.user_id, event.at)?;
+                        if let Body::FileWanted { blob, anyone } = &content.body {
+                            self.asks.push(FileAsk {
+                                chat: chat_id.clone(),
+                                blob: blob.clone(),
+                                device: event.sender_device.clone(),
+                                anyone: *anyone,
+                            });
+                        }
                         if mine && matches!(content.body, Body::Read { .. }) {
                             // Read there, read here.
                             self.store.mark_read(chat_id)?;
@@ -1365,6 +1409,7 @@ impl Client {
         let plain = decrypt_file(&key, &sealed).map_err(|_| unusable())?;
         let history = History::from_bytes(&plain).ok_or_else(unusable)?;
         self.store.import_history(&history)?;
+        self.store.register_all_files()?;
         self.history_through = history.through;
         self.end_history()?;
         Ok(Some(history.size()))
@@ -1529,6 +1574,13 @@ impl Client {
                 ));
             }
         }
+        let mut body = body;
+        if let Body::File { file, .. } | Body::Voice { file, .. } = &mut body
+            && !self.fresh.remove(&file.blob)
+        {
+            // A forward: the file goes to this chat's members too.
+            self.share_file(chat, file)?;
+        }
         let content = Content::new(body);
         let payload = self.mls.encrypt(chat, &content.to_bytes())?;
         let sent = self.api.send(
@@ -1545,8 +1597,9 @@ impl Client {
             },
         )?;
         let me = self.me().to_string();
-        self.store
-            .apply(chat, &content, sent.seq, &me, now_ms(), true)?;
+        let at = now_ms();
+        self.store.apply(chat, &content, sent.seq, &me, at, true)?;
+        self.store.register_files(chat, &content, &me, at)?;
         Ok(content)
     }
 
@@ -1626,35 +1679,218 @@ impl Client {
         )
     }
 
-    /// Encrypts and uploads a file, and returns the reference to put in a
-    /// message (file, voice message, photo).
+    /// Encrypts and uploads a file that stays on the server for good (a
+    /// sticker, a group photo), and returns the reference to put in a
+    /// message.
     pub fn upload(&self, name: &str, mime: &str, bytes: &[u8]) -> ClientResult<FileRef> {
-        if bytes.len() > MAX_BLOB_SIZE - 64 {
-            return Err(ClientError::Other(format!(
-                "il file supera {} MB",
-                MAX_BLOB_SIZE / (1024 * 1024)
-            )));
-        }
-        let (key, sealed) = encrypt_file(bytes);
+        let (file, sealed) = seal_file(name, mime, bytes)?;
         let uploaded = self.api.upload_blob(&sealed)?;
-        Ok(FileRef {
+        let file = FileRef {
             blob: uploaded.blob_id,
-            key: key.to_vec(),
-            name: name.to_string(),
-            size: bytes.len() as u64,
-            mime: mime.to_string(),
-        })
+            ..file
+        };
+        self.keep_copy(&file.blob, &sealed);
+        Ok(file)
     }
 
-    /// Downloads and decrypts a shared file.
-    pub fn download(&self, file: &FileRef) -> ClientResult<Vec<u8>> {
-        let sealed = self.api.download_blob(&file.blob)?;
-        let key: [u8; 32] = file
-            .key
-            .as_slice()
-            .try_into()
-            .map_err(|_| ClientError::Other("chiave del file non valida".into()))?;
-        decrypt_file(&key, &sealed).map_err(|e| ClientError::Other(e.to_string()))
+    /// Encrypts and uploads a file to send in `chat` (a file, a voice
+    /// message, the picture of a link): the server keeps it until the
+    /// members' computers have it, 30 days at most.
+    pub fn upload_to(
+        &mut self,
+        chat: &str,
+        name: &str,
+        mime: &str,
+        bytes: &[u8],
+    ) -> ClientResult<FileRef> {
+        let (file, sealed) = seal_file(name, mime, bytes)?;
+        let uploaded = self.api.upload_blob_to(&sealed, chat, None)?;
+        let file = FileRef {
+            blob: uploaded.blob_id,
+            ..file
+        };
+        self.keep_copy(&file.blob, &sealed);
+        self.fresh.insert(file.blob.clone());
+        Ok(file)
+    }
+
+    /// Downloads and decrypts a shared file: the copy kept here first,
+    /// then the server. A file gone from the server is asked of the
+    /// colleagues (the error says so).
+    pub fn download(&mut self, file: &FileRef) -> ClientResult<Vec<u8>> {
+        let sealed = match self.sealed(&file.blob) {
+            Ok(sealed) => sealed,
+            Err(ClientError::Api(e)) if e.status() == Some(404) => {
+                self.ask_for_file(&file.blob)?;
+                return Err(ClientError::Other(FILE_GONE.into()));
+            }
+            Err(e) => return Err(e),
+        };
+        open_file(file, &sealed)
+    }
+
+    /// The encrypted bytes of a file, from here or from the server.
+    fn sealed(&self, blob: &str) -> ClientResult<Vec<u8>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(bytes) = self.keep.as_ref().and_then(|k| k.get(blob)) {
+            return Ok(bytes);
+        }
+        let target = self.store.moved(blob)?.unwrap_or_else(|| blob.to_string());
+        let sealed = self.api.download_blob(&target)?;
+        self.keep_copy(blob, &sealed);
+        Ok(sealed)
+    }
+
+    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
+    fn keep_copy(&self, blob: &str, sealed: &[u8]) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(keep) = &self.keep {
+            keep.put(blob, sealed);
+        }
+    }
+
+    /// A file sent again (a forward) goes to this chat's members too; if
+    /// it is gone from the server, the copy kept here goes up again.
+    fn share_file(&mut self, chat: &str, file: &mut FileRef) -> ClientResult<()> {
+        match self.api.share_blob(&file.blob, chat) {
+            Ok(()) => Ok(()),
+            Err(e) if e.status() == Some(404) => {
+                let sealed = self.sealed(&file.blob).map_err(|_| {
+                    ClientError::Other(
+                        "il file non è più sul server e qui non ce n'è una copia".into(),
+                    )
+                })?;
+                let uploaded = self.api.upload_blob_to(&sealed, chat, None)?;
+                self.keep_copy(&uploaded.blob_id, &sealed);
+                file.blob = uploaded.blob_id;
+                Ok(())
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Asks the chat of a file for it again, if not asked too recently:
+    /// first the devices of who sent it, later anybody who has it.
+    /// Returns whether a request went out.
+    pub fn ask_for_file(&mut self, blob: &str) -> ClientResult<bool> {
+        let Some(known) = self.store.known_file(blob)? else {
+            return Ok(false);
+        };
+        let now = now_ms();
+        let asked = self.store.asked(blob)?;
+        if !ask_due(asked, now) {
+            return Ok(false);
+        }
+        let anyone = asked.is_some();
+        self.store.note_asked(blob, now)?;
+        self.send(
+            &known.chat,
+            Body::FileWanted {
+                blob: blob.to_string(),
+                anyone,
+            },
+        )?;
+        Ok(true)
+    }
+
+    /// Uploads again, for the device that asked, the files colleagues
+    /// asked for that this computer has.
+    fn answer_asks(&mut self) {
+        for ask in std::mem::take(&mut self.asks) {
+            if let Err(e) = self.answer_ask(&ask) {
+                tracing::warn!("file richiesto non rimandato: {e}");
+            }
+        }
+    }
+
+    fn answer_ask(&mut self, ask: &FileAsk) -> ClientResult<()> {
+        if ask.device == self.account.device_id {
+            return Ok(());
+        }
+        let Some(known) = self.store.known_file(&ask.blob)? else {
+            return Ok(());
+        };
+        if known.chat != ask.chat || !(ask.anyone || known.sender == self.account.user_id) {
+            return Ok(());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let sealed = self.keep.as_ref().and_then(|k| k.get(&ask.blob));
+        #[cfg(target_arch = "wasm32")]
+        let sealed: Option<Vec<u8>> = None;
+        let Some(sealed) = sealed else {
+            return Ok(());
+        };
+        let uploaded = self
+            .api
+            .upload_blob_to(&sealed, &ask.chat, Some(&ask.device))?;
+        self.send(
+            &ask.chat,
+            Body::FileAgain {
+                blob: ask.blob.clone(),
+                again: uploaded.blob_id,
+            },
+        )?;
+        Ok(())
+    }
+
+    /// From now on this computer keeps a copy of every file it sends or
+    /// receives, in `keep`, and tells the server so (once).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn keep_files(&mut self, keep: crate::files::Keep) -> ClientResult<()> {
+        const KEEPER_NOTE: &str = "files_keeper";
+        self.store.register_all_files()?;
+        if self.store.note(KEEPER_NOTE)?.is_none() {
+            self.api.keep_files()?;
+            self.store.set_note(KEEPER_NOTE, b"1")?;
+        }
+        self.keep = Some(keep);
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn kept(&self) -> Option<&crate::files::Keep> {
+        self.keep.as_ref()
+    }
+
+    /// Files of the messages here that this computer does not keep yet,
+    /// with where to download each (its id, or where it was uploaded
+    /// again), the oldest first. Files asked for and not back yet wait.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn missing_files(&self, limit: usize) -> ClientResult<Vec<(String, String)>> {
+        let Some(keep) = &self.keep else {
+            return Ok(vec![]);
+        };
+        let mut todo = vec![];
+        for known in self.store.known_files()? {
+            let blob = known.file.blob;
+            if keep.has(&blob) {
+                continue;
+            }
+            let moved = self.store.moved(&blob)?;
+            // Asked for and not back yet: tried again when it is time to
+            // ask again (anybody, this time).
+            let asked = self.store.asked(&blob)?;
+            if moved.is_none() && asked.is_some() && !ask_due(asked, now_ms()) {
+                continue;
+            }
+            let target = moved.unwrap_or_else(|| blob.clone());
+            todo.push((blob, target));
+            if todo.len() >= limit {
+                break;
+            }
+        }
+        Ok(todo)
+    }
+
+    /// Each kept file with the time of its message, for the backup.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn backup_list(&self) -> ClientResult<Vec<(String, i64)>> {
+        Ok(self
+            .store
+            .known_files()?
+            .into_iter()
+            .map(|k| (k.file.blob, k.at))
+            .collect())
     }
 
     /// Marks a chat as read here and tells the others how far I read.
@@ -1789,4 +2025,53 @@ fn joined_team(names: &[String]) -> String {
 
 fn identity(account: &Account) -> Identity {
     Identity::new(&account.user_id, &account.device_id)
+}
+
+/// Whether a file asked for `asked` (last time, times) may be asked again:
+/// after an hour, then two, three…, five times at most.
+fn ask_due(asked: Option<(i64, u32)>, now: i64) -> bool {
+    match asked {
+        None => true,
+        Some((_, times)) if times >= ASK_TIMES => false,
+        Some((at, times)) => now - at >= ASK_AGAIN_MS * i64::from(times),
+    }
+}
+
+/// A file squeezed if that helps, then encrypted: its reference (without
+/// the server's id yet) and the bytes to upload.
+fn seal_file(name: &str, mime: &str, bytes: &[u8]) -> ClientResult<(FileRef, Vec<u8>)> {
+    if bytes.len() > MAX_BLOB_SIZE - 64 {
+        return Err(ClientError::Other(format!(
+            "il file supera {} MB",
+            MAX_BLOB_SIZE / (1024 * 1024)
+        )));
+    }
+    let squeezed = crate::files::squeeze(name, mime, bytes);
+    let (key, sealed) = encrypt_file(squeezed.as_deref().unwrap_or(bytes));
+    Ok((
+        FileRef {
+            blob: String::new(),
+            key: key.to_vec(),
+            name: name.to_string(),
+            size: bytes.len() as u64,
+            mime: mime.to_string(),
+            deflate: squeezed.is_some(),
+        },
+        sealed,
+    ))
+}
+
+/// The bytes of a file, from what was downloaded.
+pub fn open_file(file: &FileRef, sealed: &[u8]) -> ClientResult<Vec<u8>> {
+    let key: [u8; 32] = file
+        .key
+        .as_slice()
+        .try_into()
+        .map_err(|_| ClientError::Other("chiave del file non valida".into()))?;
+    let plain = decrypt_file(&key, sealed).map_err(|e| ClientError::Other(e.to_string()))?;
+    if file.deflate {
+        crate::files::unsqueeze(&plain).map_err(ClientError::Other)
+    } else {
+        Ok(plain)
+    }
 }
