@@ -194,6 +194,17 @@ impl Store {
     /// Puts a history into this archive, all of it or nothing, and
     /// remembers how far it goes: see [`Store::history_through`].
     pub fn import_history(&self, history: &History) -> StoreResult<()> {
+        self.merge_history(history, false)
+    }
+
+    /// Adds what a history has and this archive lacks, changing nothing
+    /// that is here already (the backup of the chats, brought back on a
+    /// device in use).
+    pub fn restore_history(&self, history: &History) -> StoreResult<()> {
+        self.merge_history(history, true)
+    }
+
+    fn merge_history(&self, history: &History, only_missing: bool) -> StoreResult<()> {
         let tx = self.db().unchecked_transaction()?;
         for table in &history.tables {
             // A table this Trillo does not know is left out.
@@ -201,7 +212,11 @@ impl Store {
                 continue;
             };
             let marks = vec!["?"; columns.len()].join(", ");
-            let verb = if *keep { "IGNORE" } else { "REPLACE" };
+            let verb = if *keep || only_missing {
+                "IGNORE"
+            } else {
+                "REPLACE"
+            };
             let mut insert = tx.prepare(&format!(
                 "INSERT OR {verb} INTO {name} ({}) VALUES ({marks})",
                 columns.join(", ")
@@ -219,10 +234,12 @@ impl Store {
                 })))?;
             }
         }
-        tx.execute(
-            "INSERT OR REPLACE INTO notes (key, value) VALUES ('history_through', ?1)",
-            [history.through as i64],
-        )?;
+        if !only_missing {
+            tx.execute(
+                "INSERT OR REPLACE INTO notes (key, value) VALUES ('history_through', ?1)",
+                [history.through as i64],
+            )?;
+        }
         tx.commit()
     }
 
@@ -292,6 +309,24 @@ mod tests {
         store.apply("c1", &like, 4, "anna", 101, true).unwrap();
         store.set_cursor(4).unwrap();
         store
+    }
+
+    #[test]
+    fn a_backup_adds_what_is_missing_and_changes_nothing_else() {
+        let backup = filled().export_history(None).unwrap();
+        // The device in use: the chat renamed since, one message only.
+        let here = filled();
+        here.set_title("c1", "Prodotto 2027").unwrap();
+        here.set_cursor(90).unwrap();
+        here.db()
+            .execute("DELETE FROM messages WHERE id IN ('m1', 'm2')", [])
+            .unwrap();
+        here.restore_history(&backup).unwrap();
+        let chat = here.chat("anna", "c1").unwrap().unwrap();
+        assert_eq!(chat.title, "Prodotto 2027", "what is here stays");
+        assert_eq!(here.messages("c1", None, 10, "anna").unwrap().len(), 3);
+        assert_eq!(here.history_through().unwrap(), 0, "events are not skipped");
+        assert_eq!(here.cursor().unwrap(), 90);
     }
 
     #[test]

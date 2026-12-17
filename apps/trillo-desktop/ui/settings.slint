@@ -84,6 +84,12 @@ export global Opz {
     in property <string> backup-folder;
     callback pick-backup();
     callback stop-backup();
+    // File: the password of the chats' backup (only whether there is one),
+    // and the day of the last backup ("" never).
+    in property <bool> chat-password-set;
+    in property <string> chat-backup-at;
+    callback set-chat-password(string);
+    callback restore-chats();
 
     // Suoni: the built-in sounds, and the chosen ones by id.
     in property <[SoundChoice]> notifications;
@@ -656,6 +662,41 @@ export component SettingsPage inherits Rectangle {
                                     spacing: 8px;
                                     if Opz.backup-folder != "": PillButton { text: "Togli"; clicked => { Opz.stop-backup(); } }
                                     PillButton { text: Opz.backup-folder == "" ? "Scegli…" : "Cambia…"; clicked => { Opz.pick-backup(); } }
+                                }
+                            }
+                            Line {}
+                            VerticalLayout {
+                                padding-top: 14px;
+                                padding-bottom: 14px;
+                                spacing: 10px;
+                                VerticalLayout {
+                                    spacing: 2px;
+                                    Text { text: "Backup delle chat"; color: Theme.text; font-size: 15px; font-weight: 600; wrap: word-wrap; }
+                                    Text {
+                                        text: !Opz.chat-password-set
+                                            ? "Il server tiene i messaggi 30 giorni, poi restano solo sui dispositivi. Scegli una password e Trillo salva ogni mese le tue chat nella cartella, cifrate: per rileggerle su un altro PC serve la stessa password. Si scrive una volta sola: il PC la ricorda."
+                                            : Opz.chat-backup-at != ""
+                                            ? "Ultimo salvataggio delle chat: " + Opz.chat-backup-at + ". Il prossimo a inizio mese. Per rileggerle su un altro PC serve la stessa password."
+                                            : "Password impostata. Le chat si salvano appena c'è la cartella del backup, poi ogni mese.";
+                                        color: Theme.muted;
+                                        font-size: 13px;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    pw := LineInput {
+                                        horizontal-stretch: 1;
+                                        secret: true;
+                                        placeholder: Opz.chat-password-set ? "Nuova password (almeno 8 caratteri)" : "Password del backup (almeno 8 caratteri)";
+                                        accepted => { if (pw.text != "") { Opz.set-chat-password(pw.text); pw.text = ""; } }
+                                    }
+                                    PillButton {
+                                        text: Opz.chat-password-set ? "Cambia" : "Salva";
+                                        enabled: pw.text != "";
+                                        clicked => { Opz.set-chat-password(pw.text); pw.text = ""; }
+                                    }
+                                    if Opz.chat-password-set: PillButton { text: "Ripristina…"; clicked => { Opz.restore-chats(); } }
                                 }
                             }
                         }

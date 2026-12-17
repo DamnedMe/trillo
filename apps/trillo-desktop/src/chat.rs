@@ -427,6 +427,7 @@ fn connect() {
             device_name: settings::device_name(),
             agent: Some(ui.agents.hub.clone()),
             backup: ui.settings.backup_folder(),
+            chat_key: ui.settings.chat_key(),
         }
     }) else {
         return;
@@ -1123,6 +1124,22 @@ fn wire_settings(w: &MainWindow) {
     g.on_stop_backup(|| {
         with_ui(|ui| ui.set_backup(None));
     });
+    g.on_set_chat_password(|password| {
+        with_ui(|ui| ui.set_chat_password(password.as_str()));
+    });
+    g.on_restore_chats(|| {
+        let start = with_ui(|ui| ui.settings.backup_folder()).flatten();
+        let dialog = rfd::FileDialog::new()
+            .set_title("Backup delle chat da ripristinare")
+            .add_filter("Backup delle chat di Trillo", &["backup"]);
+        let dialog = match start.or_else(dirs::home_dir) {
+            Some(dir) => dialog.set_directory(dir),
+            None => dialog,
+        };
+        if let Some(path) = dialog.pick_file() {
+            with_ui(|ui| ui.command(Command::RestoreChats(path)));
+        }
+    });
     g.on_pick_opener(|id, how| {
         let Some(class) = opener::Class::from_id(&id) else {
             return;
@@ -1732,6 +1749,11 @@ impl Ui {
             Event::Link(step) => self.link_step(step),
             Event::Error(e) => self.toast(&e),
             Event::Notice(n) => self.toast(&n),
+            Event::ChatBackup(day) => {
+                self.settings.chat_backup_at = day;
+                self.save_settings();
+                self.refresh_backup();
+            }
             Event::UpdateStatus(status) => self.update_status(status),
         }
     }
@@ -3799,9 +3821,7 @@ impl Ui {
         self.window
             .global::<Opz>()
             .set_openers(ModelRc::new(VecModel::from(rows)));
-        self.window
-            .global::<Opz>()
-            .set_backup_folder(self.settings.backup_dir.clone().into());
+        self.refresh_backup();
     }
 
     /// Hands `file` to another program, or says why it cannot be.
@@ -3831,13 +3851,50 @@ impl Ui {
             .map(|f| f.display().to_string())
             .unwrap_or_default();
         self.save_settings();
-        self.window
-            .global::<Opz>()
-            .set_backup_folder(self.settings.backup_dir.clone().into());
+        self.refresh_backup();
         self.command(Command::Backup(folder));
         if !self.settings.backup_dir.is_empty() {
             self.toast("Backup attivo: i mesi finiti arrivano tra poco, gli altri a fine mese.");
         }
+    }
+
+    /// The backup rows of Impostazioni > File.
+    fn refresh_backup(&self) {
+        let g = self.window.global::<Opz>();
+        g.set_backup_folder(self.settings.backup_dir.clone().into());
+        g.set_chat_password_set(self.settings.chat_key().is_some());
+        g.set_chat_backup_at(self.settings.chat_backup_at.clone().into());
+    }
+
+    /// The password of the chats' backup, chosen (or changed): its key is
+    /// kept, the password itself not.
+    fn set_chat_password(&mut self, password: &str) {
+        if self.me.is_empty() {
+            self.toast("Aspetta che Trillo sia collegato al server, poi riprova.");
+            return;
+        }
+        let key = match trillo_core::chat_backup::BackupKey::from_password(password, &self.me) {
+            Ok(key) => key,
+            Err(e) => {
+                let mut chars = e.chars();
+                let first: String = chars
+                    .next()
+                    .into_iter()
+                    .flat_map(char::to_uppercase)
+                    .collect();
+                self.toast(&format!("{first}{}.", chars.as_str()));
+                return;
+            }
+        };
+        self.settings.chat_backup_key = key.to_hex();
+        self.save_settings();
+        self.refresh_backup();
+        self.command(Command::ChatKey(Some(key)));
+        self.toast(if self.settings.backup_dir.is_empty() {
+            "Password salvata: scegli anche la cartella del backup."
+        } else {
+            "Password salvata: salvo subito le chat nella cartella del backup."
+        });
     }
 
     fn save_settings(&self) {

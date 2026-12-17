@@ -11,6 +11,7 @@
 
 mod files;
 mod preview;
+mod pruning;
 mod push;
 mod updates;
 mod usage;
@@ -120,6 +121,7 @@ impl Team {
             push::SCHEMA,
             usage::SCHEMA,
             files::SCHEMA,
+            pruning::SCHEMA,
         ]
         .concat();
         for stmt in all.split(';').map(str::trim).filter(|s| !s.is_empty()) {
@@ -260,6 +262,8 @@ impl Team {
                         _ => {}
                     }
                 }
+                self.note_seen(&caller, after)?;
+                self.prune_messages()?;
                 ok_json(&self.events(&caller, after, limit, version)?)
             }
             (Method::Get, ["api", "v1", "socket"]) => self.open_socket(&req, &caller),

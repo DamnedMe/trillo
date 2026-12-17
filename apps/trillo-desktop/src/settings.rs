@@ -79,6 +79,13 @@ pub struct Settings {
     /// folder of Google Drive, OneDrive or MEGA puts it in the cloud too.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub backup_dir: String,
+    /// The key of the chats' backup, made from the password chosen (hex;
+    /// empty: the chats are not backed up). The password is not kept.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub chat_backup_key: String,
+    /// The day the chats were last saved in the backup folder.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub chat_backup_at: String,
 }
 
 fn hundred() -> i32 {
@@ -97,6 +104,11 @@ impl Settings {
     /// The folder of the monthly backup of files, if one was chosen.
     pub fn backup_folder(&self) -> Option<PathBuf> {
         (!self.backup_dir.trim().is_empty()).then(|| self.backup_dir.trim().into())
+    }
+
+    /// The key of the chats' backup, if a password was chosen.
+    pub fn chat_key(&self) -> Option<trillo_core::chat_backup::BackupKey> {
+        trillo_core::chat_backup::BackupKey::from_hex(&self.chat_backup_key)
     }
 
     /// Empty fields, with the name taken from the operating system.
@@ -122,6 +134,8 @@ impl Settings {
             tray_told: false,
             agenti: trillo_mcp::Policy::default(),
             backup_dir: String::new(),
+            chat_backup_key: String::new(),
+            chat_backup_at: String::new(),
         }
     }
 
@@ -269,6 +283,8 @@ mod tests {
                 ..trillo_mcp::Policy::default()
             },
             backup_dir: "/home/luca/Google Drive/Trillo".into(),
+            chat_backup_key: "ab".repeat(32),
+            chat_backup_at: "30/11/2026".into(),
         }
     }
 

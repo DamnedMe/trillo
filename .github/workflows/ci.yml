@@ -200,8 +200,15 @@ jobs:
           # The server vouches for the Android app, and has none to hand out yet.
           curl -sf http://127.0.0.1:8787/.well-known/assetlinks.json | grep -q '"app.trillo.android"'
           curl -sf http://127.0.0.1:8787/api/v1/app | grep -q '"android":null'
+          # Old messages leaving the server: a server of its own, where they
+          # last two seconds instead of 30 days (on this one the other tests
+          # would lose theirs).
+          npx --yes wrangler@4 dev --port 8788 --inspector-port 9230 --persist-to /tmp/potatura \
+            --var "TRILLO_MESSAGE_LIFETIME_MS:2000" > wrangler-potatura.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf http://127.0.0.1:8788/health && break; sleep 2; done
           TRILLO_TEST_SERVER=http://127.0.0.1:8787 TRILLO_TEST_SECRET=prova-ci TRILLO_TEST_FILE_GRACE=1 \
-            cargo test -p trillo-core --test server -- --nocapture || { cat wrangler.log; exit 1; }
+            TRILLO_TEST_PRUNE_SERVER=http://127.0.0.1:8788 \
+            cargo test -p trillo-core --test server -- --nocapture || { cat wrangler.log wrangler-potatura.log; exit 1; }
           # An AI agent through the MCP server: reads, searches, writes with review.
           TRILLO_TEST_SERVER=http://127.0.0.1:8787 TRILLO_TEST_SECRET=prova-ci \
             cargo test -p trillo-mcp --test server -- --nocapture || { cat wrangler.log; exit 1; }

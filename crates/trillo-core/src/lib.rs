@@ -6,6 +6,7 @@
 //! - [`store`]: the local archive.
 //! - [`api`]: the server's HTTP API; `live`: its WebSocket notifications.
 //! - [`calendar`]: events and meetings, kept in the local archive.
+//! - `chat_backup`: the monthly copy of the chats, sealed with a password.
 //! - [`files`]: shared files besides the server: squeezing, the copy each
 //!   computer keeps, the monthly backup.
 //! - [`history`]: the copy of the archive handed to a newly linked device.
@@ -19,6 +20,8 @@
 
 pub mod api;
 pub mod calendar;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod chat_backup;
 pub mod client;
 pub mod content;
 pub mod files;

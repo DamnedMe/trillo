@@ -64,6 +64,13 @@ impl std::fmt::Debug for AgentJob {
 pub enum Command {
     /// The folder of the monthly backup of files (`None`: no backup).
     Backup(Option<PathBuf>),
+    /// The key of the chats' backup, from the password chosen (`None`:
+    /// the chats are not backed up). A new key writes a backup at once.
+    ChatKey(Option<trillo_core::chat_backup::BackupKey>),
+    /// A backup of the chats was written (the month it counts for), or why not.
+    ChatBackedUp(Result<String, String>),
+    /// Brings back, from a backup file, the chats this archive lacks.
+    RestoreChats(PathBuf),
     /// A round of background downloads ended (see [`Engine::keep_files`]):
     /// the files gone from the server, and whether more wait.
     FilesKept {
@@ -337,6 +344,8 @@ pub enum Event {
         blob: String,
         bytes: Option<Vec<u8>>,
     },
+    /// The chats were saved in the backup folder (the day, as shown).
+    ChatBackup(String),
     /// A file downloaded into the Download folder: where it went, or why not.
     Downloaded {
         blob: String,
@@ -420,6 +429,8 @@ pub struct Start {
     pub agent: Option<std::sync::Arc<trillo_mcp::Hub>>,
     /// The folder of the monthly backup of files, if one was chosen.
     pub backup: Option<PathBuf>,
+    /// The key of the chats' backup, if a password was chosen.
+    pub chat_key: Option<trillo_core::chat_backup::BackupKey>,
 }
 
 /// Files downloaded in the background per round.
@@ -515,6 +526,7 @@ fn run(start: Start, rx: Receiver<Command>, tx: Sender<Command>, emit: &dyn Fn(E
         files_tx,
         keeping: false,
         backed_up: None,
+        chat_key: start.chat_key.clone(),
     };
     // Start from the local archive, then catch up.
     if let Err(e) = engine.client.refresh_users() {
@@ -567,9 +579,16 @@ struct Engine<'a> {
     keeping: bool,
     /// When the backup folder was last brought up to date.
     backed_up: Option<Instant>,
+    /// The key of the chats' backup, if a password was chosen.
+    chat_key: Option<trillo_core::chat_backup::BackupKey>,
 }
 
 const DAY_MS: i64 = 24 * 3600 * 1000;
+
+/// Today, as the settings show it.
+fn chrono_today() -> String {
+    chrono::Local::now().format("%d/%m/%Y").to_string()
+}
 
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -653,6 +672,23 @@ impl Engine<'_> {
         let backup_due = todo.is_empty()
             && keep.backup().is_some()
             && self.backed_up.is_none_or(|at| at.elapsed() >= BACKUP_EVERY);
+        // The chats: once a month, when a password was chosen.
+        let month = trillo_protocol::api::usage_month(now_ms());
+        let chats = match (&self.chat_key, keep.backup()) {
+            (Some(key), Some(folder))
+                if backup_due
+                    && self.client.chat_backup_month().ok().flatten().as_ref() != Some(&month) =>
+            {
+                match self.client.chat_archive() {
+                    Ok(archive) => Some((key.clone(), folder, archive)),
+                    Err(e) => {
+                        tracing::warn!("archivio delle chat non letto: {e}");
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
         if todo.is_empty() && !backup_due {
             return;
         }
@@ -697,11 +733,36 @@ impl Engine<'_> {
                     Err(e) => tracing::warn!("backup dei file non riuscito: {e}"),
                 }
             }
+            if let Some((key, folder, archive)) = chats {
+                let done = trillo_core::chat_backup::write(&folder, &key, &archive)
+                    .map(|_| month)
+                    .map_err(|e| e.to_string());
+                let _ = tx.send(Command::ChatBackedUp(done));
+            }
             let _ = tx.send(Command::FilesKept {
                 gone,
                 more: full && !stopped,
             });
         });
+    }
+
+    /// Brings back the chats of a backup file, with the key of the
+    /// password chosen here.
+    fn restore_chats(&mut self, path: &std::path::Path) -> Result<(), String> {
+        let key = self
+            .chat_key
+            .as_ref()
+            .ok_or("scrivi prima la password del backup delle chat")?;
+        let archive = trillo_core::chat_backup::read(path, key)?;
+        let size = self
+            .client
+            .restore_chats(&archive)
+            .map_err(|e| format!("chat non ripristinate: {e}"))?;
+        (self.emit)(Event::Notice(format!(
+            "Backup letto: {} chat e {} messaggi; quelli che mancavano ora ci sono",
+            size.chats, size.messages
+        )));
+        Ok(())
     }
 
     /// Creates the team chat on a new server, or adds newcomers to it.
@@ -718,6 +779,8 @@ impl Engine<'_> {
         let changes = !matches!(
             cmd,
             Command::Backup(_)
+                | Command::ChatKey(_)
+                | Command::ChatBackedUp(_)
                 | Command::FilesKept { .. }
                 | Command::LoadSticker(_)
                 | Command::LoadPhoto(_)
@@ -734,6 +797,23 @@ impl Engine<'_> {
                 | Command::Agent(AgentJob { writes: false, .. })
         );
         let result: Result<(), String> = match cmd {
+            Command::ChatKey(key) => {
+                self.chat_key = key;
+                // A new password: a backup at once, then once a month.
+                let _ = self.client.set_chat_backup_month(None);
+                self.backed_up = None;
+                self.keep_files();
+                Ok(())
+            }
+            Command::ChatBackedUp(done) => match done {
+                Ok(month) => {
+                    let _ = self.client.set_chat_backup_month(Some(&month));
+                    (self.emit)(Event::ChatBackup(chrono_today()));
+                    Ok(())
+                }
+                Err(e) => Err(format!("backup delle chat non riuscito: {e}")),
+            },
+            Command::RestoreChats(path) => self.restore_chats(&path),
             Command::Backup(folder) => {
                 if let Some(keep) = self.client.kept() {
                     keep.set_backup(folder);
