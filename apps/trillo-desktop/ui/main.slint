@@ -2857,7 +2857,8 @@ export component MainWindow inherits Window {
                 width: min(parent.width - 80px, 760px);
                 height: 48px;
                 border-radius: 24px;
-                background: #FFFFFF1F;
+                // Solid: the chat underneath must not show through.
+                background: #26262A;
                 // Clicks on the bar do not close the view.
                 TouchArea {}
                 HorizontalLayout {

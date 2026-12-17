@@ -11,12 +11,17 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
+use slint::Image;
+#[cfg(feature = "sound")]
+use slint::{ComponentHandle, Rgba8Pixel, SharedPixelBuffer};
 use trillo_core::content::FileRef;
 
 #[cfg(feature = "sound")]
 use trillo_media::video::{Status, VideoPlayer};
 
+/// Clicks this soon after the view opened are the rest of the double or
+/// triple click that opened it: they neither pause nor close it.
+pub const SETTLE: Duration = Duration::from_millis(600);
 /// How often the picture is brought up to date.
 const TICK: Duration = Duration::from_millis(12);
 /// The largest picture made, in pixels (a larger one only costs time).
@@ -31,6 +36,7 @@ pub struct Watch {
     player: Option<VideoPlayer>,
     timer: slint::Timer,
     on_tick: fn(),
+    opened: std::time::Instant,
 }
 
 impl Watch {
@@ -45,6 +51,7 @@ impl Watch {
             player: None,
             timer: slint::Timer::default(),
             on_tick,
+            opened: std::time::Instant::now(),
         }
     }
 
@@ -63,6 +70,7 @@ impl Watch {
             return false;
         }
         self.stop();
+        self.opened = std::time::Instant::now();
         self.blob = Some(file.blob.clone());
         w.set_viewer_blob(file.blob.clone().into());
         w.set_viewer_title(title.into());
@@ -108,15 +116,19 @@ impl Watch {
         #[cfg(not(feature = "sound"))]
         {
             let _ = (TICK, LARGEST);
-            Some(self.outside())
+            Some(self.outside(false))
         }
     }
 
     /// Hands the video to the computer's player and closes the view.
-    fn outside(&mut self) -> String {
+    /// `ffmpeg_missing`: on Linux, the reason is that ffmpeg is not there.
+    fn outside(&mut self, ffmpeg_missing: bool) -> String {
         let path = self.path.clone();
         self.close_view();
         match path.map(|p| crate::media::play_outside(&p)) {
+            Some(Ok(())) if ffmpeg_missing => {
+                "Per vedere i video dentro Trillo installa ffmpeg: intanto l'ho aperto con il lettore del computer".into()
+            }
             Some(Ok(())) => {
                 "Trillo non sa leggere questo video: l'ho aperto con il lettore del computer".into()
             }
@@ -138,7 +150,8 @@ impl Watch {
             let tick = player.tick();
             if let Status::Failed(e) = &tick.status {
                 tracing::warn!("video non letto in Trillo: {e}");
-                return Some(self.outside());
+                let missing = e == "manca ffmpeg";
+                return Some(self.outside(missing));
             }
             if let Some(f) = tick.frame {
                 let pixels =
@@ -164,6 +177,9 @@ impl Watch {
     }
 
     pub fn toggle(&mut self) {
+        if self.opened.elapsed() < SETTLE {
+            return;
+        }
         #[cfg(feature = "sound")]
         if let Some(p) = self.player.as_mut() {
             p.toggle();

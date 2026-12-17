@@ -1,8 +1,12 @@
 # ADR 024 — I video si guardano dentro Trillo
 
-**Stato:** accettato (2026-12-17). Provato qui su Linux (Xvfb, server locale, video veri fatti con ffmpeg).
-Su Windows il lettore è provato dalle prove automatiche su una macchina Windows di GitHub (gli stessi video
-di `crates/trillo-media/tests/data`); l'app vera su Windows non è ancora stata vista girare.
+**Stato:** accettato (2026-12-17). Provato qui su Linux (Xvfb, server locale, video veri fatti con ffmpeg:
+tre clic di fila aprono un solo lettore). Su Windows il lettore di Media Foundation è stato provato una volta
+su una macchina Windows di GitHub con le prove di `crates/trillo-media/src/video/tests.rs` e i video di
+`crates/trillo-media/tests/data` (H.264 e AAC, salto a metà, video in piedi girato giusto). Lì Media
+Foundation non applica la lista di montaggio degli MP4: la prima immagine può dire 160 ms invece di zero;
+il suono segue la stessa linea del tempo, quindi restano allineati. L'app vera su Windows non è ancora stata
+vista girare, e le casse non sono provate da nessuna parte (qui non ce ne sono).
 
 **Contesto.** Sul PC un clic su un video lo apriva nel lettore del computer. Ogni clic ne apriva un'altra
 finestra, e Damian ha chiesto un lettore dentro Trillo, che si apra una volta sola.

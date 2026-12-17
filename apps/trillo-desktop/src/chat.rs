@@ -115,6 +115,9 @@ struct Ui {
     viewing: Option<FileRef>,
     /// The video playing in that view.
     watch: crate::video::Watch,
+    /// When that view opened: the clicks of a quick double or triple click
+    /// that opened it land on it, and must not close it at once.
+    viewer_since: std::time::Instant,
     /// The document read over the window.
     docs: Documents,
     /// Files downloaded with the arrow on their bubble: on the way, or
@@ -309,6 +312,7 @@ pub fn open(settings: Settings, visible: bool) -> anyhow::Result<()> {
             saves: opener::Saved::load(settings::data_dir().join("scaricati.json")),
             viewing: None,
             watch,
+            viewer_since: std::time::Instant::now(),
             link_timer: slint::Timer::default(),
             link_expires: 0,
             link_address: String::new(),
@@ -679,6 +683,9 @@ fn wire(w: &MainWindow) {
     });
     w.on_viewer_close(|| {
         with_ui(|ui| {
+            if ui.viewer_since.elapsed() < crate::video::SETTLE {
+                return;
+            }
             ui.viewing = None;
             ui.watch.closed();
             ui.media.closed();
@@ -3139,6 +3146,9 @@ impl Ui {
     /// A shared file clicked: a photo opens large, a video plays there, a
     /// document in Trillo or in the program chosen for it.
     fn open_file(&mut self, file: FileRef) {
+        if self.viewing.is_none() {
+            self.viewer_since = std::time::Instant::now();
+        }
         match media::kind(&file) {
             media::Kind::Photo if !self.media.unreadable(&file.blob) => {
                 let title = format!("{} · {}", file.name, human_size(file.size));
