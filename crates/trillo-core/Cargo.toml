@@ -26,6 +26,8 @@ ureq.workspace = true
 tungstenite.workspace = true
 # The monthly backup of shared files: one archive per month.
 tar = "0.4"
+# The key of the chats' backup, from a password the person chooses.
+argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 
 # In a browser (the engine runs in a dedicated worker): the browser's own
 # HTTP, clock and random generator.

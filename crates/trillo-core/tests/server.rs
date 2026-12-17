@@ -1098,3 +1098,54 @@ fn files_go_once_delivered_and_come_back_when_asked() {
         );
     }
 }
+
+/// Old messages leave the server once every device has them; the changes
+/// of the groups stay. Needs its own server started with
+/// `TRILLO_MESSAGE_LIFETIME_MS=2000`, given as `TRILLO_TEST_PRUNE_SERVER`
+/// (on the usual one, the other tests would lose their messages).
+#[test]
+fn old_messages_leave_the_server_once_everybody_has_them() {
+    let (Ok(url), Some((_, secret))) = (std::env::var("TRILLO_TEST_PRUNE_SERVER"), server()) else {
+        eprintln!("TRILLO_TEST_PRUNE_SERVER non impostato: salto");
+        return;
+    };
+    use trillo_protocol::api::{EventBody, MessageKind};
+    let dirs: Vec<_> = (0..2).map(|_| tempfile::tempdir().unwrap()).collect();
+    let mut anna = Client::register(dirs[0].path(), &url, &secret, "Anna", "PC").unwrap();
+    let mut bruno = Client::register(dirs[1].path(), &url, &secret, "Bruno", "PC").unwrap();
+    anna.sync().unwrap();
+    bruno.sync().unwrap();
+    let direct = anna.open_direct(bruno.me()).unwrap();
+    anna.send_text(&direct, "un messaggio di tanto tempo fa")
+        .unwrap();
+    let kinds = |c: &Client| -> Vec<MessageKind> {
+        c.api()
+            .events(0, 500)
+            .unwrap()
+            .events
+            .into_iter()
+            .filter_map(|e| match e.body {
+                EventBody::Message { chat_id, kind, .. } if chat_id == direct => Some(kind),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(kinds(&bruno).contains(&MessageKind::Application));
+    // Both have it (the server learns it at their next request)...
+    bruno.sync().unwrap();
+    anna.sync().unwrap();
+    bruno.sync().unwrap();
+    let had = bruno.messages(&direct, None, 10).unwrap().len();
+    assert!(had >= 1, "Bruno has it in his archive");
+    // ...and it is old enough.
+    std::thread::sleep(Duration::from_millis(3000));
+    anna.sync().unwrap();
+    bruno.sync().unwrap();
+    let left = kinds(&bruno);
+    assert!(!left.contains(&MessageKind::Application), "{left:?}");
+    // Still in the archives, and the chat goes on.
+    assert_eq!(bruno.messages(&direct, None, 10).unwrap().len(), had);
+    anna.send_text(&direct, "e uno nuovo").unwrap();
+    bruno.sync().unwrap();
+    assert_eq!(bruno.messages(&direct, None, 10).unwrap().len(), had + 1);
+}

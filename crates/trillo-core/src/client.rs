@@ -122,6 +122,10 @@ struct FileAsk {
 /// What a file no longer on the server says, while it is asked for.
 pub const FILE_GONE: &str = "il file non è più sul server: l'ho chiesto ai colleghi che lo hanno, riprova tra qualche minuto";
 
+/// The note with the month of the last backup of the chats.
+#[cfg(not(target_arch = "wasm32"))]
+const CHAT_BACKUP_NOTE: &str = "chat_backup_month";
+
 /// How long before asking for the same file again, then the times asked.
 const ASK_AGAIN_MS: i64 = 60 * 60 * 1000;
 const ASK_TIMES: u32 = 5;
@@ -1880,6 +1884,41 @@ impl Client {
             }
         }
         Ok(todo)
+    }
+
+    /// This archive as the backup of the chats holds it (a history).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn chat_archive(&self) -> ClientResult<Vec<u8>> {
+        Ok(self.store.export_history(None)?.to_bytes())
+    }
+
+    /// Adds to this archive what a backup of the chats has and it lacks.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn restore_chats(&mut self, archive: &[u8]) -> ClientResult<HistorySize> {
+        let history = History::from_bytes(archive).ok_or_else(|| {
+            ClientError::Other("il backup è di una versione di Trillo più recente".into())
+        })?;
+        self.store.restore_history(&history)?;
+        self.store.register_all_files()?;
+        Ok(history.size())
+    }
+
+    /// The month (`YYYY-MM`) of the last backup of the chats here, if any.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn chat_backup_month(&self) -> ClientResult<Option<String>> {
+        Ok(self
+            .store
+            .note(CHAT_BACKUP_NOTE)?
+            .map(|b| String::from_utf8_lossy(&b).into_owned()))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn set_chat_backup_month(&self, month: Option<&str>) -> ClientResult<()> {
+        match month {
+            Some(m) => self.store.set_note(CHAT_BACKUP_NOTE, m.as_bytes())?,
+            None => self.store.clear_note(CHAT_BACKUP_NOTE)?,
+        }
+        Ok(())
     }
 
     /// Each kept file with the time of its message, for the backup.
