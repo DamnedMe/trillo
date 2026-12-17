@@ -333,9 +333,10 @@ pub(super) fn open_frames(
         height: 0,
         stride: 0,
         visible: (0, 0),
-        // Media Foundation counts counter-clockwise; `rotate` turns
-        // clockwise.
-        rotation: (360 - rotation % 360) % 360,
+        // The turn that makes the picture upright, clockwise (checked on
+        // a real Windows: a video marked "a quarter anticlockwise" by
+        // ffmpeg says 270 here).
+        rotation: rotation % 360,
         _runtime: runtime,
     };
     pictures.sizes().map_err(|e| e.to_string())?;
