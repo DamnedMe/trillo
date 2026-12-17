@@ -39,6 +39,8 @@ mod stickers;
 mod tray;
 mod update;
 mod voice;
+#[cfg(target_os = "linux")]
+mod wayland_drop;
 mod widgets;
 mod zoom;
 

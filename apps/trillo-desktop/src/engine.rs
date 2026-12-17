@@ -1048,13 +1048,12 @@ impl Engine<'_> {
                 .and_then(|bytes| {
                     std::fs::write(&to, bytes).map_err(|e| format!("file non salvato: {e}"))
                 })
+                // Like the arrow: the bubble then shows the folder.
                 .map(|()| {
-                    (self.emit)(Event::Notice(format!(
-                        "Salvato in {}",
-                        to.parent()
-                            .map(|p| p.display().to_string())
-                            .unwrap_or_default()
-                    )))
+                    (self.emit)(Event::Downloaded {
+                        blob: file.blob.clone(),
+                        saved: Ok(to),
+                    })
                 }),
             Command::OpenDirect(user) => self
                 .client

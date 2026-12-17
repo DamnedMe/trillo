@@ -117,7 +117,7 @@ struct Ui {
     docs: Documents,
     /// Files downloaded with the arrow on their bubble: on the way, or
     /// where they went.
-    saves: HashMap<String, Option<std::path::PathBuf>>,
+    saves: opener::Saved,
     /// Asks the engine how the link of a phone is going, once a second
     /// from the moment a code is out to the end.
     link_timer: slint::Timer,
@@ -301,7 +301,7 @@ pub fn open(settings: Settings, visible: bool) -> anyhow::Result<()> {
             stickers,
             media,
             docs,
-            saves: HashMap::new(),
+            saves: opener::Saved::load(settings::data_dir().join("scaricati.json")),
             viewing: None,
             link_timer: slint::Timer::default(),
             link_expires: 0,
@@ -523,6 +523,16 @@ fn wire_drop(w: &MainWindow) {
     w.window().on_winit_window_event(|window, event| {
         if matches!(event, WindowEvent::Resized(_)) {
             crate::own_corners(window);
+            // On Wayland winit passes no dragged files on: Trillo listens
+            // for them itself, on the window shown now.
+            #[cfg(target_os = "linux")]
+            crate::wayland_drop::watch(window, |drag| {
+                post(move |ui| match drag {
+                    crate::wayland_drop::Drag::Over => ui.drag_over(true),
+                    crate::wayland_drop::Drag::Gone => ui.drag_over(false),
+                    crate::wayland_drop::Drag::Dropped(paths) => ui.dropped_all(paths),
+                });
+            });
         }
         match crate::zoom::look(event) {
             crate::zoom::Asked::Step(dir) => {
@@ -2508,6 +2518,18 @@ impl Ui {
         }
     }
 
+    /// Files dropped all at once (Wayland hands them over together).
+    #[cfg(target_os = "linux")]
+    fn dropped_all(&mut self, paths: Vec<std::path::PathBuf>) {
+        if paths.is_empty() {
+            self.drag_over(false);
+        }
+        for path in paths {
+            self.dropped(path);
+        }
+        crate::wayland_drop::forget();
+    }
+
     fn dropped(&mut self, path: std::path::PathBuf) {
         let pane = if self.window.get_dropping() {
             self.drop_pane()
@@ -3099,7 +3121,14 @@ impl Ui {
             _ => {
                 let class = opener::Class::of(&file);
                 match (class, self.opener(class)) {
-                    (opener::Class::Other, opener::Opener::Trillo) => save_dialog(file),
+                    // Already saved: its folder, not the dialog again.
+                    (opener::Class::Other, opener::Opener::Trillo) => {
+                        match self.saves.get(&file.blob) {
+                            Some(Some(path)) => self.reveal(&path),
+                            Some(None) => {}
+                            None => save_dialog(file),
+                        }
+                    }
                     (_, opener::Opener::Trillo) => {
                         let kind = trillo_docs::kind(&file.name, &file.mime);
                         let d = self.window.global::<Doc>();
@@ -3133,16 +3162,19 @@ impl Ui {
         };
         match self.saves.get(&file.blob) {
             Some(None) => {}
-            Some(Some(path)) => {
-                if let Err(e) = opener::reveal(path) {
-                    self.toast(&format!("Cartella non aperta: {e}"));
-                }
-            }
+            Some(Some(path)) => self.reveal(&path),
             None => {
-                self.saves.insert(file.blob.clone(), None);
+                self.saves.pending(&file.blob);
                 self.refresh_save(&file.blob);
                 self.command(Command::Download(file));
             }
+        }
+    }
+
+    /// Opens the folder of a file already saved, with the file selected.
+    fn reveal(&mut self, path: &std::path::Path) {
+        if let Err(e) = opener::reveal(path) {
+            self.toast(&format!("Cartella non aperta: {e}"));
         }
     }
 
@@ -3160,10 +3192,10 @@ impl Ui {
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
                 self.toast(&format!("{name} salvato nella cartella {folder}"));
-                self.saves.insert(blob.to_string(), Some(path));
+                self.saves.done(blob, path);
             }
             Err(e) => {
-                self.saves.remove(blob);
+                self.saves.forget(blob);
                 self.toast(&e);
             }
         }

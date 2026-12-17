@@ -72,6 +72,11 @@ windows-sys = { version = "0.61", features = [
 [target.'cfg(target_os = "linux")'.dependencies]
 # Gives freed memory back to the system while the window is closed (tray.rs).
 libc = "0.2"
+# Files dragged onto the window on Wayland, which winit does not pass on
+# (see wayland_drop.rs): the window's own connection, a queue of Trillo's.
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+raw-window-handle = "0.6"
 
 [dev-dependencies]
 tempfile = "3"
