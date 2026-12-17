@@ -38,6 +38,7 @@ mod setup;
 mod stickers;
 mod tray;
 mod update;
+mod video;
 mod voice;
 #[cfg(target_os = "linux")]
 mod wayland_drop;

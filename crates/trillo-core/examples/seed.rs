@@ -92,6 +92,23 @@ fn main() {
             }
         }
     }
+    // A real video, to play inside the app.
+    if let Ok(path) = std::env::var("TRILLO_SEED_VIDEO") {
+        let path = std::path::Path::new(&path);
+        let name = path.file_name().unwrap().to_string_lossy().to_string();
+        let bytes = std::fs::read(path).expect("video non letto");
+        let file = people[1].upload(&name, "video/mp4", &bytes).unwrap();
+        people[1]
+            .send(
+                &group,
+                Body::File {
+                    file,
+                    caption: "Il giro del magazzino".into(),
+                    forwarded_from: None,
+                },
+            )
+            .unwrap();
+    }
     people[0]
         .send_text(
             &group,

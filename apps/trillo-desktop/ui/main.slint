@@ -1179,6 +1179,21 @@ export component MainWindow inherits Window {
     callback viewer-close();
     callback viewer-copy();
     callback viewer-save();
+    // A video played in the same view (Rust: chat.rs `video_tick`).
+    in property <bool> viewer-video;
+    in property <bool> viewer-playing;
+    in property <bool> viewer-muted;
+    // Where the video is, 0 to 1, and its times ("0:12", "1:30").
+    in property <float> viewer-progress;
+    in property <string> viewer-at;
+    in property <string> viewer-length;
+    // The whole video in seconds (0: not known yet), for the time shown
+    // while the bar is dragged.
+    in property <float> viewer-seconds;
+    callback viewer-toggle();
+    callback viewer-seek(float);
+    callback viewer-skip(float);
+    callback viewer-mute();
 
     callback search(string);
     callback open-chat(string, bool);
@@ -2770,18 +2785,193 @@ export component MainWindow inherits Window {
                         root.viewer-close();
                         return accept;
                     }
+                    if (root.viewer-video) {
+                        if (e.text == " " || e.text == "k" || e.text == "K") {
+                            root.viewer-toggle();
+                            return accept;
+                        }
+                        if (e.text == Key.LeftArrow) {
+                            root.viewer-skip(-5);
+                            return accept;
+                        }
+                        if (e.text == Key.RightArrow) {
+                            root.viewer-skip(5);
+                            return accept;
+                        }
+                        if (e.text == "m" || e.text == "M") {
+                            root.viewer-mute();
+                            return accept;
+                        }
+                    }
                     reject
                 }
             }
-            Image {
+            vpic := Image {
                 x: 40px;
                 y: 72px;
                 width: parent.width - 80px;
-                height: parent.height - 112px;
+                // A video leaves room for its controls underneath.
+                height: parent.height - (root.viewer-video ? 152px : 112px);
                 source: root.viewer-picture;
                 image-fit: contain;
                 accessible-role: image;
                 accessible-label: root.viewer-title;
+            }
+            // A click on the video plays or pauses it (outside it, the view
+            // closes, as for a photo).
+            if root.viewer-video: TouchArea {
+                x: vpic.x + (vpic.width - self.width) / 2;
+                y: vpic.y + (vpic.height - self.height) / 2;
+                width: root.viewer-picture.width > 0
+                    ? min(vpic.width, vpic.height * root.viewer-picture.width / max(1, root.viewer-picture.height))
+                    : vpic.width;
+                height: root.viewer-picture.width > 0
+                    ? min(vpic.height, vpic.width * root.viewer-picture.height / max(1, root.viewer-picture.width))
+                    : vpic.height;
+                clicked => { root.viewer-toggle(); }
+            }
+            // Paused: a large play button in the middle.
+            if root.viewer-video && !root.viewer-playing && root.viewer-note == "": Rectangle {
+                x: vpic.x + (vpic.width - self.width) / 2;
+                y: vpic.y + (vpic.height - self.height) / 2;
+                width: 72px;
+                height: 72px;
+                border-radius: 36px;
+                background: bigplay.has-hover ? #FFFFFFE6 : #FFFFFFCC;
+                drop-shadow-blur: 24px;
+                drop-shadow-color: #00000066;
+                animate background { duration: Theme.quick; }
+                accessible-role: button;
+                accessible-label: "Riproduci";
+                Icon { x: 26px; name: Icons.play; width: 26px; height: 26px; stroke: #18181B; fill: #18181B; }
+                bigplay := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.viewer-toggle(); }
+                }
+            }
+            // The controls: play/pause, the time, the bar to move in it,
+            // the sound.
+            if root.viewer-video: Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: parent.height - 68px;
+                width: min(parent.width - 80px, 760px);
+                height: 48px;
+                border-radius: 24px;
+                background: #FFFFFF1F;
+                // Clicks on the bar do not close the view.
+                TouchArea {}
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    spacing: 10px;
+                    alignment: stretch;
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        y: 6px;
+                        border-radius: 18px;
+                        background: vplay.has-hover ? #FFFFFF33 : transparent;
+                        animate background { duration: Theme.quick; }
+                        accessible-role: button;
+                        accessible-label: root.viewer-playing ? "Pausa" : "Riproduci";
+                        Icon {
+                            name: root.viewer-playing ? Icons.pause : Icons.play;
+                            width: 16px;
+                            height: 16px;
+                            stroke: #FFFFFF;
+                            fill: #FFFFFF;
+                        }
+                        vplay := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.viewer-toggle(); }
+                        }
+                    }
+                    // In a box of its own: the bar's width must not follow
+                    // the time shown.
+                    Rectangle {
+                        width: 52px;
+                        Text {
+                            property <int> at: Math.floor(track.dragged * root.viewer-seconds);
+                            x: 0;
+                            y: 0;
+                            width: parent.width;
+                            height: parent.height;
+                            text: track.pressed && root.viewer-seconds > 0
+                                ? Math.floor(self.at / 60) + ":" + (Math.mod(self.at, 60) < 10 ? "0" : "") + Math.mod(self.at, 60)
+                                : root.viewer-at;
+                            color: #FFFFFF;
+                            font-size: 12px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
+                    track := Rectangle {
+                        horizontal-stretch: 1;
+                        property <bool> pressed: vtrack.pressed;
+                        property <float> dragged: max(0, min(1, vtrack.mouse-x / max(1px, self.width)));
+                        property <float> shown: vtrack.pressed ? self.dragged : root.viewer-progress;
+                        accessible-role: slider;
+                        accessible-label: "Posizione nel video";
+                        accessible-value: root.viewer-at;
+                        Rectangle {
+                            y: (parent.height - self.height) / 2;
+                            height: vtrack.has-hover || vtrack.pressed ? 6px : 4px;
+                            border-radius: self.height / 2;
+                            background: #FFFFFF40;
+                            animate height { duration: Theme.quick; }
+                            Rectangle {
+                                x: 0;
+                                width: parent.width * track.shown;
+                                border-radius: parent.border-radius;
+                                background: #FFFFFF;
+                            }
+                        }
+                        Rectangle {
+                            x: parent.width * track.shown - self.width / 2;
+                            y: (parent.height - self.height) / 2;
+                            width: vtrack.has-hover || vtrack.pressed ? 14px : 0px;
+                            height: self.width;
+                            border-radius: self.width / 2;
+                            background: #FFFFFF;
+                            animate width { duration: Theme.quick; }
+                        }
+                        vtrack := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            pointer-event(e) => {
+                                if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                                    root.viewer-seek(track.dragged);
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        text: root.viewer-length;
+                        width: 52px;
+                        color: #FFFFFFB3;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        y: 6px;
+                        border-radius: 18px;
+                        background: vmute.has-hover ? #FFFFFF33 : transparent;
+                        animate background { duration: Theme.quick; }
+                        accessible-role: button;
+                        accessible-label: root.viewer-muted ? "Riattiva l'audio" : "Togli l'audio";
+                        Icon {
+                            name: root.viewer-muted ? Icons.volume-off : Icons.volume;
+                            width: 18px;
+                            height: 18px;
+                            stroke: #FFFFFF;
+                        }
+                        vmute := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.viewer-mute(); }
+                        }
+                    }
+                }
             }
             HorizontalLayout {
                 y: 16px;
@@ -2813,7 +3003,7 @@ export component MainWindow inherits Window {
             }
             if root.viewer-note != "": Rectangle {
                 x: (parent.width - self.width) / 2;
-                y: parent.height - 64px;
+                y: root.viewer-video ? vpic.y + (vpic.height - self.height) / 2 : parent.height - 64px;
                 width: vn.preferred-width + 32px;
                 height: 36px;
                 border-radius: 18px;

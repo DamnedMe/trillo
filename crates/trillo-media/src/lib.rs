@@ -13,6 +13,9 @@ pub mod synth;
 pub mod tones;
 pub mod voice;
 
+#[cfg(feature = "sound")]
+pub mod video;
+
 #[cfg(feature = "camera")]
 pub mod camera;
 
