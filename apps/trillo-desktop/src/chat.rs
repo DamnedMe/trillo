@@ -732,6 +732,13 @@ fn wire(w: &MainWindow) {
             });
         });
     }
+    w.on_viewer_copy(|| {
+        with_ui(|ui| {
+            if let Some(file) = ui.viewing.clone() {
+                ui.copy_file(file);
+            }
+        });
+    });
     w.on_viewer_save(|| {
         with_ui(|ui| {
             if let Some(file) = ui.viewing.clone() {
@@ -2884,7 +2891,6 @@ impl Ui {
             "copy" => {
                 let text = match &m.content.body {
                     Body::Text { text, .. } => text.clone(),
-                    Body::File { caption, file, .. } if caption.is_empty() => file.name.clone(),
                     Body::File { caption, .. } => caption.clone(),
                     _ => return,
                 };
@@ -2916,6 +2922,11 @@ impl Ui {
                 chat,
                 id: id.to_string(),
             }),
+            "copy-file" => {
+                if let Body::File { file, .. } = &m.content.body {
+                    self.copy_file(file.clone());
+                }
+            }
             "save" => self.save_file(pane, id),
             "download" => self.download(pane, id),
             "keep-sticker" => {
@@ -3102,6 +3113,15 @@ impl Ui {
                 }
             }
         }
+    }
+
+    /// "Copia" on a photo, video or file: the file goes on the clipboard,
+    /// to be pasted into a folder, a mail or another program.
+    fn copy_file(&mut self, file: FileRef) {
+        if opener::clip_path(&file).is_some_and(|p| !p.is_file()) {
+            self.toast(&format!("Copio «{}»…", file.name));
+        }
+        self.command(Command::CopyFile(file));
     }
 
     /// The arrow on a file's bubble: the file goes straight into the
@@ -4266,7 +4286,13 @@ impl Ui {
                         | Body::Voice { .. }
                         | Body::Sticker { .. }
                 );
-            item.copyable = live && matches!(m.content.body, Body::Text { .. } | Body::File { .. });
+            // A file is copied by "Copia"; its text is only the caption.
+            item.copyable = live
+                && match &m.content.body {
+                    Body::Text { .. } => true,
+                    Body::File { caption, .. } => !caption.is_empty(),
+                    _ => false,
+                };
             item.editable = live
                 && mine
                 && matches!(
