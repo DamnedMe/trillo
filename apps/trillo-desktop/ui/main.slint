@@ -440,6 +440,7 @@ component Pane inherits Card {
     callback voice(string);
     callback seek(string, float);
     callback message-menu(string, Point);
+    callback drag-out(string);
     callback join-call(string);
     // An event bubble: yes, maybe, no, join, open.
     callback event-action(string, string);
@@ -690,6 +691,7 @@ component Pane inherits Card {
                         voice => { root.voice(m.id); }
                         seek(f) => { root.seek(m.id, f); }
                         menu(p) => { root.message-menu(m.id, p); }
+                        drag-out => { root.drag-out(m.id); }
                         join => { root.join-call(m.id); }
                         event(action) => { root.event-action(m.id, action); }
                         open-link(url) => { root.open-link(url); }
@@ -1777,6 +1779,7 @@ export component MainWindow inherits Window {
                         voice(id) => { root.voice(i, id); }
                         seek(id, f) => { root.voice-seek(i, id, f); }
                         message-menu(id, p) => { root.message-menu(i, id, p); }
+                        drag-out(id) => { root.message-action(i, id, "drag-out"); }
                         join-call(id) => { root.join-call(i, id); }
                         event-action(id, action) => { root.event-action(i, id, action); }
                         // Two columns; with three panes the third spans the bottom row.
