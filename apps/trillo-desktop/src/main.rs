@@ -21,6 +21,7 @@ mod chat;
 mod config;
 mod devices;
 mod document;
+mod drag_out;
 mod emoji;
 mod emoji_font;
 mod engine;

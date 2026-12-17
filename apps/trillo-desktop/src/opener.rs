@@ -124,7 +124,7 @@ pub fn outside_ending(name: &str) -> Option<String> {
 }
 
 /// The folder the copies for other programs go to.
-fn folder() -> PathBuf {
+pub fn folder() -> PathBuf {
     std::env::temp_dir().join("trillo-file")
 }
 
