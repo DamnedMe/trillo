@@ -289,7 +289,7 @@ unsafe fn copy_bgrx(first: *const u8, pitch: isize, width: usize, height: usize)
         // SAFETY: guaranteed by the caller.
         let row =
             unsafe { std::slice::from_raw_parts(first.offset(y as isize * pitch), width * 4) };
-        for px in row.chunks_exact(4) {
+        for px in row.as_chunks::<4>().0 {
             out.extend_from_slice(&[px[2], px[1], px[0], 255]);
         }
     }

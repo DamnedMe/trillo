@@ -193,6 +193,28 @@ fn with_ui<R>(f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
 
 /// From another thread: runs `f` on the window's thread, if the window is
 /// still there.
+/// A short note at the bottom of the window, from any thread.
+pub fn notice(text: String) {
+    post(move |ui| ui.toast(&text));
+}
+
+/// A drag out of the window was handed to the system: the window's own
+/// press ends there (the system keeps the release), so the bubble it
+/// started on does not stay pressed. Away from every bubble: no click.
+pub fn drag_ended() {
+    slint::Timer::single_shot(Duration::ZERO, || {
+        with_ui(|ui| {
+            let far = slint::LogicalPosition::new(-100_000.0, -100_000.0);
+            let w = ui.window.window();
+            w.dispatch_event(slint::platform::WindowEvent::PointerReleased {
+                position: far,
+                button: slint::platform::PointerEventButton::Left,
+            });
+            w.dispatch_event(slint::platform::WindowEvent::PointerExited);
+        });
+    });
+}
+
 fn post(f: impl FnOnce(&mut Ui) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || {
         with_ui(f);
@@ -556,6 +578,11 @@ fn wire_drop(w: &MainWindow) {
         match event {
             WindowEvent::HoveredFile(_) => later(|ui| ui.drag_over(true)),
             WindowEvent::HoveredFileCancelled => later(|ui| ui.drag_over(false)),
+            // Trillo's own drag out, back on its window (Windows tells
+            // about it once it is over): nothing to attach.
+            WindowEvent::DroppedFile(path) if crate::drag_out::is_own(path) => {
+                later(|ui| ui.drag_over(false))
+            }
             WindowEvent::DroppedFile(path) => {
                 let path = path.clone();
                 later(move |ui| ui.dropped(path));
@@ -2989,6 +3016,7 @@ impl Ui {
                     self.copy_file(file.clone());
                 }
             }
+            "drag-out" => self.drag_out(&m.content.body),
             "save" => self.save_file(pane, id),
             "download" => self.download(pane, id),
             "keep-sticker" => {
@@ -3186,6 +3214,63 @@ impl Ui {
                     }
                     (_, other) => self.open_outside(file, other),
                 }
+            }
+        }
+    }
+
+    /// A photo, video, file or the words of a message dragged out of the
+    /// chat (see `drag_out.rs`).
+    fn drag_out(&mut self, body: &Body) {
+        use crate::drag_out::{Started, What};
+        let what = match body {
+            Body::Text { text, .. } if !text.is_empty() => What::Text(text.clone()),
+            Body::File { file, .. } => {
+                let Some(path) = opener::clip_path(file) else {
+                    self.toast(&format!("«{}» non si può trascinare: salvalo", file.name));
+                    return;
+                };
+                let engine = self.engine.clone();
+                let file = file.clone();
+                What::File {
+                    name: file.name.clone(),
+                    ready: path.is_file().then_some(path),
+                    fetch: Box::new(move || {
+                        let (reply, answer) = std::sync::mpsc::channel();
+                        engine
+                            .as_ref()
+                            .and_then(|e| {
+                                e.send(Command::PrepareDrag {
+                                    file: file.clone(),
+                                    reply,
+                                })
+                                .ok()
+                            })
+                            .ok_or_else(|| {
+                                format!("«{}» non scaricato: Trillo si chiude", file.name)
+                            })?;
+                        answer
+                            .recv_timeout(Duration::from_secs(600))
+                            .map_err(|_| format!("«{}» non scaricato in tempo", file.name))?
+                    }),
+                }
+            }
+            _ => return,
+        };
+        let name = match &what {
+            What::File {
+                name, ready: None, ..
+            } => Some(name.clone()),
+            _ => None,
+        };
+        match crate::drag_out::start(self.window.window(), what, notice) {
+            Started::Yes => drag_ended(),
+            Started::Preparing => {
+                if let Some(name) = name {
+                    self.toast(&format!("Preparo «{name}»…"));
+                }
+            }
+            Started::No => {
+                self.toast("Qui non si può trascinare fuori: usa Copia dal tasto destro")
             }
         }
     }

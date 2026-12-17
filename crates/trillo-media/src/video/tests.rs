@@ -65,7 +65,7 @@ fn resampling_keeps_the_length_and_the_joins() {
     let frames = out.len() / 2;
     assert!((frames as i64 - 4800).abs() <= 3, "{frames}");
     // A ramp stays a ramp across the joins.
-    for w in out.chunks_exact(2).collect::<Vec<_>>().windows(2) {
+    for w in out.as_chunks::<2>().0.windows(2) {
         let d = w[1][0] - w[0][0];
         assert!((d - 44_100.0 / 48_000.0).abs() < 1e-3, "{d}");
     }

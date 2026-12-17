@@ -140,6 +140,12 @@ pub enum Command {
     /// Downloads a file, writes it where [`crate::opener::clip_path`] says
     /// and puts it on the clipboard, as if copied from a folder.
     CopyFile(trillo_core::content::FileRef),
+    /// Downloads a file dragged out of a chat to where
+    /// [`crate::opener::clip_path`] says, and answers with that path.
+    PrepareDrag {
+        file: trillo_core::content::FileRef,
+        reply: std::sync::mpsc::Sender<Result<PathBuf, String>>,
+    },
     /// Downloads a video and writes its decrypted copy for the player
     /// (answered by [`Event::Video`]).
     PlayVideo(trillo_core::content::FileRef),
@@ -783,8 +789,9 @@ impl Engine<'_> {
         }
     }
 
-    /// Puts a shared file on the clipboard (see [`Command::CopyFile`]).
-    fn copy_file(&mut self, file: &trillo_core::content::FileRef) -> Result<(), String> {
+    /// The decrypted copy of a shared file that is copied or dragged out,
+    /// downloaded the first time.
+    fn clip_copy(&mut self, file: &trillo_core::content::FileRef) -> Result<PathBuf, String> {
         let path = crate::opener::clip_path(file)
             .ok_or_else(|| format!("«{}» non si può copiare: salvalo", file.name))?;
         if !path.is_file() {
@@ -795,6 +802,12 @@ impl Engine<'_> {
             crate::opener::write_once(&path, &bytes)
                 .map_err(|e| format!("«{}» non copiato: {e}", file.name))?;
         }
+        Ok(path)
+    }
+
+    /// Puts a shared file on the clipboard (see [`Command::CopyFile`]).
+    fn copy_file(&mut self, file: &trillo_core::content::FileRef) -> Result<(), String> {
+        let path = self.clip_copy(file)?;
         arboard::Clipboard::new()
             .and_then(|mut c| {
                 let _ = c.clear();
@@ -824,6 +837,7 @@ impl Engine<'_> {
                 | Command::Download(_)
                 | Command::OpenOutside { .. }
                 | Command::CopyFile(_)
+                | Command::PrepareDrag { .. }
                 | Command::PlayVideo(_)
                 | Command::Devices
                 | Command::LinkStart
@@ -984,6 +998,11 @@ impl Engine<'_> {
                     })
             }
             Command::CopyFile(file) => self.copy_file(&file),
+            Command::PrepareDrag { file, reply } => {
+                // The answer goes back to whoever waits for it (the drop).
+                let _ = reply.send(self.clip_copy(&file));
+                Ok(())
+            }
             Command::PlayVideo(file) => {
                 let path = match crate::media::video_path(&file) {
                     None => Err("Questo video non si può aprire qui: salvalo".into()),

@@ -689,7 +689,7 @@ where
                 let frames = data.len() / channels;
                 let mut stereo = vec![0.0f32; frames * 2];
                 fill(&shared, rate, &mut stereo);
-                for (out, s) in data.chunks_mut(channels).zip(stereo.chunks_exact(2)) {
+                for (out, s) in data.chunks_mut(channels).zip(stereo.as_chunks::<2>().0) {
                     match out.len() {
                         1 => out[0] = T::from_sample((s[0] + s[1]) * 0.5),
                         _ => {
@@ -771,7 +771,7 @@ fn shrink(frame: &Frame, factor: u32) -> Frame {
             let mut sum = [0u32; 4];
             for dy in 0..f {
                 let row = (y * f + dy) * stride + x * f * 4;
-                for px in frame.rgba[row..row + f * 4].chunks_exact(4) {
+                for px in frame.rgba[row..row + f * 4].as_chunks::<4>().0 {
                     for c in 0..4 {
                         sum[c] += u32::from(px[c]);
                     }

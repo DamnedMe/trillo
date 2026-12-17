@@ -10,6 +10,11 @@
 //!
 //! Wayland also tells where the mouse is during the drag, so the files land
 //! in the chat under it, as on Windows.
+//!
+//! The other way, a photo, a file or the words of a message dragged out of
+//! a chat (see `drag_out.rs`), go through the same connection: Trillo
+//! starts the drag from the press on the bubble and hands the file or the
+//! text over when it is dropped.
 
 use std::ffi::OsString;
 use std::io::Read;
@@ -17,15 +22,18 @@ use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use wayland_backend::client::Backend;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_data_device::{self, WlDataDevice};
 use wayland_client::protocol::wl_data_device_manager::{DndAction, WlDataDeviceManager};
 use wayland_client::protocol::wl_data_offer::{self, WlDataOffer};
+use wayland_client::protocol::wl_data_source::{self, WlDataSource};
+use wayland_client::protocol::wl_pointer::{self, WlPointer};
 use wayland_client::protocol::wl_registry::WlRegistry;
-use wayland_client::protocol::wl_seat::WlSeat;
+use wayland_client::protocol::wl_seat::{self, WlSeat};
+use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child};
 
 /// What happens to a drag of files over the main window.
@@ -49,6 +57,62 @@ static SURFACE: AtomicUsize = AtomicUsize::new(0);
 /// coordinates (the window's size before Trillo's zoom).
 static WHERE: Mutex<Option<(f64, f64)>> = Mutex::new(None);
 static STARTED: AtomicBool = AtomicBool::new(false);
+
+/// What a drag out of Trillo needs, set once the connection listens.
+struct Out {
+    connection: Connection,
+    queue: QueueHandle<State>,
+    manager: WlDataDeviceManager,
+    device: WlDataDevice,
+}
+static OUT: OnceLock<Out> = OnceLock::new();
+/// The last press of the left button on one of Trillo's surfaces: a drag
+/// can only start from it, while the button is still held.
+static PRESS: Mutex<Option<(u32, WlSurface)>> = Mutex::new(None);
+/// A drag out of Trillo is going on: if it passes over Trillo's own window
+/// it is not taken as files to attach.
+static DRAGGING: AtomicBool = AtomicBool::new(false);
+
+/// What a drag out of Trillo offers: its types, and what writes the one the
+/// other program asks for into the pipe it gives (on a thread of its own:
+/// a file may first have to be downloaded).
+pub struct Offer {
+    pub types: Vec<String>,
+    pub give: Give,
+}
+
+/// Writes the type asked for into the pipe.
+pub type Give = Box<dyn Fn(&str, std::os::fd::OwnedFd) + Send + Sync>;
+
+/// Starts dragging `offer` out of the main window, from the press that is
+/// going on. False when there is none (or this is not Wayland).
+pub fn start_drag(offer: Offer) -> bool {
+    let Some(out) = OUT.get() else {
+        return false;
+    };
+    let press = PRESS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let Some((serial, surface)) = press else {
+        return false;
+    };
+    if surface.id().as_ptr() as usize != SURFACE.load(Ordering::Relaxed) {
+        return false;
+    }
+    let types = offer.types.clone();
+    let source = out.manager.create_data_source(&out.queue, Arc::new(offer));
+    for t in types {
+        source.offer(t);
+    }
+    if source.version() >= 3 {
+        source.set_actions(DndAction::Copy);
+    }
+    DRAGGING.store(true, Ordering::Relaxed);
+    out.device.start_drag(Some(&source), &surface, None, serial);
+    if out.connection.flush().is_err() {
+        DRAGGING.store(false, Ordering::Relaxed);
+        return false;
+    }
+    true
+}
 
 /// Follows the main window and, the first time it is on a Wayland desktop,
 /// starts listening. `emit` runs on the listening thread. Returns quietly
@@ -116,6 +180,10 @@ struct State {
     taken: bool,
     /// The last offer of the clipboard, destroyed when another comes.
     selection: Option<WlDataOffer>,
+    /// Trillo's own pointer object, to know the presses drags start from.
+    pointer: Option<WlPointer>,
+    /// The surface the pointer is over.
+    over: Option<WlSurface>,
 }
 
 fn listen(
@@ -126,7 +194,13 @@ fn listen(
     let qh = queue.handle();
     let manager: WlDataDeviceManager = globals.bind(&qh, 1..=3, ())?;
     let seat: WlSeat = globals.bind(&qh, 1..=1, ())?;
-    let _device = manager.get_data_device(&seat, &qh, ());
+    let device = manager.get_data_device(&seat, &qh, ());
+    let _ = OUT.set(Out {
+        connection: connection.clone(),
+        queue: qh.clone(),
+        manager,
+        device,
+    });
     let emit = Mutex::new(emit);
     let mut state = State {
         connection,
@@ -134,6 +208,8 @@ fn listen(
         offer: None,
         taken: false,
         selection: None,
+        pointer: None,
+        over: None,
     };
     loop {
         queue.blocking_dispatch(&mut state)?;
@@ -192,6 +268,15 @@ impl Dispatch<WlDataDevice, ()> for State {
             } => {
                 state.end();
                 let Some(offer) = id else { return };
+                if DRAGGING.load(Ordering::Relaxed) {
+                    // Trillo's own drag, back over its window: not to attach.
+                    offer.accept(serial, None);
+                    if offer.version() >= 3 {
+                        offer.set_actions(DndAction::empty(), DndAction::None);
+                    }
+                    state.offer = Some(offer);
+                    return;
+                }
                 let main = surface.id().as_ptr() as usize == SURFACE.load(Ordering::Relaxed);
                 let files = offer.data::<Types>().is_some_and(|t| t.has(URI_LIST));
                 if main && files {
@@ -338,13 +423,85 @@ impl Dispatch<WlRegistry, GlobalListContents> for State {
 
 impl Dispatch<WlSeat, ()> for State {
     fn event(
-        _: &mut Self,
-        _: &WlSeat,
-        _: wayland_client::protocol::wl_seat::Event,
+        state: &mut Self,
+        seat: &WlSeat,
+        event: wl_seat::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities {
+            capabilities: wayland_client::WEnum::Value(caps),
+        } = event
+        {
+            // A mouse unplugged: its pointer object gets no more events,
+            // and a new one is needed when a mouse is back.
+            if !caps.contains(wl_seat::Capability::Pointer) {
+                state.pointer = None;
+                state.over = None;
+            } else if state.pointer.is_none() {
+                state.pointer = Some(seat.get_pointer(qh, ()));
+            }
+        }
+    }
+}
+
+/// The left mouse button (linux/input-event-codes.h).
+const BTN_LEFT: u32 = 0x110;
+
+impl Dispatch<WlPointer, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &WlPointer,
+        event: wl_pointer::Event,
         _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        match event {
+            wl_pointer::Event::Enter { surface, .. } => state.over = Some(surface),
+            wl_pointer::Event::Leave { .. } => state.over = None,
+            wl_pointer::Event::Button {
+                serial,
+                button: BTN_LEFT,
+                state: button,
+                ..
+            } => {
+                let pressed =
+                    button == wayland_client::WEnum::Value(wl_pointer::ButtonState::Pressed);
+                *PRESS.lock().unwrap_or_else(|e| e.into_inner()) = match &state.over {
+                    Some(surface) if pressed => Some((serial, surface.clone())),
+                    _ => None,
+                };
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlDataSource, Arc<Offer>> for State {
+    fn event(
+        _: &mut Self,
+        source: &WlDataSource,
+        event: wl_data_source::Event,
+        offer: &Arc<Offer>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_source::Event::Send { mime_type, fd } => {
+                let offer = offer.clone();
+                let _ = std::thread::Builder::new()
+                    .name("trascina-fuori".into())
+                    .spawn(move || (offer.give)(&mime_type, fd));
+            }
+            // Dropped and taken, or given up: the drag is over.
+            wl_data_source::Event::Cancelled | wl_data_source::Event::DndFinished => {
+                source.destroy();
+                DRAGGING.store(false, Ordering::Relaxed);
+            }
+            _ => {}
+        }
     }
 }
 

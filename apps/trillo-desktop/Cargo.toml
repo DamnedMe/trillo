@@ -53,6 +53,8 @@ qrcode = { version = "0.15", default-features = false }
 pdf-extract = "0.12"
 # Photos in the chats (the formats phones and PCs send them in) and
 # profile photos (cut square, shrunk, written as JPEG).
+# The system window of the main window (dragging out, see drag_out.rs).
+raw-window-handle = "0.6"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -62,10 +64,15 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # window is closed (ProcessStatus, Threading).
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
     "Win32_System_ProcessStatus",
     "Win32_System_Registry",
     "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
 
@@ -76,7 +83,6 @@ libc = "0.2"
 # (see wayland_drop.rs): the window's own connection, a queue of Trillo's.
 wayland-client = "0.31"
 wayland-backend = { version = "0.3", features = ["client_system"] }
-raw-window-handle = "0.6"
 
 [dev-dependencies]
 tempfile = "3"
