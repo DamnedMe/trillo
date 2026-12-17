@@ -2534,6 +2534,8 @@ impl Ui {
             // The open chats come back up to date, and are read now.
             self.shown_changed();
             self.read_shown();
+            // Back from the clock: a release out meanwhile shows up now.
+            crate::update::check_soon();
         }
     }
 
